@@ -149,6 +149,22 @@ fn parse_vk(name: &str) -> Option<u8> {
     }
 }
 
+/// Decode UTF-16 by its byte order mark. In other files, replace invalid UTF-8
+/// so a legacy code-page character in a comment cannot hide valid bindings.
+fn decode_controls(bytes: &[u8]) -> String {
+    let decode_utf16 = |rest: &[u8], word: fn([u8; 2]) -> u16| {
+        let words = rest.chunks_exact(2).map(|pair| word([pair[0], pair[1]]));
+        char::decode_utf16(words)
+            .map(|c| c.unwrap_or('\u{FFFD}'))
+            .collect()
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
 fn parse_ini_text(text: &str) -> HashMap<String, String> {
     let mut custom = HashMap::new();
     for line in text.trim_start_matches('\u{FEFF}').lines() {
@@ -218,8 +234,8 @@ fn load_config() -> &'static Bindings {
             candidates.push(cwd.join("controls.ini"));
         }
         for path in candidates {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                custom = parse_ini_text(&text);
+            if let Ok(bytes) = std::fs::read(&path) {
+                custom = parse_ini_text(&decode_controls(&bytes));
                 tracing::info!(
                     path = %path.display(),
                     entries = custom.len(),
@@ -664,10 +680,26 @@ mod tests {
     #[test]
     fn ini_parses_with_utf8_bom_comments_and_sections() {
         let raw = "\u{FEFF}sensitivity = 2.5 ; fast\r\n[Controls]\r\njump = E # remap jump\r\nsprint = LSHIFT\r\n";
-        let map = parse_ini_text(raw);
+        let map = parse_ini_text(&decode_controls(raw.as_bytes()));
         assert_eq!(map.get("sensitivity").map(String::as_str), Some("2.5"));
         assert_eq!(map.get("jump").map(String::as_str), Some("E"));
         assert_eq!(map.get("sprint").map(String::as_str), Some("LSHIFT"));
+    }
+
+    #[test]
+    fn ini_parses_utf16_and_legacy_comment_bytes() {
+        let text = "; touche é\r\njump = E\r\nsensitivity = 2\r\n";
+        let mut le = vec![0xFF, 0xFE];
+        le.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        let mut be = vec![0xFE, 0xFF];
+        be.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        let legacy = b"; touche \xE9\r\njump = E\r\nsensitivity = 2\r\n";
+
+        for bytes in [le.as_slice(), be.as_slice(), legacy.as_slice()] {
+            let map = parse_ini_text(&decode_controls(bytes));
+            assert_eq!(map.get("jump").map(String::as_str), Some("E"));
+            assert_eq!(map.get("sensitivity").map(String::as_str), Some("2"));
+        }
     }
 
     #[test]

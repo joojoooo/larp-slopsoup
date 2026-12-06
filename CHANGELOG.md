@@ -31,6 +31,9 @@ credited in the [README](README.md#recent-imports).
 
 ### Fixed
 
+- APU heap range checks reject arithmetic overflow and accesses that extend beyond the allocation. [CNF `0d9d55f`](https://github.com/gamingwithhomie/larp/commit/0d9d55ffa14fa62aab1a6ad4c2c3e22123ca3591)
+- Pipeline streams reject truncated subobjects and accept final blend and sample descriptions without trailing alignment. [CNF `37f7cb9`](https://github.com/gamingwithhomie/larp/commit/37f7cb9b0478e7b56d9765da9172f38d604bb0a9) · [CNF `bd86052`](https://github.com/gamingwithhomie/larp/commit/bd86052916ca3dd28d3f9643d7f947ccd0c8e756)
+- `controls.ini` accepts UTF-16 LE and BE with a byte order mark. Legacy code-page bytes in comments no longer prevent loading valid bindings. [CNF `db2e75e`](https://github.com/gamingwithhomie/larp/commit/db2e75e97f88b36a0856bb29100409d6dc35a3d7)
 - `v_interp_p2_f16` now applies output scaling and clamp, and writes the selected
   half of the destination register. [VIctory PR #1696](https://github.com/Marvisak/VIctory/pull/1696)
 - Persistent descriptor-table copies release their allocations after 16 unused
@@ -58,6 +61,9 @@ credited in the [README](README.md#recent-imports).
 
 ### Notes
 
+- The shared correctness import passed 70 GPU and HLE unit tests with the default test selection.
+  Existing pipeline cache records remain readable, including records that contain alignment padding.
+  No cache cleanup is required for this import.
 - Built offline on Windows x64 with pinned Rust 1.98.1 and Microsoft DXC 1.10.2611.19.
   Verified 85 compiled shader replacements and 69 sidecars.
 - The GPU and shader crates passed 14 default tests. The RX 7800 XT passed the

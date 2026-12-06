@@ -17,8 +17,11 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::collections::HashMap;
-use std::mem::offset_of;
+use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex, OnceLock};
+
+use windows::Win32::Graphics::Direct3D12::D3D12_BLEND_DESC;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
@@ -809,7 +812,7 @@ pub(crate) extern "system" fn create_compute_x(
 }
 
 /// A pipeline described as a stream: its size and the subobjects, each a
-/// type then its data, padded to 8 bytes.
+/// type then its data, padded to 8 bytes before the next subobject.
 #[repr(C)]
 pub(crate) struct StreamDesc {
     size: usize,
@@ -844,6 +847,26 @@ fn subobject(kind: u32) -> Option<(usize, Option<&'static str>)> {
     }
 }
 
+/// Length including the type tag and excluding optional trailing padding.
+fn subobject_data_size(kind: u32, padded_size: usize) -> usize {
+    match kind {
+        8 => size_of::<u32>() + size_of::<D3D12_BLEND_DESC>(),
+        17 => size_of::<u32>() + size_of::<DXGI_SAMPLE_DESC>(),
+        _ => padded_size,
+    }
+}
+
+/// The exclusive end, allowing missing alignment only at the end of the stream.
+fn subobject_end(at: usize, padded_size: usize, data_size: usize, total: usize) -> Option<usize> {
+    let data_end = at.checked_add(data_size)?;
+    let padded_end = at.checked_add(padded_size)?;
+    if padded_end <= total {
+        Some(padded_end)
+    } else {
+        (data_end == total).then_some(data_end)
+    }
+}
+
 /// Device method: a pipeline from a stream; the shaders are kept, and the
 /// graphics state for the host pipeline.
 pub(crate) extern "system" fn create_stream(
@@ -863,10 +886,10 @@ pub(crate) extern "system" fn create_stream(
     let mut graphics = host::GraphicsState::default();
     let mut record = created::Record::new(true);
     let mut at = 0;
-    while at + 8 <= desc.size {
+    while desc.size.checked_sub(at).is_some_and(|remaining| remaining >= 8) {
         // SAFETY: inside the stream the title passes.
         let kind = unsafe { desc.stream.add(at).cast::<u32>().read_unaligned() };
-        let Some((size, stage)) = subobject(kind) else {
+        let Some((padded_size, stage)) = subobject(kind) else {
             tracing::warn!(
                 kind,
                 at,
@@ -874,18 +897,30 @@ pub(crate) extern "system" fn create_stream(
             );
             break;
         };
+        let data_size = subobject_data_size(kind, padded_size);
+        let Some(end) = subobject_end(at, padded_size, data_size, desc.size) else {
+            tracing::warn!(
+                kind,
+                at,
+                padded_size,
+                data_size,
+                total = desc.size,
+                "pipeline subobject: truncated, the description is rejected"
+            );
+            return E_INVALIDARG;
+        };
         if let Some(stage) = stage {
             // SAFETY: a shader subobject has its bytecode at +8.
             let code = unsafe { &*desc.stream.add(at + 8).cast::<Bytecode>() };
             shaders.extend(copy(stage, code));
         }
-        // SAFETY: a whole subobject of this kind, `size` bytes, lies at `at`.
+        // SAFETY: the subobject's data bytes were checked above.
         unsafe {
             if graphics.read(kind, desc.stream.add(at)) {
-                record.subobject(kind, desc.stream.add(at), size);
+                record.subobject(kind, desc.stream.add(at), data_size);
             }
         }
-        at += size;
+        at = end;
     }
     hand_out(shaders, Some(Box::new(graphics)), record, iid, out)
 }
@@ -1023,6 +1058,36 @@ pub(crate) fn lane_reads_report() {
         n(4),
         n(5)
     );
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use crate::object::S_FALSE;
+
+    #[test]
+    fn stream_subobject_bounds_allow_only_missing_final_padding() {
+        assert_eq!(subobject_data_size(8, 336), 332);
+        assert_eq!(subobject_data_size(17, 16), 12);
+        assert_eq!(subobject_data_size(10, 48), 48);
+        assert_eq!(subobject_end(8, 336, 332, 344), Some(344));
+        assert_eq!(subobject_end(8, 336, 332, 340), Some(340));
+        assert_eq!(subobject_end(8, 336, 332, 339), None);
+        assert_eq!(subobject_end(8, 336, 332, 341), None);
+        assert_eq!(subobject_end(usize::MAX - 3, 8, 8, usize::MAX), None);
+    }
+
+    #[test]
+    fn create_stream_checks_the_last_sample_description() {
+        // A sample mask followed by an aligned sample description and its optional tail.
+        let words = [9u32, u32::MAX, 17, 1, 0, 0];
+        for (size, expected) in [(16, E_INVALIDARG), (20, S_FALSE), (21, E_INVALIDARG), (24, S_FALSE)] {
+            let desc = StreamDesc { size, stream: words.as_ptr().cast() };
+            // A null output with a supported IID asks whether creation would succeed (S_FALSE).
+            let result = create_stream(std::ptr::null_mut(), &desc, &PIPELINE_IIDS[0], std::ptr::null_mut());
+            assert_eq!(result, expected, "stream size {size}");
+        }
+    }
 }
 
 /// The diagnostics report's line of [`LIVE_QUADS`].
