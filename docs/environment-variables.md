@@ -64,3 +64,4 @@ shell before running `larp.exe run` directly.
 | `LARP_DSTORAGE_STAGING_MB` | `<16..512>` | `32` | DirectStorage staging buffer size in MiB for fast NVMe drives. |
 | `LARP_NO_ADVISOR` | `0`, `1` | `0` | Silences startup NVIDIA shader heap and XMP/EXPO RAM speed warnings. |
 | `LARP_D3D12_DEBUG` | `0`, `1` | `0` | Enables the Windows D3D12 debug layer (requires Graphics Tools optional feature). |
+| `LARP_HEAP_FIRST_LANE` | `0`, `1` | `1` on Windows AMD, `0` on NVIDIA / Wine | Shader translation: scalarizes non-constant, uniform pixel-shader descriptor heap indices via `WaveReadLaneFirst` before the view/sampler heap clamp. Fixes `0x887A0006` (`DXGI_ERROR_DEVICE_HUNG`) view-heap page faults on Windows AMD (`amdxc64.dll`, RDNA 2/3/4 — #151, #636) without touching compute shaders (no green water/lights). Part of the shader cache key. |
