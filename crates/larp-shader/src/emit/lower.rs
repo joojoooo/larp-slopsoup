@@ -13785,24 +13785,96 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
+        // Heap-picked d16 views can be float, unsigned, or signed. Select
+        // the matching DXIL handle before accessing the descriptor.
+        if d16 && typed && !halves
+            && let Some((integer, signed)) = self.integer_view(src)?
+        {
+            if *offen || *offset != 0 || (store && count != 4) {
+                return Err("a heap d16 buffer access at an offset or a partial store");
+            }
+            let data = data.as_ref().ok_or("heap d16 buffer data")?;
+            let packed = if store { self.vgprs(inst, data, 2)? } else { Vec::new() };
+            let Operand::Vector { reg, .. } = *data else { return Err("a heap d16 buffer result") };
+            let index = index.unwrap_or(self.s.m.i32(0));
+            let at = store.then(|| self.begin_guarded(guard)).flatten();
+            let [float, ints, uint, sint, join] = std::array::from_fn(|_| self.s.m.new_block());
+            self.s.m.terminate(self.cur, Term::CondBr(integer, ints, float));
+            self.s.m.terminate(ints, Term::CondBr(signed, sint, uint));
+            let mut loaded = Vec::new();
+            for (block, component) in [(float, 9u32), (uint, 5), (sint, 4)] {
+                self.cur = block;
+                let h = self.handle(site, src, false, (10 | u, 0x400 | component))?;
+                let c = self.cur;
+                let low = self.s.m.i32(0xffff);
+                let shift = self.s.m.i32(16);
+                let float = component == 9;
+                if store {
+                    let mut args = vec![h, index, iu];
+                    for ch in 0..4 {
+                        let word = packed[ch / 2];
+                        let raw = if ch % 2 == 0 { word } else { self.s.m.bin(c, Bin::LShr, word, shift) };
+                        let value = match component {
+                            9 => self.s.op(c, "legacyF16ToF32", Attr::ReadNone, self.s.t.f32, 131, &[raw]),
+                            4 => {
+                                let positioned = self.s.m.bin(c, Bin::Shl, raw, shift);
+                                self.s.m.bin(c, Bin::AShr, positioned, shift)
+                            }
+                            _ => self.s.m.bin(c, Bin::And, raw, low),
+                        };
+                        args.push(value);
+                    }
+                    args.push(self.s.m.i8(0xf));
+                    let name = if float { "bufferStore.f32" } else { "bufferStore.i32" };
+                    self.s.op(c, name, Attr::NoUnwind, self.s.t.void, 69, &args);
+                } else {
+                    if uav {
+                        self.s.flags |= flags::TYPED_UAV_LOADS;
+                    }
+                    let (name, ty) = if float {
+                        ("bufferLoad.f32", self.s.t.res_ret)
+                    } else {
+                        ("bufferLoad.i32", self.s.m.named_struct("dx.types.ResRet.i32", vec![self.s.t.i32; 5]))
+                    };
+                    let r = self.s.op(c, name, Attr::ReadOnly, ty, 68, &[h, index, iu]);
+                    let bits = (0..count).map(|ch| {
+                        let value = self.s.m.extract(c, r, ch);
+                        if float { self.f16_bits(value, false) } else { self.s.m.bin(c, Bin::And, value, low) }
+                    }).collect::<Vec<_>>();
+                    loaded.push((c, bits));
+                }
+                self.s.m.terminate(c, Term::Br(join));
+            }
+            self.cur = join;
+            if store {
+                self.end_guarded(at, &[]);
+            } else {
+                let mut channels = Vec::new();
+                for ch in 0..count as usize {
+                    let phi = self.s.m.phi(join, self.s.t.i32);
+                    self.s.m.set_phi(phi, loaded.iter().map(|(block, bits)| (bits[ch], *block)).collect());
+                    channels.push(phi);
+                }
+                let shift = self.s.m.i32(16);
+                for (i, pair) in channels.chunks(2).enumerate() {
+                    let value = if let [lo, hi] = pair {
+                        let hi = self.s.m.bin(join, Bin::Shl, *hi, shift);
+                        self.s.m.bin(join, Bin::Or, *lo, hi)
+                    } else {
+                        pair[0]
+                    };
+                    self.write(inst, Reg::V(reg + i as u8), value, guard);
+                }
+            }
+            return Ok(());
+        }
         if store {
             let regs = if d16 { count.div_ceil(2) } else { count };
             let mut vals =
                 self.vgprs(inst, data.as_ref().ok_or("buffer store data")?, regs as u8)?;
             if d16 {
-                // Moving halves (`halves`), each 16 bits as they are.
-                // Otherwise d16 data is taken as f16, widened for the 32-bit
-                // float store; through a view of an integer format the
-                // program picks from the heap, as the host's table of
-                // strides marks it ([`Self::integer_view`]), it is a 16-bit
-                // integer, zero- or sign-extended (VIctory 4243a96a, by
-                // cool_fox 9a6c829d6: the face network keeps its tensors in
-                // UINT views). The handle stays a float one, whose bits the
-                // drivers pass.
-                // shortcut: a view a table holds at a place not every access
-                // through which moves halves, or that the program picks from
-                // a table at run time, is still taken as one of floats.
-                let integer = if typed && !halves { self.integer_view(src)? } else { None };
+                // Fixed half-bit views move the bits. Other typed views
+                // widen f16 channels before the float store.
                 let mut wide = Vec::new();
                 for k in 0..count {
                     let mut x = vals[(k / 2) as usize];
@@ -13819,16 +13891,7 @@ impl<'a> Lower<'a> {
                     let f = self
                         .s
                         .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
-                    let mut w = self.as_int(f);
-                    if let Some((int, signed)) = integer {
-                        let (k16, low) = (self.s.m.i32(16), self.s.m.i32(0xFFFF));
-                        let zero_ext = self.s.m.bin(c, Bin::And, x, low);
-                        let up = self.s.m.bin(c, Bin::Shl, x, k16);
-                        let sign_ext = self.s.m.bin(c, Bin::AShr, up, k16);
-                        let n = self.s.m.select(c, signed, sign_ext, zero_ext);
-                        w = self.s.m.select(c, int, n, w);
-                    }
-                    wide.push(w);
+                    wide.push(self.as_int(f));
                 }
                 vals = wide;
             }
@@ -13939,11 +14002,7 @@ impl<'a> Lower<'a> {
             return Err("a buffer result");
         };
         if d16 {
-            // Two f16 channels per VGPR (an odd last high half 0); moving
-            // halves (`halves`), the 16 bits of each as they are, and so
-            // the low 16 bits of each through an integer view the program
-            // picks from the heap (see the stores above).
-            let integer = if typed && !halves { self.integer_view(src)? } else { None };
+            // Two f16 channels per VGPR, with an odd last high half zero.
             let k16 = self.s.m.i32(16);
             for k in 0..count.div_ceil(2) {
                 let mut x = None;
@@ -13954,16 +14013,7 @@ impl<'a> Lower<'a> {
                         self.s.m.bin(c, Bin::And, f, low)
                     } else {
                         // (rounded to nearest even by the memory unit, as image d16 data)
-                        let h = self.f16_bits(f, false);
-                        match integer {
-                            Some((int, _)) => {
-                                let bits = self.as_int(f);
-                                let low = self.s.m.i32(0xffff);
-                                let low = self.s.m.bin(c, Bin::And, bits, low);
-                                self.s.m.select(c, int, low, h)
-                            }
-                            None => h,
-                        }
+                        self.f16_bits(f, false)
                     };
                     x = Some(match x {
                         Some(hi) => {

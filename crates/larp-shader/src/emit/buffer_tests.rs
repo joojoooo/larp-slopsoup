@@ -116,7 +116,7 @@ mod gpu {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
     use windows::Win32::Graphics::Dxgi::*;
-    use windows::core::Interface;
+    use windows::core::{Interface, PCSTR};
 
     use super::super::host::Host;
     use super::super::{HostShader, lower, validator};
@@ -282,9 +282,10 @@ mod gpu {
             constant_reads: l.constant_reads,
             slot_views: l.slot_views,
         };
-        if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
-            let mut copy = shader.dxil.clone();
-            v.validate(&mut copy).expect("DXIL validation failed");
+        if let Some(path) = std::env::var_os("LARP_DXIL") {
+            let mut validator = validator::Validator::load(Some(std::path::Path::new(&path)))
+                .expect("load the selected DXIL validator");
+            validator.validate(&mut shader.dxil.clone()).expect("DXIL validation failed");
         }
         shader
     }
@@ -307,11 +308,22 @@ mod gpu {
         unsafe {
             let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(err)?;
             let mut device: Option<ID3D12Device> = None;
-            if warp {
-                let adapter: IDXGIAdapter = factory.EnumWarpAdapter().map_err(err)?;
-                D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device).map_err(err)?;
+            let adapter = if warp { Some(factory.EnumWarpAdapter().map_err(err)?) } else { None };
+            if let Ok(directory) = std::env::var("LARP_TEST_AGILITY_DIR") {
+                if !std::path::Path::new(&directory).is_absolute() {
+                    return Err("LARP_TEST_AGILITY_DIR must be absolute".into());
+                }
+                let directory = std::ffi::CString::new(format!("{}\\", directory.trim_end_matches(['\\', '/'])))
+                    .map_err(|e| e.to_string())?;
+                let mut sdk: Option<ID3D12SDKConfiguration1> = None;
+                D3D12GetInterface(&CLSID_D3D12SDKConfiguration, &mut sdk).map_err(err)?;
+                let factory: ID3D12DeviceFactory = sdk.ok_or("no Agility SDK configuration")?
+                    .CreateDeviceFactory(620, PCSTR(directory.as_ptr().cast())).map_err(err)?;
+                factory.CreateDevice(adapter.as_ref(), D3D_FEATURE_LEVEL_12_0, &mut device).map_err(err)?;
             } else {
-                D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device).map_err(err)?;
+                D3D12CreateDevice(adapter.as_ref(), D3D_FEATURE_LEVEL_12_0, &mut device).map_err(err)?;
+            }
+            if !warp {
                 if let Some(made) = &device
                     && let Ok(adapter) = factory.EnumAdapterByLuid::<IDXGIAdapter1>(made.GetAdapterLuid())
                     && let Ok(desc) = adapter.GetDesc1()
@@ -603,6 +615,7 @@ mod gpu {
     /// A normalized format's ends load as exactly 1.0 and -1.0, the signed
     /// formats' two lowest codes both -1.0.
     #[test]
+    #[ignore = "requires a D3D12 device with Shader Model 6.6"]
     fn normalized_buffer_formats_load_their_ends_exactly() {
         // tbuffer_load_format_x; (format, dword stored, value loaded).
         let cases: &[(u8, u32, f32)] = &[
@@ -628,6 +641,7 @@ mod gpu {
     /// unsigned and signed, 8, 10 (the x channel of 2_10_10_10) and 16
     /// bits, the signed formats' two lowest codes -1.0.
     #[test]
+    #[ignore = "requires a D3D12 device with Shader Model 6.6"]
     fn normalized_buffer_formats_load_correctly_rounded_quotients() {
         // (format, bits, signed): 8_UNORM, 16_UNORM, 8_SNORM, 16_SNORM,
         // 2_10_10_10_UNORM and _SNORM.
@@ -657,6 +671,7 @@ mod gpu {
     /// `v_mul_legacy_f32` by 255.0 then `v_cvt_u32_f32`): every code comes
     /// back as itself, which a quotient one ulp low breaks.
     #[test]
+    #[ignore = "requires a D3D12 device with Shader Model 6.6"]
     fn normalized_codes_truncate_back_to_themselves() {
         for (format, bits) in [(1u8, 8u32), (7, 16)] {
             let scale = (((1u32 << bits) - 1) as f32).to_bits();
@@ -682,6 +697,7 @@ mod gpu {
     /// they are; through a float view (`R16G16B16A16_FLOAT`) halves, as
     /// before.
     #[test]
+    #[ignore = "requires a D3D12 device with Shader Model 6.6"]
     fn d16_data_of_integer_views_picked_from_the_heap_keeps_its_bits() {
         use super::super::{VIEW_INTEGER, VIEW_SIGNED};
         // s7 = 0, the heap address's high half; v_mov_b32 v5, 0: element 0;

@@ -6813,7 +6813,7 @@ fn reset_releases_large_table_allocations() {
     assert!(table.entries.is_empty());
     assert!(table.entries.capacity() >= 1);
 }
-\
+
 /// How long the work of `readable`'s answer stands; with none, it is owed
 /// at every read.
 fn lasts_of(steady: Option<Steady>) -> Lasts {
