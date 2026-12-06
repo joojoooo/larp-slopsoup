@@ -1322,6 +1322,41 @@ unsafe fn map_holds(v: &ViewItems, image: usize, key: u32) -> bool {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn view_instance_map_stops_at_empty_groups_and_wraps() {
+    let events = larp_game::hooks::hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+        .and_then(|hooks| hooks.heap_events.as_ref())
+        .expect("retail 1.0.2.1 hooks");
+    let view = ViewItems { map: 0, ..events.view_items };
+    assert_eq!(view.map_group, 0x90);
+
+    let mut groups = [[0u64; 18]; 2];
+    groups[0][0] = 0x8080_8080_8080_8037;
+    groups[0][1] = 0x8080_8080_8080_8080;
+    groups[0][2] = 1;
+
+    // Key 1 begins in the second group and has tag 0x37. An empty
+    // starting group terminates the search. A full one wraps to group zero.
+    groups[1][0..2].fill(0x8080_8080_8080_8080);
+    let globals = [2u64, groups.as_ptr() as u64];
+    let image = globals.as_ptr() as usize;
+    // SAFETY: two groups of the retail map's layout, with live storage.
+    assert!(!unsafe { map_holds(&view, image, 1) });
+    groups[1][0..2].fill(0xFEFE_FEFE_FEFE_FEFE);
+    let globals = [2u64, groups.as_ptr() as u64];
+    let image = globals.as_ptr() as usize;
+    // SAFETY: the same fixture after filling the starting group.
+    assert!(unsafe { map_holds(&view, image, 1) });
+
+    // A completely full table without the key still terminates.
+    groups[0][0..2].fill(0xFEFE_FEFE_FEFE_FEFE);
+    let globals = [2u64, groups.as_ptr() as u64];
+    let image = globals.as_ptr() as usize;
+    // SAFETY: the same fixture with no empty controls.
+    assert!(!unsafe { map_holds(&view, image, 1) });
+}
+
 /// How often the finish job was spared an object its map does not hold.
 static UNHELD: AtomicU64 = AtomicU64::new(0);
 
@@ -1386,14 +1421,12 @@ unsafe fn without_unheld(vis: usize, original: extern "system" fn(usize) -> u64)
                 let n = UNHELD.fetch_add(1, Ordering::Relaxed);
                 if n < 32 || n.is_power_of_two() {
                     let entity: usize = load(entry + v.entry_entity_at);
-
                     tracing::warn!(
                         "view finish: the frame's instance map does not hold the object of entry {i} of view \
                          {view}'s {count} (object {object:#x}, pool {pool}, key {key:#010x}, entity \
                          {entity:#x}, has an item: {}); map {} groups, {} entries; \
                          left out so the finish job does not turn for ever (case {})",
                         view_item(t, entity, view as u32) != 0,
-
                         global::<u32>(image + v.map),
                         global::<u32>(image + v.map + 4),
                         n + 1,
