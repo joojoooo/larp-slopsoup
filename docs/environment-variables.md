@@ -38,6 +38,8 @@ shell before running `larp.exe run` directly.
 |---|---|---|---|
 | `LARP_DISPLAY_MODE` | `windowed`, `borderless`, `fullscreen` | `windowed` | Automatically enters Borderless or Exclusive Fullscreen at startup. |
 | `LARP_DISPLAY_REFRESH` | `<Hz>` (`24..500`) | desktop | Target refresh rate when `LARP_DISPLAY_MODE=fullscreen`. |
+| `LARP_WINDOW_SIZED` | `0`, `1` | `1` | Sizes swap-chain buffers from the client area in physical pixels, up to the largest game plane. Set to `0` to always use the largest game plane. |
+| `LARP_PRESENT_QUEUE` | `0`, `1` | `1` | Uses a dedicated high-priority D3D12 queue for presentation when available. Set to `0` to present on the graphics queue. |
 | `LARP_DARK_TITLE` | `auto`, `1`, `0` | `auto` | Applies Windows 10/11 dark title bar (`auto` follows system theme). |
 | `LARP_EXPOSURE` | `-2.0` .. `+2.0` | `0.0` | Live brightness offset in EV (also adjustable live in the `F10` menu). |
 | `LARP_HDR` | `0`, `1` | `0` | Enables native HDR10 (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`) when Windows HDR is on. |

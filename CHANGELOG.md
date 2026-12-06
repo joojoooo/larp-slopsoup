@@ -29,6 +29,20 @@ credited in the [README](README.md#recent-imports).
 
 ### Changed
 
+- Descriptor-slot retirement advances a queue cursor as entries receive their GPU stamps,
+  reducing repeated scans under the queue lock. [CNF #1576](https://github.com/gamingwithhomie/larp/pull/1576)
+- Write-watch lookups binary-search the merged page ranges. View guards allocate only for
+  dirty runs, and single-block writes and remaps use a shorter path. The port keeps this
+  branch's instrumented journal mutex. [CNF #1587](https://github.com/gamingwithhomie/larp/pull/1587)
+- Draws skip repeated topology, viewport, scissor, blend, stencil, and depth-bounds commands.
+  State is replayed when a command list needs it again. [CNF #1557](https://github.com/gamingwithhomie/larp/pull/1557)
+- DirectStorage reopens an archive for each worker on first use, so Windows can run their
+  reads concurrently. A failed reopen falls back to the original handle. [larp-amd #134](https://github.com/iceboerg00/larp-amd/pull/134)
+- Frame generation paces presentation from GPU completion. The swap chain prefers a
+  dedicated queue and sizes buffers from the window's client area in physical pixels,
+  capped by the largest game plane. Queue failures fall back or skip the affected present
+  as appropriate, and swap-chain recreation waits for the old queue work.
+  [larp-amd #218](https://github.com/iceboerg00/larp-amd/pull/218)
 - DXBC hashing uses precomputed MD5 constants and stack buffers. The GFX10 decoder uses a
   direct opcode table, and VALU width parsing avoids temporary allocations.
   [CNF hash](https://github.com/gamingwithhomie/larp/commit/5ed69ae7a2fc56dc0be6ce75ac92b168e6a011d7) · [CNF opcode and width lookup](https://github.com/gamingwithhomie/larp/commit/17f7c2f20b2065472a99356862308d8fe02cc0bc)

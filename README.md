@@ -34,8 +34,7 @@ See the [changelog](CHANGELOG.md) for what landed. The commit history records th
 
 ### Source review checkpoints
 
-Checked on 2026-12-06. The performance pass started at `c1d70ee26149a25d1da6255d9a6f982b4ef6e411`
-and the graphics and stability follow-up at `7235b50`.
+Checked on 2026-12-06. The latest performance pass started at `27372d2`.
 These tips record history and patch triage. The changelog and commit history identify the patches
 reviewed in full and imported. For the next check, verify each saved tip is an ancestor of the new
 tip and review `<saved-tip>..<new-tip>`. If a branch was rewritten, compare from the merge base
@@ -44,12 +43,15 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
-| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `05e5f00aa226cfe34a59321f898fce24e9fbbc67` | Imported performance changes, recovery when the game replaces its window, and RT descriptor validation for shadow rays. Integer image loads and descriptor-join lowering need separate translation and gameplay checks. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `56e8ad001364c9a73f36d90db61b56c558f78ed6` | Imported descriptor-slot queue and write-watch optimizations. The other new commits cover documentation and a DualSense follow-up that depends on #1525. Integer image loads and descriptor-join lowering still need separate translation and gameplay checks. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| CNF [#1557](https://github.com/gamingwithhomie/larp/pull/1557) | PR head · `d4d8f95530fbd018840423d60d3b000d5c7463f0` | Imported both fixed-function state commits, including the state replay tests. |
 | CNF | `amd-test` · `e23da0ae27cf804464fc89789bd8dec8e0ba6374` | Includes the 1.2.0 shader batch and merges checked `main` changes. The custom-resolution HDR fix came from this branch. |
 | CNF | `amd-v1.1.8` · `0e95de67d2aa098af19407dfe497feca6faa9311` | Older AMD test line. Its unique candidates were compared with the newer AMD branch. |
-| CNF | `linux-test` · `60cd56716ead4a77791bc9e1d35c928874589763` | The latest merge carries the shared 1.2.0 shader batch. |
+| CNF | `linux-test` · `7578ad35d064092e66b8de785f9bf71c22e78038` | Two sync merges bring this branch up to CNF main's previous checkpoint, `05e5f00`. |
 | CNF | `stock-original` · `85b5b41a99d7685823ce43854b5f524f3109f536` | Original source baseline, already in this fork's history. |
-| [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `f91072afbff8a15bcbf6afbe1a7bbb3a974ca6e6` | Imported AVX2 shadow diffs. The merge base is `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. Anti-Lag 2, the FSR swap chain, and the shader-cache epoch changes need separate validation. |
+| [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `f91072afbff8a15bcbf6afbe1a7bbb3a974ca6e6` | Imported AVX2 shadow diffs. The merge base is `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. Anti-Lag 2, the FidelityFX swap-chain integration, and the shader-cache epoch changes need separate validation. |
+| larp-amd [#134](https://github.com/iceboerg00/larp-amd/pull/134) | PR head · `ed302c0b1b93ae2aefbede1cd1b90759e4893f3c` | Imported independent read handles for DirectStorage workers. |
+| larp-amd [#218](https://github.com/iceboerg00/larp-amd/pull/218) | PR head · `da08edca9200b7bb1b65a0704b0fb38208c35d21` | Imported frame pacing, the plain-present relay, and DPI-aware swap-chain sizing. The port waits on the new queue before releasing or replacing the swap chain. |
 | larp-amd | `stable` · `257438a34edbef2b6a0c63a2598267046389c38b` | Primarily the older RX 6000 release line. |
 | larp-amd | `strides-keep` · `b5eeab8b3198706b25be1edc5fe3827eca0c4586` | The shared stride, indirect-draw, and one-time pipeline fixes are already here. Later shader experiments target RX 6000. |
 | [Wizardslop](https://github.com/wizard369op/wizardslop) | `main` · `d8a5718077af189fd22857708c038686944a33a5` | Version 0.3.5 restores a three-quarter CPU share by default after 0.3.4 slowed warmup on 16–24 GB systems. This fork already uses the three-quarter share. |
@@ -81,6 +83,12 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 
 ### Recent imports
 
+- The descriptor-slot queue skips previously stamped entries. Write-watch lookups use sorted
+  ranges and view guards skip clean blocks without copying them.
+  [CNF #1576](https://github.com/gamingwithhomie/larp/pull/1576) · [CNF #1587](https://github.com/gamingwithhomie/larp/pull/1587)
+- Draws skip redundant D3D12 state calls. DirectStorage workers can read the same archive
+  through separate handles, and frame generation paces frames from GPU completion.
+  [CNF #1557](https://github.com/gamingwithhomie/larp/pull/1557) · [larp-amd #134](https://github.com/iceboerg00/larp-amd/pull/134) · [larp-amd #218](https://github.com/iceboerg00/larp-amd/pull/218)
 - The presenter rebuilds its swap chain if the game destroys the old window. Custom-resolution
   HDR10 uses the scene as the base under the SDR interface, and the HDR switch accepts whitespace.
   [CNF window recovery](https://github.com/gamingwithhomie/larp/pull/1329) · [CNF HDR planes](https://github.com/gamingwithhomie/larp/pull/1146) · [CNF HDR switch](https://github.com/gamingwithhomie/larp/pull/982)
