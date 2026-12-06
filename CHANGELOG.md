@@ -8,6 +8,14 @@ credited in the [README](README.md#recent-imports).
 
 ### Added
 
+- AMD FSR accepts opt-in automatic exposure and pre-exposure overrides through
+  `LARP_FSR_AUTO_EXPOSURE` and `LARP_FSR_PRE_EXPOSURE`. [CNF `718f436`](https://github.com/gamingwithhomie/larp/commit/718f436855be76da2120112c23ef6aa0b745f4c4)
+- The four keyboard right-stick directions are editable in F10. The default uses the active
+  bindings file. Darner mode accepts `LookUp`, `LookDown`, `LookLeft`, and `LookRight` in
+  `bindings.ini`. The other mouse mode uses `right_stick_*` in `controls.ini`. [CNF `6e2e7f1`](https://github.com/gamingwithhomie/larp/commit/6e2e7f180263746385f849af77b98e5ea648cc8d)
+- Hold Alt in Darner mouse mode to steer a positional right stick in minigames. It holds its
+  deflection until moved or released. W and S operate the left stick in the driver seat while
+  Alt is held. [CNF Mouse & Keyboard `5866481`](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard/commit/586648135bbd1d924d4b65a83d27c18e06d8cfd7)
 - **First-person view** on game build 1.0.2.1, toggled with F7 or the F10 menu.
 - **Darner mouse and keyboard** can be toggled in the F10 menu while playing.
 - **HUD exclusion for FSR frame generation** reduces HUD ghosting during interpolation.
@@ -21,6 +29,15 @@ credited in the [README](README.md#recent-imports).
 
 ### Changed
 
+- Command lists keep a sparse map of persistent descriptor tables, release oversized scratch
+  vectors at reset, and retain up to eight recycled entries. Placed-texture diagnostics count
+  cache hits with padding using a counter. [CNF `a3e5531`](https://github.com/gamingwithhomie/larp/commit/a3e55315a7ba6de5c9a5a74fd234fd92da6ddbb9)
+- The inactive mip cache enforces its budget-derived ceiling on every insertion. Completed,
+  idle upload arenas are reclaimed after five seconds. [CNF `e159429`](https://github.com/gamingwithhomie/larp/commit/e159429457f86462a432e2fb498d0993e58e4f87)
+- Idle title-memory windows use the lower of free physical RAM and estimated Windows commit
+  headroom, with potential page-file growth included by default. [ReVictory-RDNA3 `6cdf588`](https://github.com/VGLALALA/ReVictory-RDNA3/commit/6cdf5883182810bfe2ddca027d787c23e5483fad)
+- Translated RayQuery paths skip procedural primitives. Larp builds triangle-only bottom-level
+  acceleration structures. [CNF `f8141d2`](https://github.com/gamingwithhomie/larp/commit/f8141d299f2ac9a35764a784d65d2ff0cb324f57)
 - Warm starts retain graphics pipelines requested by earlier draws. A Windows commit guard
   stops additional retention for the run below 4 GiB of headroom or if the query fails.
   Set `LARP_KEEP_DRAWN_PIPELINES=0` to disable retention.
@@ -46,13 +63,22 @@ credited in the [README](README.md#recent-imports).
 
 ### Fixed
 
+- Placed descriptor keys ignore padding, preserve Texture1DArray minimum LOD, and force a
+  rebuild when the title creates another view at the same address. [CNF `a3e5531`](https://github.com/gamingwithhomie/larp/commit/a3e55315a7ba6de5c9a5a74fd234fd92da6ddbb9) · [CNF `d569e10`](https://github.com/gamingwithhomie/larp/commit/d569e1002d7174deb3669b3afe7f8cfb68e67493) · [CNF `a398502`](https://github.com/gamingwithhomie/larp/commit/a398502ab502bfc64f5fde4189023d30b8a3a9c4)
+- Heap-selected typed buffer views use matching DXIL types for d16 integer loads and stores.
+  Normalized buffer codes round to the nearest float, and four replacement shaders mask
+  format flags out of buffer strides. [CNF `7fbcda4`](https://github.com/gamingwithhomie/larp/commit/7fbcda4bdbc4c0998de696b6d829a70bfdb3f566) · [cool_fox `9a6c829`](https://git.gtahub.st/mangfufu/cool_fox/commit/9a6c829d6818a0ca0f1029d417e1e5eef6714eae)
+- The cascade replacement reads its scalar `R32_UINT` view as an integer.
+  [CNF `69b17a9`](https://github.com/gamingwithhomie/larp/commit/69b17a98aa1e8440ab72e8d65291ba3940457671)
+- Native Windows AMD scalarizes uniform, nonconstant pixel-shader heap indices by default.
+  Compute shaders that combine view reads and writes with a group barrier mark their UAV
+  handles globally coherent. [CNF `e63f5f1`](https://github.com/gamingwithhomie/larp/commit/e63f5f1334c8155674b6ccdfbea55508026c5145) · [CNF `df50774`](https://github.com/gamingwithhomie/larp/commit/df507746a09b9104db8ed216cef5c2cb89a68969)
 - APU heap range checks reject arithmetic overflow and accesses that extend beyond the allocation. [CNF `0d9d55f`](https://github.com/gamingwithhomie/larp/commit/0d9d55ffa14fa62aab1a6ad4c2c3e22123ca3591)
 - Pipeline streams reject truncated subobjects and accept final blend and sample descriptions without trailing alignment. [CNF `37f7cb9`](https://github.com/gamingwithhomie/larp/commit/37f7cb9b0478e7b56d9765da9172f38d604bb0a9) · [CNF `bd86052`](https://github.com/gamingwithhomie/larp/commit/bd86052916ca3dd28d3f9643d7f947ccd0c8e756)
 - `controls.ini` accepts UTF-16 LE and BE with a byte order mark. Legacy code-page bytes in comments no longer prevent loading valid bindings. [CNF `db2e75e`](https://github.com/gamingwithhomie/larp/commit/db2e75e97f88b36a0856bb29100409d6dc35a3d7)
 - `v_interp_p2_f16` now applies output scaling and clamp, and writes the selected
   half of the destination register. [VIctory PR #1696](https://github.com/Marvisak/VIctory/pull/1696)
-- Persistent descriptor-table copies release their allocations after 16 unused
-  command-list resets. Based on the GIMZZY 2.0.0 source snapshot.
+- The GIMZZY 2.0.0 snapshot supplied the earlier idle descriptor-table reclamation.
 - Shader loads and stores spanning a guest page boundary use the mappings for
   both pages. [CNF `9150c78`](https://github.com/gamingwithhomie/larp/commit/9150c78a553b7499f9f2f13399a0dca5af51291a)
 - On the verified 1.0.2.1 retail executable, the range allocator serializes slot
@@ -76,6 +102,24 @@ credited in the [README](README.md#recent-imports).
 
 ### Notes
 
+- The Windows x64 release build passed with Rust 1.98.1 and Microsoft DXC 1.10.2611.19.
+  Verified 85 compiled replacements and 69 matching sidecars. The GPU, HLE, and shader
+  suites passed 88 default tests. The RX 7800 XT passed the four typed-buffer dispatch tests,
+  page-boundary dispatch, and disk shader-cache replay with Agility SDK 620. DXC disassembly
+  and the GPU diagnostics check passed. The system WARP device offered Shader Model 6.2.
+
+- The whole-wave f16 inline-constant test passed on Larp before a translator change. Larp's
+  DPP and SDWA moves already lower through the modified integer values, and native Wave64
+  is already preferred on RDNA 3. [VIctory f16](https://git.gtahub.st/github/Marvisak--VIctory/commit/f3578e386ea0f06153445af10a698df029620aad) · [ReVIctory #135](https://github.com/ReTerryDavis/ReVIctory/pull/135) · [ReVIctory #95](https://github.com/ReTerryDavis/ReVIctory/pull/95)
+- The tree-blink and black-sky patches depend on ReVIctory's descriptor submission and
+  level-2 in-place buffer paths. The queue marks and pool retirement changes target that
+  renderer's texture queue and allocation pools. These remain outside this import.
+  [Tree blink](https://github.com/ReTerryDavis/ReVIctory/pull/178) · [Black sky](https://github.com/ReTerryDavis/ReVIctory/pull/128) · [Queue marks](https://github.com/ReTerryDavis/ReVIctory/commit/bbcc5136581c3ae8d0251dfc86ace0e1c22b5ce0) · [Pool retirement](https://github.com/ReTerryDavis/ReVIctory/commit/b172f03a07e1a275cd98e844d4f3e0b812b8f828)
+- The positional right-stick port uses explicit Alt activation. The donor's automatic
+  minigame detection depends on camera hooks and offsets from its separate input implementation.
+- Shader and pipeline keys change in this update. Existing caches can stay in place.
+  Expect translation and pipeline compilation on first launch. Texture reloads, long-session
+  memory, and ray-query performance still need gameplay measurements.
 - The pipeline warmup import can reuse existing caches. The first play session populates the new
   `drawn-pipelines.txt` sidecar in the pipeline cache for subsequent warm starts.
 - The Windows x64 release build and 18 GPU unit tests passed. An offline run over 88,782 cached

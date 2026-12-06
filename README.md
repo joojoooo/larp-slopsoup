@@ -24,7 +24,7 @@ This is an independent community project. You supply your own copy of the game a
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming, input support, and GPU fixes carried through the upstream ports. |
 | [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | Opt-in frame timing and RX 7900 XTX benchmarks that informed the pipeline warmup work. |
 | [ReVictory](https://github.com/ReTerryDavis/ReVIctory) | A separate renderer and title-function implementations used as references when comparing fixes. |
-| GIMZZY 2.0.0 source snapshot | Reclaiming idle persistent descriptor tables. The snapshot also helped identify the shader, copy scheduling, and allocator fixes listed below. |
+| GIMZZY 2.0.0 source snapshot | Reclaiming idle persistent descriptor tables. The snapshot also helped identify shader, copy scheduling, and allocator fixes. |
 
 The current review list also includes [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard)
 and [VIgilante](https://git.gtahub.st/johnders/VIgilante). The [GTA HUB CNF mirror](https://git.gtahub.st/recklessfish/CNF-Larp)
@@ -44,7 +44,7 @@ remain outside these ranges.
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
 | [CNF](https://github.com/gamingwithhomie/larp) | `main` · `03064a8ac8939cbdff29e5462f2703759325d931` | December 6 additions include cached-recipe processing, GPU memory reclamation, HDR presentation, and smaller draw-path fixes. The merge base with this fork is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
-| CNF | `amd-test` · `f8141d299f2ac9a35764a784d65d2ff0cb324f57` | Adds a cascade shader format correction and a triangle-only ray-query optimization to evaluate separately. |
+| CNF | `amd-test` · `f8141d299f2ac9a35764a784d65d2ff0cb324f57` | Supplied the cascade shader format correction and triangle-only ray queries. |
 | CNF | `amd-v1.1.8` · `0e95de67d2aa098af19407dfe497feca6faa9311` | Older AMD test line. Its unique candidates were compared with the newer AMD branch. |
 | CNF | `linux-test` · `4ca149013b986af1d89145c0c408da81fc00c9a0` | The latest merge brings in shared changes from `main` through the MFG update. |
 | CNF | `stock-original` · `85b5b41a99d7685823ce43854b5f524f3109f536` | Original source baseline, already in this fork's history. |
@@ -57,11 +57,11 @@ remain outside these ranges.
 | [Darner](https://git.gtahub.st/trustno1/Darner) | `main` · `69999004330bcfee67bc445b762aca55794c89c3` | The new commits add benchmark tooling and a benchmark save. The page-crossing work on `task-c1` overlaps the fix already imported from CNF. |
 | Darner | `task-c1` · `6e5b79ed2a7830545df9bcaf6acadf63e0241e63` | Typed-buffer and cross-page test follow-ups. |
 | [Darner GitHub mirror](https://github.com/tyr0nsur/Darner) | `main` · `f362b06d3de42e5143b701e5e72a6f89be2d7041` | The mirror includes the benchmark tooling and its own attribution edits. |
-| [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard) | `main` · `51611f82ba88e87e55a66994462aadf1dadf5c28` | Right-stick minigame controls are a candidate for an isolated port. The latest RAM fixes overlap CNF and the existing idle-table cleanup. |
+| [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard) | `main` · `51611f82ba88e87e55a66994462aadf1dadf5c28` | The positional right stick for minigames was adapted to Larp. The latest RAM fixes overlap CNF and the existing idle-table cleanup. |
 | CNF Mouse & Keyboard | `community-mnk` · `eefe3d8fa113290c02cd67a134ee38cc4a0f5e91` | Broader input, keybinding, and HUD prompt port. |
 | [VIgilante](https://git.gtahub.st/johnders/VIgilante) | `main` · `9d035d95651c255038cd730a7717a6474a63a241` | Version 2.0.12 follows launcher changes and reverts of compact placed-view shapes, the DirectStorage rewrite, and the descriptor bitmap cap. |
 | [GTA HUB CNF mirror](https://git.gtahub.st/recklessfish/CNF-Larp) | `main` · `345fcde44a671b57ef3ff3a296e7d5cc6acb6d90` | Older republished snapshot. Prefer individual source patches with history from CNF. |
-| [VIctory GTA HUB mirror](https://git.gtahub.st/github/Marvisak--VIctory) | `main` · `63bcca43c6a00a758510398fa43096ce7e4f7df0` | The original GitHub repository was inaccessible. The mirror supplies the whole-wave f16 correction below. |
+| [VIctory GTA HUB mirror](https://git.gtahub.st/github/Marvisak--VIctory) | `main` · `63bcca43c6a00a758510398fa43096ce7e4f7df0` | The original GitHub repository was inaccessible. The mirror supplied the whole-wave f16 regression test. |
 | VIctory GTA HUB mirror | `fix/tests-without-gpu` · `66d9dc3a3c64eae52ba112aeceacfbd1fe21cfd5` | Alternate test branch contains the earlier half-float interpolation import. |
 | [DelusionFix](https://github.com/DelusionalWizard/DelusionFix) | `main` · `67630aa0f7ec9a64aafda0b7fcaca3dc24f9e395` | The latest changes tune sub-12 GiB budgets, warmup, and launcher settings. Shared runtime fixes can be sourced from their original patches. |
 | [VIctory-xmem](https://github.com/lobomfz/VIctory-xmem) and [GTA HUB mirror](https://git.gtahub.st/github/lobomfz--VIctory-xmem) | `main` · `8c4e6633098326b94873f86140974306824b0cce` | Both hosts returned the same tip. The Greyfinch endpoint timed out. Opus PCM scratch reuse is a portable follow-up for this fork's additional conversion path. [`9d37ee13`](https://github.com/lobomfz/VIctory-xmem/commit/9d37ee137b4d514b08a8d0c37768e796db114d85) |
@@ -73,37 +73,16 @@ remain outside these ranges.
 | GIMZZY | 2.0.0 source snapshot | Last documented snapshot. No public Git branch was found to checkpoint. |
 | XCL | Git checkpoint unavailable | Behavioral reference. Both the original and successor GitHub repositories were inaccessible. |
 
-#### Recommended merge order
-
-1. **Long-session RAM and texture correctness.** Port CNF's placed-view and draw allocation
-   fixes together with the Texture1DArray minimum-LOD and same-address descriptor-rebuild
-   follow-ups. Check texture reloads and memory use with this fork's idle-table cleanup.
-   ReVictory's tree-blink fix is a lead if that symptom reproduces on Larp.
-   [Allocation fix](https://github.com/gamingwithhomie/larp/commit/a3e55315a7ba6de5c9a5a74fd234fd92da6ddbb9) · [Minimum LOD](https://github.com/gamingwithhomie/larp/commit/d569e1002d7174deb3669b3afe7f8cfb68e67493) · [Descriptor rebuild](https://github.com/gamingwithhomie/larp/commit/a398502ab502bfc64f5fde4189023d30b8a3a9c4) · [Tree blink](https://github.com/ReTerryDavis/ReVIctory/pull/178)
-2. **Shader data correctness.** Test the d16 integer-view change together with its four replacement
-   shaders. Test the separate scalar UINT cascade fix with its replacement shader. Both patches
-   passed individual read-only application checks. Reproduce the whole-wave f16 and DPP/SDWA
-   regressions on Larp before porting those fixes.
-   [CNF d16](https://github.com/gamingwithhomie/larp/commit/7fbcda4bdbc4c0998de696b6d829a70bfdb3f566) · [Original cool_fox patch](https://git.gtahub.st/mangfufu/cool_fox/commit/9a6c829d6818a0ca0f1029d417e1e5eef6714eae) · [Cascade SRV](https://github.com/gamingwithhomie/larp/commit/69b17a98aa1e8440ab72e8d65291ba3940457671) · [VIctory f16](https://git.gtahub.st/github/Marvisak--VIctory/commit/f3578e386ea0f06153445af10a698df029620aad) · [ReVIctory DPP/SDWA](https://github.com/ReTerryDavis/ReVIctory/pull/135)
-3. **Windows AMD shader stability.** Test the pixel-only uniform descriptor-index workaround
-   on the RX 7800 XT. Evaluate the coherent compute-view fix independently for mouth rendering.
-   Larp already starts with native Wave64 on this card, which covers the reason for the donor's
-   Wave32-relaxation guard. Benchmark triangle-only ray queries after confirming the geometry
-   contract for the translated paths.
-   [Pixel descriptors](https://github.com/gamingwithhomie/larp/commit/e63f5f1334c8155674b6ccdfbea55508026c5145) · [Coherent views](https://github.com/gamingwithhomie/larp/commit/df507746a09b9104db8ed216cef5c2cb89a68969) · [Wave32 guard](https://github.com/ReTerryDavis/ReVIctory/pull/95) · [Ray queries](https://github.com/gamingwithhomie/larp/commit/f8141d299f2ac9a35764a784d65d2ff0cb324f57)
-4. **Memory pressure and lock contention.** Test CNF's mip and upload reclamation in a long
-   session. Evaluate ReVictory-RDNA3's idle-window change if Windows commit headroom runs low.
-   Profile Larp before adapting the Darner queue marks or ReVIctory's pool retirement pattern.
-   The quoted 33–44 seconds measures cumulative lock wait on Darner. ReVIctory's black-sky fix
-   depends on its own level-2 in-place buffer path.
-   [Mip and uploads](https://github.com/gamingwithhomie/larp/commit/e159429457f86462a432e2fb498d0993e58e4f87) · [Commit headroom](https://github.com/VGLALALA/ReVictory-RDNA3/commit/6cdf5883182810bfe2ddca027d787c23e5483fad) · [Queue marks `bbcc5136`](https://github.com/ReTerryDavis/ReVIctory/commit/bbcc5136581c3ae8d0251dfc86ace0e1c22b5ce0) · [Pool retirement `b172f03a`](https://github.com/ReTerryDavis/ReVIctory/commit/b172f03a07e1a275cd98e844d4f3e0b812b8f828) · [In-place copy ordering](https://github.com/ReTerryDavis/ReVIctory/pull/128)
-5. **Optional FSR and input features.** Adapt CNF's FSR exposure controls to this fork's AMD
-   runtime path. Compare CNF's keyboard right-stick bindings with CNF Mouse & Keyboard's
-   mouse-driven right stick for minigames.
-   [FSR exposure](https://github.com/gamingwithhomie/larp/commit/718f436855be76da2120112c23ef6aa0b745f4c4) · [Keyboard right stick](https://github.com/gamingwithhomie/larp/commit/6e2e7f180263746385f849af77b98e5ea648cc8d) · [Mouse right stick](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard/commit/586648135bbd1d924d4b65a83d27c18e06d8cfd7)
-
 ### Recent imports
 
+- CNF's placed-view and draw-table memory fixes. Placed views preserve Texture1DArray minimum
+  LOD and rebuild when the title recreates a descriptor at the same address. Mip and upload
+  reclamation return unused memory sooner. ReVictory-RDNA3's commit estimate also accounts
+  for page-file growth when timing idle memory release. [Changelog](CHANGELOG.md#changed)
+- CNF's integer buffer and cascade shader fixes, the Windows AMD pixel descriptor workaround,
+  coherent compute UAVs, and triangle-only ray queries. [Changelog](CHANGELOG.md#fixed)
+- Opt-in FSR exposure overrides, F10 right-stick keyboard bindings, and Alt-held positional
+  mouse input in Darner mode for minigames. [Changelog](CHANGELOG.md#added)
 - CNF's warm-start retention for previously drawn graphics pipelines and one-at-a-time decoding
   of cached recipes, plus ReVictory-RDNA3's opt-in frame timing. The first run records pipeline
   requests for later warm starts. `LARP_KEEP_DRAWN_PIPELINES=0` disables retention for A/B runs
