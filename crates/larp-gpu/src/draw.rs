@@ -895,6 +895,8 @@ impl State {
 struct Built {
     /// It holds a list.
     made: bool,
+    /// State resets since this persistent table's copy was built.
+    idle_resets: u8,
     /// Where it stands: the part of the title's list, the host list
     /// ([`HostList::id`]), the state's serial in the order of lists
     /// ([`State::live`]), the view heap (`heap_key`), the persistent
@@ -2113,7 +2115,7 @@ impl State {
         root_uav_slots.reuse();
         // (Kept with their vectors' room: a list reset forgets them.)
         table_slots.iter_mut().flatten().for_each(SlotTable::forget);
-        persistent.iter_mut().for_each(|b| b.made = false);
+        persistent.iter_mut().for_each(|b| b.reset_persistent());
         singles.0 = 0;
         singles.1.reuse();
         list_views.reuse();
@@ -5303,6 +5305,7 @@ impl State {
             (built.part, built.list, built.live, built.heap, built.writes) =
                 (self.part, list.id(), self.live.serial(), heap_key, writes);
             (built.counts, built.count, built.layout, built.made) = (now, count, layout, true);
+            built.idle_resets = 0;
             tablefill::add(if matches!(described, Described::Persistent(_)) { N::BuiltPersistent } else { N::BuiltTransient }, 1);
             tablefill::add(N::Entries, built.entries.len() as u64);
             tablefill::add(N::Bytes, built.bytes.len() as u64);
@@ -6738,6 +6741,19 @@ fn walked(entry: u32, found: &Entry) -> u32 {
 }
 
 impl Built {
+    const IDLE_RESETS: u8 = 16;
+
+    /// Keeps the allocations across a completed recording for quick reuse.
+    /// Releases the copy after 16 subsequent resets that never rebuilt it.
+    fn reset_persistent(&mut self) {
+        self.made = false;
+        let age = self.idle_resets.saturating_add(1);
+        if age == Self::IDLE_RESETS + 1 {
+            *self = Self::default();
+        }
+        self.idle_resets = age;
+    }
+
     /// Sets `owed` and `owing` by the entries that are [`OWED`].
     fn owe(&mut self) {
         self.owing.clear();
@@ -6756,6 +6772,20 @@ impl Built {
     fn owes(&self, k: u32) -> bool {
         self.owing.get(k as usize / 64).is_some_and(|w| w & 1 << (k % 64) != 0)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn idle_persistent_table_releases_its_allocations() {
+    let mut table = Built { made: true, words: vec![1], entries: vec![2], ..Built::default() };
+    for _ in 0..Built::IDLE_RESETS {
+        table.reset_persistent();
+        assert!(!table.made);
+        assert_eq!(table.words, [1]);
+    }
+    table.reset_persistent();
+    assert_eq!(table.words.capacity(), 0);
+    assert_eq!(table.entries.capacity(), 0);
 }
 
 /// How long the work of `readable`'s answer stands; with none, it is owed
