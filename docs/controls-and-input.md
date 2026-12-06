@@ -1,5 +1,44 @@
 # Controls, Mouse & Keyboard, DualSense & Trainer Guide
 
+## Hotkeys
+
+| Shortcut | Action |
+|---|---|
+| `F6` | Release or recapture the mouse when Darner mouse and keyboard is enabled. You can also click back into the game to recapture it. |
+| `[` / `]` | Lower or raise Darner mouse sensitivity during this session. Each press divides or multiplies it by 1.15. |
+| `F7` | Toggle first-person view on foot and while driving in the standard build. Requires game build **1.0.2.1**. The same setting is in **F10 → Picture → First-person view**. |
+| `F9` | Show or hide the performance overlay with frame rate, frame times, and VRAM use. |
+| `F10` | Open or close Larp's settings menu. Opening it releases the mouse. |
+| `Alt+Enter` | Switch between borderless fullscreen and the previous windowed layout. |
+| `Alt+Tab` | Switch away from the game and release the mouse. |
+| `Alt+F4` | Close the game window. |
+
+Enable the Darner mouse shortcuts under **F10 → Picture → Mouse and keyboard (Darner)**.
+`LARP_MNK=1` enables the mode at startup and locks the menu setting. Mouse capture and the
+sensitivity shortcuts require Darner's native mouse camera.
+
+### F10 settings menu
+
+On an Xbox controller, press **View + Menu** (Back + Start on older pads) or
+**LB + RB + View** to open or close the menu. On PlayStation, use **Create/Share + Options**
+or **L1 + R1 + Create/Share**. With native PlayStation HID input, a touchpad click can also serve as View.
+
+| Action | Keyboard | Controller |
+|---|---|---|
+| Move between settings | `Up` / `Down` | D-pad or left stick up/down |
+| Previous page | `Left` or `Page Up` | D-pad or left stick left, or `LB` / `L1` |
+| Next page | `Right`, `Tab`, or `Page Down` | D-pad or left stick right, or `RB` / `R1` |
+| Open the selected setting or apply a value | `Enter` | `A` / `Cross` |
+| Cycle values while editing | Any arrow key | D-pad or left stick |
+| Cancel an edit or close the menu | `Esc` | `B` / `Circle` |
+
+### Diagnostics builds
+
+| Shortcut | Action |
+|---|---|
+| `F7` | Request a frame capture with render targets. Set `LARP_CAPTURE` to the output folder. Use the F10 **First-person view** setting to change the camera in a diagnostics build. |
+| `F8` | Start or stop continuous GPU pass recording when `LARP_RECORD` is set to a valid shader hash or list of hashes. |
+
 ---
 
 ## 1. Mouse & Keyboard (`LARP_CONTROLS=auto|mnk|pad`)
@@ -10,7 +49,7 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 - **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (when no controller is active, or anytime when `LARP_CONTROLS=mnk`).
 - **Release mouse:** Press **`F10`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
 
-### Default PC Keyboard & Mouse Bindings
+### Default Built-in Keyboard & Mouse Bindings
 
 | Action | Default Key / Mouse Button | Xbox Equivalent |
 |---|---|---|
@@ -18,7 +57,7 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Camera Look / Aim** | **Mouse Movement** *(or `I` `J` `K` `L`)* | Right Stick |
 | **Shoot / Accelerate (Gas)** | **Left Mouse Button** *(or `X`)* | Right Trigger (`RT`) |
 | **Aim / Brake / Reverse** | **Right Mouse Button** *(or `Z`)* | Left Trigger (`LT`) |
-| **Sprint** | `Left Shift` | `A` |
+| **Sprint** | `Shift` | `A` |
 | **Confirm / Accept** | `Enter` | `A` |
 | **Jump / Handbrake** | `Space` | `X` |
 | **Reload / Cancel / Back** | `R` / `Backspace` | `B` |
@@ -27,14 +66,15 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Weapon Wheel** | `Tab` / **Mouse Side Button 4** | Left Bumper (`LB`) |
 | **Take Cover** | `Q` / **Mouse Side Button 5** | Right Bumper (`RB`) |
 | **Cycle Weapons / D-Pad Left-Right** | **Mouse Scroll Wheel** | D-Pad Left / Right |
-| **Crouch / Stealth** | `Left Ctrl` | Left Stick Click (`L3`) |
+| **Crouch / Stealth** | `Ctrl` | Left Stick Click (`L3`) |
 | **Look Behind** | `C` / **Middle Mouse Click** | Right Stick Click (`R3`) |
 | **Phone / D-Pad** | `1` `2` `3` `4` *(or Arrow Keys)* | D-Pad Up / Down / Left / Right |
 | **Camera Mode / View** | `V` | View / Select |
 | **Pause / Map** | `Esc` / `P` / `M` | Menu / Start |
-| **Larp Settings Menu** | **`F10`** | — |
-| **Larp Performance Overlay** | **`F9`** | — |
-| **Borderless Window Toggle** | **`Alt + Enter`** | — |
+
+Darner mode uses `bindings.ini` in the runtime folder next to `series-x.cmd`, or in `bin/`,
+with `LARP_MNK_BINDINGS` as an explicit path override. While driving, the forward and backward
+movement bindings control throttle and brake.
 
 ### Customizing Keybinds & Sensitivity (`controls.ini`)
 `controls.ini` is **optional** (defaults work automatically without creating it). To customize bindings or sensitivity:
