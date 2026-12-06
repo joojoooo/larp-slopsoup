@@ -34,7 +34,8 @@ See the [changelog](CHANGELOG.md) for what landed. The commit history records th
 
 ### Source review checkpoints
 
-Checked on 2026-12-06 against `larp-slopsoup/main` at `c1d70ee26149a25d1da6255d9a6f982b4ef6e411`.
+Checked on 2026-12-06. The performance pass started at `c1d70ee26149a25d1da6255d9a6f982b4ef6e411`
+and the graphics and stability follow-up at `7235b50`.
 These tips record history and patch triage. The changelog and commit history identify the patches
 reviewed in full and imported. For the next check, verify each saved tip is an ancestor of the new
 tip and review `<saved-tip>..<new-tip>`. If a branch was rewritten, compare from the merge base
@@ -43,8 +44,8 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
-| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `05e5f00aa226cfe34a59321f898fce24e9fbbc67` | Imported shader compiler, copy planner, pipeline wait, RT, and shadow pool improvements. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
-| CNF | `amd-test` · `4e8125dba056dd657ae02e9fcae39bfcfd40a135` | Includes the 1.2.0 shader batch. The RT structure-map lock change needs a separate review of writer progress and resource lifetime. |
+| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `05e5f00aa226cfe34a59321f898fce24e9fbbc67` | Imported performance changes, recovery when the game replaces its window, and RT descriptor validation for shadow rays. Integer image loads and descriptor-join lowering need separate translation and gameplay checks. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| CNF | `amd-test` · `e23da0ae27cf804464fc89789bd8dec8e0ba6374` | Includes the 1.2.0 shader batch and merges checked `main` changes. The custom-resolution HDR fix came from this branch. |
 | CNF | `amd-v1.1.8` · `0e95de67d2aa098af19407dfe497feca6faa9311` | Older AMD test line. Its unique candidates were compared with the newer AMD branch. |
 | CNF | `linux-test` · `60cd56716ead4a77791bc9e1d35c928874589763` | The latest merge carries the shared 1.2.0 shader batch. |
 | CNF | `stock-original` · `85b5b41a99d7685823ce43854b5f524f3109f536` | Original source baseline, already in this fork's history. |
@@ -80,6 +81,12 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 
 ### Recent imports
 
+- The presenter rebuilds its swap chain if the game destroys the old window. Custom-resolution
+  HDR10 uses the scene as the base under the SDR interface, and the HDR switch accepts whitespace.
+  [CNF window recovery](https://github.com/gamingwithhomie/larp/pull/1329) · [CNF HDR planes](https://github.com/gamingwithhomie/larp/pull/1146) · [CNF HDR switch](https://github.com/gamingwithhomie/larp/pull/982)
+- Five shadow-ray replacements verify that a light record's heap slot holds a ray-tracing
+  structure before tracing it. The original world-entry crash report was on an RX 6950 XT.
+  [CNF RT descriptor guard](https://github.com/gamingwithhomie/larp/pull/1042)
 - Shader compilation uses stack buffers and precomputed constants for DXBC container hashes,
   direct GFX10 opcode lookups, and allocation-free VALU width parsing.
   [CNF hash](https://github.com/gamingwithhomie/larp/commit/5ed69ae7a2fc56dc0be6ce75ac92b168e6a011d7) · [CNF lookup](https://github.com/gamingwithhomie/larp/commit/17f7c2f20b2065472a99356862308d8fe02cc0bc)

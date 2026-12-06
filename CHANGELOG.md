@@ -76,6 +76,15 @@ credited in the [README](README.md#recent-imports).
 
 ### Fixed
 
+- Rebuild the swap chain when the game destroys its first window and presents to a replacement
+  window. This addresses a white window with working audio and input.
+  [CNF #1329](https://github.com/gamingwithhomie/larp/pull/1329)
+- Present the HDR10 scene as the base at custom resolutions when the game supplies the SDR
+  interface first. Accept whitespace around `1` in `LARP_HDR` and `DARNER_HDR`.
+  [CNF #1146](https://github.com/gamingwithhomie/larp/pull/1146) · [CNF #982](https://github.com/gamingwithhomie/larp/pull/982)
+- Treat a light record that points to a non-RT heap descriptor as a missed shadow ray.
+  The host marks RT descriptors so that five replacement shaders can check them before tracing.
+  [CNF #1042](https://github.com/gamingwithhomie/larp/pull/1042)
 - Placed descriptor keys ignore padding, preserve Texture1DArray minimum LOD, and force a
   rebuild when the title creates another view at the same address. [CNF `a3e5531`](https://github.com/gamingwithhomie/larp/commit/a3e55315a7ba6de5c9a5a74fd234fd92da6ddbb9) · [CNF `d569e10`](https://github.com/gamingwithhomie/larp/commit/d569e1002d7174deb3669b3afe7f8cfb68e67493) · [CNF `a398502`](https://github.com/gamingwithhomie/larp/commit/a398502ab502bfc64f5fde4189023d30b8a3a9c4)
 - Heap-selected typed buffer views use matching DXIL types for d16 integer loads and stores.
@@ -115,6 +124,11 @@ credited in the [README](README.md#recent-imports).
 
 ### Notes
 
+- The graphics and stability follow-up passed the Windows x64 release build and 102 default
+  tests, including SDR and HDR10 plane selection. DXV accepted all 85 replacement shaders.
+  Five shadow replacements changed, and all 69 sidecars matched source. Page-boundary
+  dispatch and disk shader and pipeline cache replay passed on the RX 7800 XT. In-game
+  HDR, window recreation, and world-entry behavior still need verification.
 - The Windows x64 release build passed with Rust 1.98.1, MSVC 14.44.35207, and Microsoft
   DXC 1.10.2611.19. The diagnostics build check passed. DXV accepted all 85 replacement
   shaders, and all 69 sidecars matched source. The GPU, HLE, and shader crates passed
