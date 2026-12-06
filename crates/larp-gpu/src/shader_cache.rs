@@ -433,9 +433,9 @@ mod page_boundary;
 #[test]
 #[ignore = "requires D3D12 with shader model 6.6"]
 fn page_boundary_shader_cache_replays_dispatch() {
-    use larp_shader::emit::{self, host::Host};
+    use larp_shader::emit;
 
-    let host = Host::new().expect("D3D12 host");
+    let host = page_boundary::boundary_host();
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

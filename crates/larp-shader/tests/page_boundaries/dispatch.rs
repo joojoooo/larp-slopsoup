@@ -1,19 +1,42 @@
 //! Synthetic guest accesses executed through the translated D3D12 compute pipeline.
 
+use std::ffi::CString;
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
 
 use larp_shader::emit::host::Host;
 use larp_shader::emit::{HostShader, MEMORY_FAULTS, SLOT_FAULTS, SLOT_MEMORY, USER_MEMORY_BASE};
 use larp_shader::native::RootType;
+use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::core::Interface;
+use windows::core::{Interface, PCSTR};
 
 #[path = "page_boundary_input.rs"]
 mod page_boundary_input;
 use page_boundary_input::boundary_container;
+
+/// Lets the test use the same Agility SDK as the runtime on Windows builds with an older inbox D3D12.
+pub(crate) fn boundary_host() -> Host {
+    let Ok(directory) = std::env::var("LARP_TEST_AGILITY_DIR") else {
+        return Host::new().expect("D3D12 host with Shader Model 6.6");
+    };
+    assert!(std::path::Path::new(&directory).is_absolute(), "expected an absolute Agility SDK directory");
+    let path = CString::new(format!("{}\\", directory.trim_end_matches(['\\', '/']))).expect("Agility SDK path");
+    let mut sdk: Option<ID3D12SDKConfiguration1> = None;
+    let mut device: Option<ID3D12Device> = None;
+    // SAFETY: the path names the installed SDK directory and the out pointers
+    // hold the requested COM interfaces. The factory belongs to this test process.
+    unsafe {
+        D3D12GetInterface(&CLSID_D3D12SDKConfiguration, &mut sdk).expect("get Agility SDK configuration");
+        let factory: ID3D12DeviceFactory = sdk.expect("Agility SDK configuration")
+            .CreateDeviceFactory(620, PCSTR(path.as_ptr().cast()))
+            .expect("load Agility SDK 620");
+        factory.CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device).expect("create Agility SDK test device");
+    }
+    Host { device: device.expect("Agility SDK device") }
+}
 
 const PAGE_WORDS: usize = 0x4000;
 const PAGE_BYTES: u64 = 0x1_0000;
@@ -478,7 +501,7 @@ fn adapter_name(host: &Host) -> String {
 #[test]
 #[ignore = "requires a D3D12 device with Shader Model 6.6"]
 fn shader_page_boundaries_dispatch() {
-    let host = Host::new().unwrap();
+    let host = boundary_host();
     eprintln!("D3D12 adapter: {}", adapter_name(&host));
     let translate = |input: &[u8]| larp_shader::emit::translate(input).unwrap();
     resident_boundary_load(&host, translate);

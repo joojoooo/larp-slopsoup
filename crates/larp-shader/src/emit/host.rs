@@ -221,8 +221,12 @@ impl Host {
         unsafe {
             let mut blob = None;
             let mut error = None;
-            D3D12SerializeVersionedRootSignature(&desc, &mut blob, Some(&mut error))
-                .map_err(err)?;
+            // An independently created device can use a newer SDK than the process default.
+            let serialized = match self.device.cast::<ID3D12DeviceConfiguration>() {
+                Ok(config) => config.SerializeVersionedRootSignature(&desc, &mut blob, Some(&mut error)),
+                Err(_) => D3D12SerializeVersionedRootSignature(&desc, &mut blob, Some(&mut error)),
+            };
+            serialized.map_err(|e| format!("serialize root signature: {}", err(e)))?;
             let blob: ID3DBlob = blob.ok_or("no root signature blob")?;
             let bytes = std::slice::from_raw_parts(
                 blob.GetBufferPointer().cast::<u8>(),
