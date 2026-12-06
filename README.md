@@ -22,9 +22,6 @@ This is an independent community project. You supply your own copy of the game a
 | [Wizardslop](https://github.com/wizard369op/wizardslop) | Named upscaler scale settings. |
 | [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | Opt-in debug logging in release builds. |
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming, input support, and GPU fixes carried through the upstream ports. |
-| [VIctory archive](https://git.gtahub.st/github/Marvisak--VIctory) | The compatibility layer CNF was derived from. |
-| [VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD) | AMD BVH builder fixes that reached `larp-amd` through CNF's `amd-test` branch. |
-| [cool_fox archive](https://git.gtahub.st/github/codec-d--cool_fox) | Indirect draw and BC7 decoder fixes credited in the CNF and `larp-amd` commit history. |
 
 The current review list also includes [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard)
 and [VIgilante](https://git.gtahub.st/johnders/VIgilante). The [GTA HUB CNF mirror](https://git.gtahub.st/recklessfish/CNF-Larp)
