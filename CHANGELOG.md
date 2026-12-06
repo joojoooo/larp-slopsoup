@@ -29,6 +29,19 @@ credited in the [README](README.md#recent-imports).
 
 ### Changed
 
+- DXBC hashing uses precomputed MD5 constants and stack buffers. The GFX10 decoder uses a
+  direct opcode table, and VALU width parsing avoids temporary allocations.
+  [CNF hash](https://github.com/gamingwithhomie/larp/commit/5ed69ae7a2fc56dc0be6ce75ac92b168e6a011d7) · [CNF opcode and width lookup](https://github.com/gamingwithhomie/larp/commit/17f7c2f20b2065472a99356862308d8fe02cc0bc)
+- Repeated copies to an identical GPU buffer range keep the last submitted write without
+  re-sorting the range. [CNF #1070](https://github.com/gamingwithhomie/larp/pull/1070)
+- The ray-tracing triangle-copy pass loads a geometry's transform once per active dispatch
+  thread and reuses it across vertices and iterations. [CNF #1278](https://github.com/gamingwithhomie/larp/pull/1278)
+- With `LARP_PIPELINE_WAIT_MS` set, non-lasting quad-mask variants can use the base pipeline
+  while the variant compiles. The wait budget remains available for draws that need it.
+  [CNF #1277](https://github.com/gamingwithhomie/larp/pull/1277)
+- Shadow buffer comparisons use AVX2 when supported. Idle shadow snapshot buffers now have a
+  total cap of 64 MiB, and evicted buffers are freed after unlocking the pool.
+  [larp-amd AVX2](https://github.com/iceboerg00/larp-amd/commit/4215f136773fa2b8ffa2c4be7eafe1d61b7a9efa) · [CNF #1434](https://github.com/gamingwithhomie/larp/pull/1434)
 - Command lists keep a sparse map of persistent descriptor tables, release oversized scratch
   vectors at reset, and retain up to eight recycled entries. Placed-texture diagnostics count
   cache hits with padding using a counter. [CNF `a3e5531`](https://github.com/gamingwithhomie/larp/commit/a3e55315a7ba6de5c9a5a74fd234fd92da6ddbb9)
@@ -102,6 +115,20 @@ credited in the [README](README.md#recent-imports).
 
 ### Notes
 
+- The Windows x64 release build passed with Rust 1.98.1, MSVC 14.44.35207, and Microsoft
+  DXC 1.10.2611.19. The diagnostics build check passed. DXV accepted all 85 replacement
+  shaders, and all 69 sidecars matched source. The GPU, HLE, and shader crates passed
+  96 default tests. The RX 7800 XT passed
+  the typed-buffer, 192-case page-boundary dispatch, disk shader-cache replay, and
+  native pipeline-cache readback tests. The WARP device offered Shader Model 6.2.
+- The standalone DXBC hash benchmark processed 100 × 512 KiB in 64 ms, down from 331 ms
+  with the previous implementation. Gameplay FPS and frametime measurements are pending.
+- Existing caches can stay in place, including the image and DirectStorage caches. The shader
+  source fingerprint changes, which can trigger fresh translation and pipeline compilation
+  during the first launch.
+- The GFX10 port retains the existing instruction traversal and far-jump handling. ReVictory-RDNA3's
+  empty-list optimization remains deferred because the legacy buffer barrier can record a D3D12
+  synchronization command by itself. [Legacy barrier](crates/larp-gpu/src/list.rs#L974) · [Donor patch and benchmark](https://github.com/VGLALALA/ReVictory-RDNA3/commit/f4643bdcb1ff6e88389c09ef003e5531eca26187)
 - The Windows x64 release build passed with Rust 1.98.1 and Microsoft DXC 1.10.2611.19.
   Verified 85 compiled replacements and 69 matching sidecars. The GPU, HLE, and shader
   suites passed 88 default tests. The RX 7800 XT passed the four typed-buffer dispatch tests,

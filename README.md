@@ -34,47 +34,62 @@ See the [changelog](CHANGELOG.md) for what landed. The commit history records th
 
 ### Source review checkpoints
 
-Checked on 2026-12-06 against `larp-slopsoup/main` at `b43ac654ab32cb26ef37f595fb4fd463837837ec`.
-These are the branch tips used for history and patch triage. The remaining candidates still need
-validation before import. For the next check, verify each saved tip is an ancestor of the new tip
-and review `<saved-tip>..<new-tip>`. If a branch was rewritten, compare from the merge base and
-check for equivalent patches already in this fork. Topic branches and open PRs without a checkpoint
-remain outside these ranges.
+Checked on 2026-12-06 against `larp-slopsoup/main` at `c1d70ee26149a25d1da6255d9a6f982b4ef6e411`.
+These tips record history and patch triage. The changelog and commit history identify the patches
+reviewed in full and imported. For the next check, verify each saved tip is an ancestor of the new
+tip and review `<saved-tip>..<new-tip>`. If a branch was rewritten, compare from the merge base
+and check for equivalent patches already in this fork. The table covers the tracked branches and
+selected topics. Check deferred candidates and newly opened PRs separately.
 
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
-| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `03064a8ac8939cbdff29e5462f2703759325d931` | December 6 additions include cached-recipe processing, GPU memory reclamation, HDR presentation, and smaller draw-path fixes. The merge base with this fork is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
-| CNF | `amd-test` · `f8141d299f2ac9a35764a784d65d2ff0cb324f57` | Supplied the cascade shader format correction and triangle-only ray queries. |
+| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `05e5f00aa226cfe34a59321f898fce24e9fbbc67` | Imported shader compiler, copy planner, pipeline wait, RT, and shadow pool improvements. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| CNF | `amd-test` · `4e8125dba056dd657ae02e9fcae39bfcfd40a135` | Includes the 1.2.0 shader batch. The RT structure-map lock change needs a separate review of writer progress and resource lifetime. |
 | CNF | `amd-v1.1.8` · `0e95de67d2aa098af19407dfe497feca6faa9311` | Older AMD test line. Its unique candidates were compared with the newer AMD branch. |
-| CNF | `linux-test` · `4ca149013b986af1d89145c0c408da81fc00c9a0` | The latest merge brings in shared changes from `main` through the MFG update. |
+| CNF | `linux-test` · `60cd56716ead4a77791bc9e1d35c928874589763` | The latest merge carries the shared 1.2.0 shader batch. |
 | CNF | `stock-original` · `85b5b41a99d7685823ce43854b5f524f3109f536` | Original source baseline, already in this fork's history. |
-| [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `a02f9164cf1fe0057e6bdf9096ea4060fd76dcab` | DSP controls are already here. Prefer CNF's narrower Windows AMD pixel-shader change for the heap-index workaround. |
+| [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `f91072afbff8a15bcbf6afbe1a7bbb3a974ca6e6` | Imported AVX2 shadow diffs. The merge base is `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. Anti-Lag 2, the FSR swap chain, and the shader-cache epoch changes need separate validation. |
 | larp-amd | `stable` · `257438a34edbef2b6a0c63a2598267046389c38b` | Primarily the older RX 6000 release line. |
 | larp-amd | `strides-keep` · `b5eeab8b3198706b25be1edc5fe3827eca0c4586` | The shared stride, indirect-draw, and one-time pipeline fixes are already here. Later shader experiments target RX 6000. |
-| [Wizardslop](https://github.com/wizard369op/wizardslop) | `main` · `8df11093e471b07cf73ebd4189380edac2089693` | Version 0.3.4 bundles CNF runtime changes with launcher options. Prefer the original commits for pipeline residency, TAA, and shared runtime fixes. |
+| [Wizardslop](https://github.com/wizard369op/wizardslop) | `main` · `d8a5718077af189fd22857708c038686944a33a5` | Version 0.3.5 restores a three-quarter CPU share by default after 0.3.4 slowed warmup on 16–24 GB systems. This fork already uses the three-quarter share. |
 | Wizardslop | `claude/epic-ritchie-gz9pol` · `af2f459c61845d95fb4c087da01de9e0e55597bb` | The story-mission workaround drops draws or dispatches that use the affected shader. Keep it as a lead if the crash reproduces on the RX 7800 XT. |
-| [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | `main` · `f0b71d63dd88141f5743a018af68a28d5d665706` | The release logging switch is already here. The later descriptor and input changes overlap CNF work. |
-| [Darner](https://git.gtahub.st/trustno1/Darner) | `main` · `69999004330bcfee67bc445b762aca55794c89c3` | The new commits add benchmark tooling and a benchmark save. The page-crossing work on `task-c1` overlaps the fix already imported from CNF. |
+| [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | `main` · `e7480bab80f70ae7117755e64487ddd41bc291c8` | AMD releases bundle host, descriptor, pipeline, input, and packaging changes. The release logging switch is already here. |
+| [Darner](https://git.gtahub.st/trustno1/Darner) | `main` · `e3adbda0d0080a32323271e73cb99c9b82e78b63` | Adds opt-in driving bindings, a replacement-shader loader, and an opt-in try-lock for releasing held queue work. The queue change needs validation against this fork's submission path. |
 | Darner | `task-c1` · `6e5b79ed2a7830545df9bcaf6acadf63e0241e63` | Typed-buffer and cross-page test follow-ups. |
-| [Darner GitHub mirror](https://github.com/tyr0nsur/Darner) | `main` · `f362b06d3de42e5143b701e5e72a6f89be2d7041` | The mirror includes the benchmark tooling and its own attribution edits. |
-| [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard) | `main` · `51611f82ba88e87e55a66994462aadf1dadf5c28` | The positional right stick for minigames was adapted to Larp. The latest RAM fixes overlap CNF and the existing idle-table cleanup. |
+| [Darner GitHub mirror](https://github.com/tyr0nsur/Darner) | `main` · `b7fca30a4e2d24c117d0e90d2dcdf5a339c005ea` | Mirrors the Darner updates with separate source and attribution commits. |
+| [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard) | `main` · `fd74c9f0f18d5c990b2b8f86d4a663f87ba72e07` | The wheelchair aiming follow-up uses the fork's vehicle detection. The earlier positional right stick is already here. |
 | CNF Mouse & Keyboard | `community-mnk` · `eefe3d8fa113290c02cd67a134ee38cc4a0f5e91` | Broader input, keybinding, and HUD prompt port. |
-| [VIgilante](https://git.gtahub.st/johnders/VIgilante) | `main` · `9d035d95651c255038cd730a7717a6474a63a241` | Version 2.0.12 follows launcher changes and reverts of compact placed-view shapes, the DirectStorage rewrite, and the descriptor bitmap cap. |
+| [VIgilante](https://git.gtahub.st/johnders/VIgilante) | `main` · `003e538dffc9916b6a3cd32587995585c271abc8` | Versions 2.0.13–2.0.14 add texture-ahead experiments and thread telemetry. The 7800X3D has no efficiency cores for the optional affinity change. |
 | [GTA HUB CNF mirror](https://git.gtahub.st/recklessfish/CNF-Larp) | `main` · `345fcde44a671b57ef3ff3a296e7d5cc6acb6d90` | Older republished snapshot. Prefer individual source patches with history from CNF. |
 | [VIctory GTA HUB mirror](https://git.gtahub.st/github/Marvisak--VIctory) | `main` · `63bcca43c6a00a758510398fa43096ce7e4f7df0` | The original GitHub repository was inaccessible. The mirror supplied the whole-wave f16 regression test. |
 | VIctory GTA HUB mirror | `fix/tests-without-gpu` · `66d9dc3a3c64eae52ba112aeceacfbd1fe21cfd5` | Alternate test branch contains the earlier half-float interpolation import. |
 | [DelusionFix](https://github.com/DelusionalWizard/DelusionFix) | `main` · `67630aa0f7ec9a64aafda0b7fcaca3dc24f9e395` | The latest changes tune sub-12 GiB budgets, warmup, and launcher settings. Shared runtime fixes can be sourced from their original patches. |
-| [VIctory-xmem](https://github.com/lobomfz/VIctory-xmem) and [GTA HUB mirror](https://git.gtahub.st/github/lobomfz--VIctory-xmem) | `main` · `8c4e6633098326b94873f86140974306824b0cce` | Both hosts returned the same tip. The Greyfinch endpoint timed out. Opus PCM scratch reuse is a portable follow-up for this fork's additional conversion path. [`9d37ee13`](https://github.com/lobomfz/VIctory-xmem/commit/9d37ee137b4d514b08a8d0c37768e796db114d85) |
-| [ReTerryDavis/ReVIctory](https://github.com/ReTerryDavis/ReVIctory) | `main` · `d8d805ee1656cc2f9801b08b81fd00cf6756ebee` | Separate Git history and renderer. The title-function replacements, including AVX-512 descriptor clearing, need title-specific validation. The 7800X3D has one CCD, so the dual-CCD patch is outside this fork's reference configuration. [Recompilation](https://github.com/ReTerryDavis/ReVIctory/commit/22c60db0c0a1f5b8a4a03d5feafac5f71c67feda) · [AVX-512](https://github.com/ReTerryDavis/ReVIctory/pull/133) · [CCD placement](https://github.com/ReTerryDavis/ReVIctory/pull/176) |
+| [VIctory-xmem](https://github.com/lobomfz/VIctory-xmem), [GTA HUB](https://git.gtahub.st/github/lobomfz--VIctory-xmem), and [Greyfinch](https://gf.openbay.app/lobomfz/VIctory-xmem) | `main` · `8c4e6633098326b94873f86140974306824b0cce` | All three hosts returned the same main tip. Opus PCM scratch reuse remains a lead for this fork's additional conversion path. [`9d37ee13`](https://github.com/lobomfz/VIctory-xmem/commit/9d37ee137b4d514b08a8d0c37768e796db114d85) |
+| VIctory-xmem | `rdna2-3` · `b2676d6b0943032239942681b7c6277819e9ced6` | RT barriers, pool residency, and RADV upload experiments use the VIctory renderer. |
+| [ReTerryDavis/ReVIctory](https://github.com/ReTerryDavis/ReVIctory) | `main` · `e19b15b866a476bb5b0eddb08628ed3f5afb4df3` | New RT and pipeline work uses a separate renderer. This fork already scopes the native pipeline cache by adapter and driver. |
 | ReTerryDavis/ReVIctory | `optimization-testing` · `30f351de58f5922bde62506d169b1ce16e09886e` | Older experimental branch ending in a DXGI VRAM reservation change. |
-| [VGLALALA/ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` · `17b72e39ed8d6c58a754d28c8203d928dd093820` | Uses Larp after PR #89. The merge base with this fork is `84f8870567ffd35786fa5c2be8229faf91a6f771`. Its frametime measurements are the closest comparison in this review. |
+| [VGLALALA/ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` · `26038e3e98452ad187ed9776e088323977159613` | Uses Larp after PR #89. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. New changes include launcher fixes, save import, and empty-list skipping. |
+| ReVictory-RDNA3 | `perf-skip-empty-lists` · `5f4ccf7e5371e10a688b8889bb5c5d57ee3ccaf6` | Empty-list skipping improved average FPS by 6.5% in the donor's RX 7900 XTX route. A port needs to retain barrier-only lists from this fork's legacy resource-barrier path. [Donor measurements](https://github.com/VGLALALA/ReVictory-RDNA3/blob/f4643bdcb1ff6e88389c09ef003e5531eca26187/docs/bench-2026-12-06.md) |
 | VGLALALA/ReVictory-RDNA3 | `launcher-settings` · `63bb1c938e1e38a1dcd301c47b654e82ea37cf1f` | Launcher and overlay changes are included in the checked main branch. |
 | [cool_fox GTA HUB](https://git.gtahub.st/mangfufu/cool_fox) | `main` · `f4b48ad766ddbec1a1867022cd42f7645b0dd55e` | The GitHub original was inaccessible. This copy contains the d16 shader source later adapted to Larp and earlier work on GPU residency under low commit. |
+| [larp-LessStutter](https://github.com/KingDemion/larp-LessStutter) | `main` · `f24cbfc9edcf2b7449b8505ca6f7c6582ac28b3d` | Shares CNF's snapshot pool cap. The synchronous present switch targets flicker. |
+| larp-LessStutter | `perf/pipeline-compilation-improvements` · `d8df9977493ee1fbefd2a4c3e8186a80b99e5a25` | Experimental changes span pipeline cache writes, compilation, and queueing. |
+| [larp-native](https://github.com/Gunzmo/larp-native) | `main` · `c12e15e3631e9cf695fa1e88e06a47a449a51d8a` | The current branch points users to larp-amd. |
 | GIMZZY | 2.0.0 source snapshot | Last documented snapshot. No public Git branch was found to checkpoint. |
 | XCL | Git checkpoint unavailable | Behavioral reference. Both the original and successor GitHub repositories were inaccessible. |
 
 ### Recent imports
 
+- Shader compilation uses stack buffers and precomputed constants for DXBC container hashes,
+  direct GFX10 opcode lookups, and allocation-free VALU width parsing.
+  [CNF hash](https://github.com/gamingwithhomie/larp/commit/5ed69ae7a2fc56dc0be6ce75ac92b168e6a011d7) · [CNF lookup](https://github.com/gamingwithhomie/larp/commit/17f7c2f20b2065472a99356862308d8fe02cc0bc)
+- GPU copies of the same destination range keep the last write directly. RT triangle copies
+  reuse geometry transforms across vertices. The optional pipeline wait budget leaves quad-mask
+  variants to compile in the background while the draw uses its base pipeline.
+  [CNF copies](https://github.com/gamingwithhomie/larp/pull/1070) · [CNF ray tracing](https://github.com/gamingwithhomie/larp/pull/1278) · [CNF pipeline waits](https://github.com/gamingwithhomie/larp/pull/1277)
+- Shadow snapshots use runtime-detected AVX2 to find changed bytes on the 7800X3D. The pool
+  retains up to 64 MiB of idle buffers and frees evictions outside the pool lock.
+  [larp-amd AVX2](https://github.com/iceboerg00/larp-amd/commit/4215f136773fa2b8ffa2c4be7eafe1d61b7a9efa) · [CNF pool cap](https://github.com/gamingwithhomie/larp/pull/1434)
 - CNF's placed-view and draw-table memory fixes. Placed views preserve Texture1DArray minimum
   LOD and rebuild when the title recreates a descriptor at the same address. Mip and upload
   reclamation return unused memory sooner. ReVictory-RDNA3's commit estimate also accounts
