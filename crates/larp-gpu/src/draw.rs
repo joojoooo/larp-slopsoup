@@ -6126,9 +6126,6 @@ impl State {
     /// the host pipeline's depth, stencil and blend state and the targets
     /// it drew into (diagnostics).
     pub(crate) fn queried(&self, list: &HostList, ran: bool) {
-        if !list.queries().open() {
-            return;
-        }
         crate::query::drawn(list, ran, || match crate::pipeline::host_pipeline(self.pipeline as This) {
             Some(p) if ran => format!(
                 "{}; {} colour targets, depth target {}",

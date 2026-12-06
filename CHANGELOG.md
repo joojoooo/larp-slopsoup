@@ -24,6 +24,12 @@ credited in the [README](README.md#recent-imports).
   independently. [CNF `ca64b8f`](https://github.com/gamingwithhomie/larp/commit/ca64b8f7f1446c4d3de0b24ae75bd09b7ccafc4d)
 - Copy scheduling groups overlapping GPU uploads with less CPU work and preserves
   their submission order. [CNF `7d96eac`](https://github.com/gamingwithhomie/larp/commit/7d96eac33d2390e20879d9e961f6e989e25ab0ab)
+- Full-image mip detiling reuses the texture layout across array and cube slices. Partial reads
+  still use a layout adjusted to the available bytes. [CNF `8c33747`](https://github.com/gamingwithhomie/larp/commit/8c3374745e1507872bf98b97a6d6781cca19cd34)
+- D3D12 stencil-plane copies reuse the footprints computed at twin creation. Depth-plane draws
+  bind the descriptor heap, root signature, pipeline, and topology once per pass. [CNF `77e4810`](https://github.com/gamingwithhomie/larp/commit/77e481062df39e6dad96486b7aab0b537df20dae) · [CNF `dd93db6`](https://github.com/gamingwithhomie/larp/commit/dd93db68adacb3874593a083c1113c92b3e90eb8)
+- The existing idle-query mutex bypass now sits in the draw-query handler. Half-view counters
+  run only with the `diagnostics` feature. [CNF `de3ab30`](https://github.com/gamingwithhomie/larp/commit/de3ab30037a39bc060c0d3f6a41ae456eb1b4cb6)
 - Native Windows keeps pipeline blobs in separate directories for the selected
   adapter, driver, and PIX capture mode. [CNF `8a9372e`](https://github.com/gamingwithhomie/larp/commit/8a9372ee47e447ea6bbb97cd66078b7755b0049d)
 - Pipeline prewarming queues quad-mask variants only for pipelines that used them previously.
@@ -61,6 +67,9 @@ credited in the [README](README.md#recent-imports).
 
 ### Notes
 
+- The GPU efficiency import preserves the preceding build's cache formats and replacement
+  shader contents. Existing caches can be reused. The Windows x64 release build, diagnostics
+  check, and 51 GPU and formats unit tests passed.
 - The shared correctness import passed 70 GPU and HLE unit tests with the default test selection.
   Existing pipeline cache records remain readable, including records that contain alignment padding.
   No cache cleanup is required for this import.
@@ -71,6 +80,7 @@ credited in the [README](README.md#recent-imports).
   native pipeline-cache readback. DXC confirmed the same-page fast path.
 - Gameplay and FPS verification are pending.
 - Replace `bin/larp.exe` and the entire `bin/shader-replace/` directory together. Keep saves,
-  storage, `game-dir.txt`, and customized settings. Cache invalidation is automatic. Expect
-  fresh translations and a new native Windows pipeline cache on first launch. The
-  DirectStorage cache rebuilds if its stored decoder identity differs.
+  storage, `game-dir.txt`, and customized settings. Cache invalidation is automatic. Older
+  shader and pipeline cache keys can trigger fresh translations and a new native Windows
+  pipeline cache on first launch. The DirectStorage cache rebuilds if its stored decoder
+  identity differs.
