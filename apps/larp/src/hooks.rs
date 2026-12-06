@@ -3,6 +3,7 @@
 //! what a hook learns goes to the graphics side.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// Patches the title's constant buffer uploads in the image at `base` to
 /// allocate on 256 bytes of the transient pool, if it is a build we have
@@ -286,6 +287,72 @@ pub fn capacities(blake3_hex: &str, base: usize) {
         ALIAS_PAGES as usize >> 4,
         c.alias_pages.len()
     );
+}
+
+type AllocatorLockFn = unsafe extern "system" fn(usize);
+type SlotEnsureFn = unsafe extern "system" fn(usize, u32, usize) -> usize;
+
+struct AllocatorLock {
+    object: usize,
+    enter: AllocatorLockFn,
+    leave: AllocatorLockFn,
+}
+
+static RANGE_LOCK: OnceLock<AllocatorLock> = OnceLock::new();
+static SLOT_ENSURE: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "system" fn slot_ensure_locked(this: usize, size: u32, slot: usize) -> usize {
+    let lock = RANGE_LOCK.get().expect("range allocator lock installed before detour");
+    // SAFETY: the installed detour publishes its trampoline before redirecting the entry.
+    let ensure: SlotEnsureFn = unsafe { std::mem::transmute(SLOT_ENSURE.load(Ordering::Acquire)) };
+    // SAFETY: the functions and object belong to the verified title image. The lock is
+    // recursive, so the allocator helpers can acquire it within this call.
+    unsafe {
+        (lock.enter)(lock.object);
+        let result = ensure(this, size, slot);
+        (lock.leave)(lock.object);
+        result
+    }
+}
+
+/// Serializes a slot's size check and updates under the title's own lock.
+/// Ported from gamingwithhomie/larp PR #709 and VIctory-xmem PR #466.
+pub fn range_allocator(blake3_hex: &str, base: usize) {
+    let Some(sites) = larp_game::hooks::hooks(blake3_hex).and_then(|hooks| hooks.range_allocator) else {
+        return;
+    };
+    // SAFETY: the hash selects an exact retail image whose x64 lock functions and
+    // lock object were checked. This runs before any title thread calls them.
+    let lock = unsafe {
+        AllocatorLock {
+            object: base + sites.lock_object,
+            enter: std::mem::transmute::<usize, AllocatorLockFn>(base + sites.lock),
+            leave: std::mem::transmute::<usize, AllocatorLockFn>(base + sites.unlock),
+        }
+    };
+    if RANGE_LOCK.set(lock).is_err() {
+        return;
+    }
+    let entry = sites.slot_ensure;
+    // SAFETY: the displaced entry is seven complete instructions with no relative
+    // operands. The loader compares their bytes before redirecting the function.
+    let detour = unsafe {
+        larp_loader::detour(
+            base + entry.rva,
+            entry.entry,
+            entry.rip_relative,
+            slot_ensure_locked as *const () as usize,
+            &SLOT_ENSURE,
+        )
+    };
+    let head = sites.free_node_head;
+    // SAFETY: the full stock compare and branch are checked. The replacement
+    // keeps the branch target and instruction lengths.
+    let patch = unsafe { larp_loader::patch(base + head.rva, head.old, head.new) };
+    match (detour, patch) {
+        (Ok(()), Ok(())) => tracing::info!("hook: range allocator serialized and free-node bound checked"),
+        (detour, patch) => tracing::warn!(detour = ?detour, free_node_bound = ?patch, "hook: range allocator partially installed or unavailable"),
+    }
 }
 
 /// The title's functions as they were, for the detours below, and where
