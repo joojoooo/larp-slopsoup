@@ -16,9 +16,18 @@ credited in the [README](README.md#recent-imports).
   `LARP_DSP_CONVOLVE=0` silences the convolution output.
 - `LARP_UPSCALER_SCALE` accepts named modes such as `quality` alongside numeric scales.
   Release builds honor explicit debug logging through `LARP_LOG` or `RUST_LOG`.
+- `LARP_FRAMETIMES` appends one interval in microseconds per measured title present to a
+  specified file. [ReVictory-RDNA3 `2034ae2`](https://github.com/VGLALALA/ReVictory-RDNA3/commit/2034ae274d89d66e2e3209eaa9001c57a0b46254)
 
 ### Changed
 
+- Warm starts retain graphics pipelines requested by earlier draws. A Windows commit guard
+  stops additional retention for the run below 4 GiB of headroom or if the query fails.
+  Set `LARP_KEEP_DRAWN_PIPELINES=0` to disable retention.
+  [CNF `0ef11a7`](https://github.com/gamingwithhomie/larp/commit/0ef11a7f9bc6d7fec6b21563cac09da3394b3fbc)
+- Warmup and the cache writer's disk index decode pipeline recipes one at a time. Existing
+  recipe order and the recovery boundary for incomplete records are preserved.
+  [CNF `2d63411`](https://github.com/gamingwithhomie/larp/commit/2d63411f6b1504bf4cd2db4d8509b970d989e701)
 - AMD GPUs on native Windows default to shader translation with `LARP_JOIN_EDGES`
   and `LARP_LOOP_EXIT` enabled to reduce register pressure. Each can be toggled
   independently. [CNF `ca64b8f`](https://github.com/gamingwithhomie/larp/commit/ca64b8f7f1446c4d3de0b24ae75bd09b7ccafc4d)
@@ -67,6 +76,11 @@ credited in the [README](README.md#recent-imports).
 
 ### Notes
 
+- The pipeline warmup import can reuse existing caches. The first play session populates the new
+  `drawn-pipelines.txt` sidecar in the pipeline cache for subsequent warm starts.
+- The Windows x64 release build and 18 GPU unit tests passed. An offline run over 88,782 cached
+  recipes preserved the recipe order, keys, and append boundary. Estimated live memory for
+  decoded recipes fell from about 100 MiB to 1.5 KiB. Gameplay A/B measurements are pending.
 - The GPU efficiency import preserves the preceding build's cache formats and replacement
   shader contents. Existing caches can be reused. The Windows x64 release build, diagnostics
   check, and 51 GPU and formats unit tests passed.

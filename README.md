@@ -22,6 +22,8 @@ This is an independent community project. You supply your own copy of the game a
 | [Wizardslop](https://github.com/wizard369op/wizardslop) | Named upscaler scale settings. |
 | [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | Opt-in debug logging in release builds. |
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming, input support, and GPU fixes carried through the upstream ports. |
+| [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | Opt-in frame timing and RX 7900 XTX benchmarks that informed the pipeline warmup work. |
+| [ReVictory](https://github.com/ReTerryDavis/ReVIctory) | A separate renderer and title-function implementations used as references when comparing fixes. |
 | GIMZZY 2.0.0 source snapshot | Reclaiming idle persistent descriptor tables. The snapshot also helped identify the shader, copy scheduling, and allocator fixes listed below. |
 
 The current review list also includes [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard)
@@ -73,40 +75,42 @@ remain outside these ranges.
 
 #### Recommended merge order
 
-1. **Pipeline hitches and warm-start memory.** Use ReVictory-RDNA3's opt-in frame timing to A/B
-   test CNF's commit-guarded retention of previously drawn graphics pipelines on the RX 7800 XT.
-   ReVictory-RDNA3's whole-build comparisons on the RX 7900 XTX suggest fewer long hitches. Test
-   CNF's one-recipe-at-a-time catalog reader separately to measure its startup memory impact.
-   [Frame timing](https://github.com/VGLALALA/ReVictory-RDNA3/commit/2034ae274d89d66e2e3209eaa9001c57a0b46254) · [RDNA3 benchmarks](https://github.com/VGLALALA/ReVictory-RDNA3/blob/d66c8521f8b26535e9fc4bd1b4ae40fd7e39aab6/docs/bench-2026-12-06.md) · [RDNA3 retention](https://github.com/VGLALALA/ReVictory-RDNA3/commit/8c4dd45c03a23b6965b0040d696c0210f827f72b) · [CNF retention](https://github.com/gamingwithhomie/larp/commit/0ef11a7f9bc6d7fec6b21563cac09da3394b3fbc) · [Catalog reader](https://github.com/gamingwithhomie/larp/commit/2d63411f6b1504bf4cd2db4d8509b970d989e701)
-2. **Long-session RAM and texture correctness.** Port CNF's placed-view and draw allocation
+1. **Long-session RAM and texture correctness.** Port CNF's placed-view and draw allocation
    fixes together with the Texture1DArray minimum-LOD and same-address descriptor-rebuild
    follow-ups. Check texture reloads and memory use with this fork's idle-table cleanup.
    ReVictory's tree-blink fix is a lead if that symptom reproduces on Larp.
    [Allocation fix](https://github.com/gamingwithhomie/larp/commit/a3e55315a7ba6de5c9a5a74fd234fd92da6ddbb9) · [Minimum LOD](https://github.com/gamingwithhomie/larp/commit/d569e1002d7174deb3669b3afe7f8cfb68e67493) · [Descriptor rebuild](https://github.com/gamingwithhomie/larp/commit/a398502ab502bfc64f5fde4189023d30b8a3a9c4) · [Tree blink](https://github.com/ReTerryDavis/ReVIctory/pull/178)
-3. **Shader data correctness.** Test the d16 integer-view change together with its four replacement
+2. **Shader data correctness.** Test the d16 integer-view change together with its four replacement
    shaders. Test the separate scalar UINT cascade fix with its replacement shader. Both patches
    passed individual read-only application checks. Reproduce the whole-wave f16 and DPP/SDWA
    regressions on Larp before porting those fixes.
    [CNF d16](https://github.com/gamingwithhomie/larp/commit/7fbcda4bdbc4c0998de696b6d829a70bfdb3f566) · [Original cool_fox patch](https://git.gtahub.st/mangfufu/cool_fox/commit/9a6c829d6818a0ca0f1029d417e1e5eef6714eae) · [Cascade SRV](https://github.com/gamingwithhomie/larp/commit/69b17a98aa1e8440ab72e8d65291ba3940457671) · [VIctory f16](https://git.gtahub.st/github/Marvisak--VIctory/commit/f3578e386ea0f06153445af10a698df029620aad) · [ReVIctory DPP/SDWA](https://github.com/ReTerryDavis/ReVIctory/pull/135)
-4. **Windows AMD shader stability.** Test the pixel-only uniform descriptor-index workaround
+3. **Windows AMD shader stability.** Test the pixel-only uniform descriptor-index workaround
    on the RX 7800 XT. Evaluate the coherent compute-view fix independently for mouth rendering.
    Larp already starts with native Wave64 on this card, which covers the reason for the donor's
    Wave32-relaxation guard. Benchmark triangle-only ray queries after confirming the geometry
    contract for the translated paths.
    [Pixel descriptors](https://github.com/gamingwithhomie/larp/commit/e63f5f1334c8155674b6ccdfbea55508026c5145) · [Coherent views](https://github.com/gamingwithhomie/larp/commit/df507746a09b9104db8ed216cef5c2cb89a68969) · [Wave32 guard](https://github.com/ReTerryDavis/ReVIctory/pull/95) · [Ray queries](https://github.com/gamingwithhomie/larp/commit/f8141d299f2ac9a35764a784d65d2ff0cb324f57)
-5. **Memory pressure and lock contention.** Test CNF's mip and upload reclamation in a long
+4. **Memory pressure and lock contention.** Test CNF's mip and upload reclamation in a long
    session. Evaluate ReVictory-RDNA3's idle-window change if Windows commit headroom runs low.
    Profile Larp before adapting the Darner queue marks or ReVIctory's pool retirement pattern.
    The quoted 33–44 seconds measures cumulative lock wait on Darner. ReVIctory's black-sky fix
    depends on its own level-2 in-place buffer path.
    [Mip and uploads](https://github.com/gamingwithhomie/larp/commit/e159429457f86462a432e2fb498d0993e58e4f87) · [Commit headroom](https://github.com/VGLALALA/ReVictory-RDNA3/commit/6cdf5883182810bfe2ddca027d787c23e5483fad) · [Queue marks `bbcc5136`](https://github.com/ReTerryDavis/ReVIctory/commit/bbcc5136581c3ae8d0251dfc86ace0e1c22b5ce0) · [Pool retirement `b172f03a`](https://github.com/ReTerryDavis/ReVIctory/commit/b172f03a07e1a275cd98e844d4f3e0b812b8f828) · [In-place copy ordering](https://github.com/ReTerryDavis/ReVIctory/pull/128)
-6. **Optional FSR and input features.** Adapt CNF's FSR exposure controls to this fork's AMD
+5. **Optional FSR and input features.** Adapt CNF's FSR exposure controls to this fork's AMD
    runtime path. Compare CNF's keyboard right-stick bindings with CNF Mouse & Keyboard's
    mouse-driven right stick for minigames.
    [FSR exposure](https://github.com/gamingwithhomie/larp/commit/718f436855be76da2120112c23ef6aa0b745f4c4) · [Keyboard right stick](https://github.com/gamingwithhomie/larp/commit/6e2e7f180263746385f849af77b98e5ea648cc8d) · [Mouse right stick](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard/commit/586648135bbd1d924d4b65a83d27c18e06d8cfd7)
 
 ### Recent imports
 
+- CNF's warm-start retention for previously drawn graphics pipelines and one-at-a-time decoding
+  of cached recipes, plus ReVictory-RDNA3's opt-in frame timing. The first run records pipeline
+  requests for later warm starts. `LARP_KEEP_DRAWN_PIPELINES=0` disables retention for A/B runs
+  and `LARP_FRAMETIMES` writes present intervals. In an offline pass over 88,782 recipes, the
+  estimated live memory for decoded recipes fell from about 100 MiB to 1.5 KiB. RX 7800 XT
+  gameplay measurements are pending.
+  [CNF retention](https://github.com/gamingwithhomie/larp/commit/0ef11a7f9bc6d7fec6b21563cac09da3394b3fbc) · [CNF catalog reader](https://github.com/gamingwithhomie/larp/commit/2d63411f6b1504bf4cd2db4d8509b970d989e701) · [ReVictory-RDNA3 timing](https://github.com/VGLALALA/ReVictory-RDNA3/commit/2034ae274d89d66e2e3209eaa9001c57a0b46254) · [RX 7900 XTX benchmarks](https://github.com/VGLALALA/ReVictory-RDNA3/blob/d66c8521f8b26535e9fc4bd1b4ae40fd7e39aab6/docs/bench-2026-12-06.md)
 - GPU work from vanya890, Logan1h, and eyyun. Full mip detiling borrows the layout, stencil copies
   reuse their footprints, depth-plane draws bind shared state once per pass, and release builds
   skip half-view counters. The existing idle-query check now lives in `query::drawn`.
@@ -185,6 +189,8 @@ to [`b43ac65`](https://github.com/joojoooo/larp-slopsoup/commit/b43ac654ab32cb26
 - AMD shader register-pressure and BVH builder fixes, faster GPU copy scheduling, and D3D12 buffer synchronization.
 - Less CPU work for mip detiling, stencil copies, and depth-plane passes.
 - Idle descriptor-table allocations are reclaimed. Native Windows pipeline caches are scoped to the adapter, driver, and PIX mode.
+- Warm starts retain graphics pipelines requested by earlier draws while Windows commit headroom
+  permits. Startup decodes cached pipeline recipes one at a time.
 - The boat mission hang fix, save recovery when a newer save is incomplete, and changes to texture decoding and streaming.
 - FSR frame generation with HUD exclusion, first-person view on game build 1.0.2.1, and live Darner mouse and keyboard settings in F10.
 

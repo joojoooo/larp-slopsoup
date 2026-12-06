@@ -13,7 +13,7 @@
 //! list, and the title creates its second batch 23 s before its world)
 //! asks for it ahead of the queue and waits ([`ready`]).
 //!
-//! A graphics pipeline made before any draw asked for it is released as
+//! A graphics pipeline made before any draw asked for it can be released as
 //! soon as it is made ([`Pending::make`]): what its making leaves is its
 //! cached blob on disk (`super::blobs`), compiled if the host had none or
 //! refused the one it had, and the first draw with it makes it again from
@@ -21,7 +21,8 @@
 //! alive, each of the 95,000 held its own cache of the driver's code and
 //! its SPIR-V in the host's memory for the whole run (11.7 GB resident in
 //! one run, the size of the blobs on disk), for the few thousand a
-//! session draws with.
+//! session draws with. Graphics pipelines used in earlier sessions are
+//! kept during warmup while Windows has enough commit headroom.
 //!
 //! A compute pipeline is kept from its making on, as the title holds its
 //! own: it creates each of its few thousand before its world. They are the
@@ -29,7 +30,7 @@
 //! made makes it itself, and a dispatch dropped meanwhile loses what later
 //! passes and frames read ([`Pending::lasting`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -151,7 +152,10 @@ impl Pending {
         // and released again, 102,687 in 43 to 47 s of the menu's hold
         // (two runs: 17 GB of blobs read). A draw asking for it
         // since makes it now; one asking later finds it released.
-        let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX;
+        let compute = self.computes();
+        let warming = !compute && self.asked.load(Ordering::Relaxed) == u64::MAX;
+        let keep_drawn = warming && drawn_pipelines().contains(&self.key) && drawn_commit_available();
+        let warming = warming && !keep_drawn;
         let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
         if passed {
             let released = {
@@ -171,8 +175,8 @@ impl Pending {
             }
             made = host();
         }
-        let compute = made.is_some() && self.computes();
-        let keep = made.is_none() || compute || {
+        let retained = keep_drawn && made.is_some() && drawn_commit_available();
+        let keep = made.is_none() || compute || retained || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
             if !asked {
@@ -184,6 +188,9 @@ impl Pending {
         if keep {
             let kept = if compute { &KEPT_COMPUTE } else { &KEPT_FOR_DRAWS };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
+            if retained {
+                KEPT_PREVIOUSLY_DRAWN.fetch_add(1, Ordering::Relaxed);
+            }
             let _ = self.made.set(made);
         } else {
             RELEASED.fetch_add(1, Ordering::Relaxed);
@@ -310,6 +317,75 @@ pub(crate) fn missing(p: &Pending) -> Option<String> {
 static KEPT_FOR_DRAWS: AtomicU64 = AtomicU64::new(0);
 static KEPT_COMPUTE: AtomicU64 = AtomicU64::new(0);
 static RELEASED: AtomicU64 = AtomicU64::new(0);
+static KEPT_PREVIOUSLY_DRAWN: AtomicU64 = AtomicU64::new(0);
+
+fn keep_drawn_enabled(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn drawn_pipelines() -> &'static HashSet<String> {
+    static DRAWN: OnceLock<HashSet<String>> = OnceLock::new();
+    DRAWN.get_or_init(|| {
+        if keep_drawn_enabled(std::env::var("LARP_KEEP_DRAWN_PIPELINES").ok().as_deref()) {
+            super::created::drawn()
+        } else {
+            HashSet::new()
+        }
+    })
+}
+
+const DRAWN_COMMIT_FLOOR: u64 = 4 << 30;
+const DRAWN_COMMIT_CHECK_STRIDE: u8 = 64;
+
+enum DrawnCommitGuard {
+    Initial,
+    Available { sampled: Instant, checks_left: u8 },
+    Stopped,
+}
+
+fn drawn_commit_available() -> bool {
+    static GUARD: Mutex<DrawnCommitGuard> = Mutex::new(DrawnCommitGuard::Initial);
+    let mut guard = GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    match &mut *guard {
+        DrawnCommitGuard::Stopped => return false,
+        DrawnCommitGuard::Available { sampled, checks_left }
+            if *checks_left > 0 && sampled.elapsed() < Duration::from_secs(30) =>
+        {
+            *checks_left -= 1;
+            return true;
+        }
+        _ => {}
+    }
+
+    let headroom = windows_commit_headroom();
+    if headroom.is_some_and(|bytes| bytes >= DRAWN_COMMIT_FLOOR) {
+        *guard = DrawnCommitGuard::Available {
+            sampled: Instant::now(),
+            checks_left: DRAWN_COMMIT_CHECK_STRIDE - 1,
+        };
+        return true;
+    }
+    *guard = DrawnCommitGuard::Stopped;
+    tracing::warn!(
+        headroom_mib = ?headroom.map(|bytes| bytes >> 20),
+        floor_mib = DRAWN_COMMIT_FLOOR >> 20,
+        "pipelines: stopping drawn-pipeline retention for this run because Windows commit headroom is low or unavailable"
+    );
+    false
+}
+
+fn windows_commit_headroom() -> Option<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
+
+    let size = size_of::<PERFORMANCE_INFORMATION>() as u32;
+    let mut info = PERFORMANCE_INFORMATION { cb: size, ..Default::default() };
+    // SAFETY: the buffer and its size describe a writable PERFORMANCE_INFORMATION.
+    if unsafe { K32GetPerformanceInfo(&mut info, size) } == 0 || info.PageSize == 0 || info.CommitLimit == 0 {
+        return None;
+    }
+    let pages = info.CommitLimit.saturating_sub(info.CommitTotal) as u64;
+    Some(pages.saturating_mul(info.PageSize as u64))
+}
 
 /// Signalled whenever a worker has made a pipeline.
 static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
@@ -331,10 +407,14 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     let frame = crate::frame::current();
     if p.asked.load(Ordering::Relaxed) == u64::MAX
         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
-        && let Some(base) = &p.base
     {
-        // The next start makes the variant with its pipeline ([`listed`]).
-        super::created::note_quad(&base.key);
+        if let Some(base) = &p.base {
+            // The next start makes the variant with its pipeline ([`listed`]).
+            super::created::note_quad(&base.key);
+        }
+        if !p.computes() {
+            super::created::note_drawn(&p.key);
+        }
     }
     if p.made.get().is_none() {
         start(p, REQUESTED);
@@ -876,14 +956,14 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 /// variant is handled by [`ready`], including its usual cache lookup.
 fn listed() {
     HOLD.store(true, Ordering::Relaxed);
-    let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(|| {
+    let previously_drawn = drawn_pipelines().len();
+    let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(move || {
         let began = Instant::now();
-        let list = super::created::list();
         let bytes = super::created::container_bytes();
         let mut stored = super::created::ListedShaders::new(&bytes);
         let with_variant = super::created::quads();
         let [mut queued, mut variants, mut without_shader] = [0u64; 3];
-        for listed in &list {
+        super::created::visit_list(|listed| {
             let shaders: Option<Vec<Arc<Shader>>> = listed
                 .shaders
                 .iter()
@@ -891,7 +971,7 @@ fn listed() {
                 .collect();
             let Some(shaders) = shaders else {
                 without_shader += 1;
-                continue;
+                return;
             };
             let p = shared(Pending::new(shaders, listed.graphics()));
             queue(&p);
@@ -900,11 +980,12 @@ fn listed() {
                 queue(&shared(Pending::quad_of(&p)));
                 variants += 1;
             }
-        }
+        });
         tracing::info!(
-            listed = list.len(),
+            listed = queued + without_shader,
             queued,
             quad_mask_variants = variants,
+            previously_drawn,
             without_a_stored_shader = without_shader,
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
@@ -1007,6 +1088,7 @@ fn progress() {
                     HOLD.store(false, Ordering::Relaxed);
                     tracing::info!(
                         made,
+                        kept_previously_drawn = KEPT_PREVIOUSLY_DRAWN.load(Ordering::Relaxed),
                         loaded_with_blob = super::blobs::LOADED.load(Ordering::Relaxed),
                         skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
                         created_without_blob = super::blobs::MADE.load(Ordering::Relaxed),
@@ -1369,6 +1451,16 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawn_pipeline_retention_defaults_on_and_can_be_disabled() {
+        for value in [None, Some(""), Some("1"), Some("on")] {
+            assert!(keep_drawn_enabled(value));
+        }
+        for value in ["0", "off", " FALSE ", "no"] {
+            assert!(!keep_drawn_enabled(Some(value)));
+        }
+    }
 
     #[test]
     fn parse_wait_budget_handles_opt_in_values() {

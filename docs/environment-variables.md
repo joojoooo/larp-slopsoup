@@ -17,7 +17,8 @@
 
 ## 2. Environment Variables (`LARP_*`)
 
-Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe run`):
+Set these in `Larp\bin\launch.ps1` after it clears inherited `LARP_*` variables, or in your
+shell before running `larp.exe run` directly.
 
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |
@@ -56,6 +57,8 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_LEAVE_OUT` | `<hash1>,<hash2>` | unset | Comma-separated 16-hex-char shader hashes whose pipelines should be skipped. |
 | `LARP_PRELOAD_THREADS` | `low`, `medium`, `high`, `max`, `<1..32>` | `high` (75%) | Worker thread count for background shader/pipeline compilation. |
 | `LARP_PIPELINE_WAIT_MS` | `<ms>` (e.g. `8`) | `0` (off) | Opt-in per-frame wait budget (ms) for non-lasting graphics pipelines to eliminate shader-compilation hitches while driving. |
+| `LARP_KEEP_DRAWN_PIPELINES` | `0`, `off`, `false`, `no` to disable | on | Retains graphics pipelines requested by earlier draws during warmup. History is collected in `cache\pipelines\drawn-pipelines.txt` in either mode. Retention stops for the run when available Windows commit drops below 4 GiB or cannot be measured. |
+| `LARP_FRAMETIMES` | `<file>` | unset | Appends intervals between title presents in microseconds, one per line. Use a separate output file for each benchmark run. Buffered output flushes about once a second during active presents. |
 | `LARP_LANGUAGE` | `auto`, `en`, `de`, `fr`, `pl`, `tr`, `zh-CN`, `zh-TW` | `auto` (OS UI) | UI/overlay/CLI language (also switchable live in the `F10` menu or via `--lang`). |
 | `LARP_DSTORAGE_WORKERS` | `<1..64>` | logical cores | Worker thread count for DirectStorage decompression. |
 | `LARP_DSTORAGE_STAGING_MB` | `<16..512>` | `32` | DirectStorage staging buffer size in MiB for fast NVMe drives. |
