@@ -209,7 +209,17 @@ to [`b43ac65`](https://github.com/joojoooo/larp-slopsoup/commit/b43ac654ab32cb26
 
 Use the x64 MSVC Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml), Visual Studio
 C++ Build Tools, the Windows SDK, and an official [Microsoft DXC](https://github.com/microsoft/DirectXShaderCompiler/releases)
-that supports HLSL 2021 and Shader Model 6.6. Follow the [build and verification guide](AGENTS.md#build-from-scratch-on-windows).
+that supports HLSL 2021 and Shader Model 6.6. Review new dependency build scripts and procedural
+macros before building. Follow the [build and verification guide](AGENTS.md#build-from-scratch-on-windows).
+
+Double-click `build-larp.cmd` and press Enter to use `R:\`, or enter another folder. Each run puts
+`larp.exe`, `shader-replace\`, build information, and SHA-256 hashes together under
+`<destination>\larp-build\<run>\output\`. Cargo's dependency cache and each run's intermediate
+files stay under `<destination>\larp-build\`. The launcher downloads and verifies Microsoft's
+x64 DXC unless `DXC` names a verified local `dxc.exe`. From a terminal, pass `-Destination` and
+optionally `-Dxc` to the launcher to skip the prompt or choose the compiler.
+
+For a manual build, run the following commands.
 
 ```powershell
 $env:DXC = 'C:\path\to\dxc.exe'

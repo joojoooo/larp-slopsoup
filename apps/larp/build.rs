@@ -2,7 +2,7 @@
 //! SDK's runtime (`src/agility.rs`), and compiles the replacement shaders.
 //!
 //! The replacement shaders (`shaders/replace/`, its `README.md`) are loaded
-//! by the layer from `target/shader-replace/`, compiled. They are compiled
+//! by the layer from `target/shader-replace/` by default. They are compiled
 //! here so that no build of the program leaves them out or behind their
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
 //! that is missing or older than the source or than any include (`*.hlsli`,
@@ -107,10 +107,13 @@ fn replacements() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let shaders = repo.join("shaders");
     let sources = shaders.join("replace");
-    let out = repo.join("target").join("shader-replace");
+    let out = std::env::var_os("LARP_SHADER_REPLACE_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| repo.join("target").join("shader-replace"), PathBuf::from);
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
+    println!("cargo:rerun-if-env-changed=LARP_SHADER_REPLACE_DIR");
     let Ok(entries) = std::fs::read_dir(&sources) else {
         return;
     };
