@@ -188,10 +188,7 @@ const KEY_MOVE_UP: u8 = b'W';
 const KEY_MOVE_DOWN: u8 = b'S';
 const KEY_MOVE_LEFT: u8 = b'A';
 const KEY_MOVE_RIGHT: u8 = b'D';
-const KEY_LOOK_UP: u8 = b'I';
-const KEY_LOOK_DOWN: u8 = b'K';
-const KEY_LOOK_LEFT: u8 = b'J';
-const KEY_LOOK_RIGHT: u8 = b'L';
+const DEFAULT_LOOK_KEYS: [u8; 4] = [b'J', b'L', b'K', b'I'];
 
 /// Where the table's letters are (scan code, set 1) and the letter a US
 /// layout prints there: the same keys under the fingers on every layout.
@@ -467,8 +464,15 @@ fn bound_controls(b: &Bindings) -> Vec<(PadControl, Vec<u8>)> {
         .iter()
         .zip(&b.axes)
         .enumerate()
-        .filter(|(i, (_, keys))| *i < 6 || !keys.is_empty())
-        .map(|(_, (&control, keys))| (control, keys.clone()));
+        .map(|(i, (&control, keys))| {
+            let keys = if i < 6 {
+                keys.clone()
+            } else {
+                super::stick_key(i - 6).map_or_else(|| look_bindings(b, i - 6).to_vec(), |key| vec![key])
+            };
+            (control, keys)
+        })
+        .filter(|(_, keys)| !keys.is_empty());
     buttons.chain(axes).collect()
 }
 
@@ -489,6 +493,31 @@ pub fn printed_letters() -> [u8; 26] {
 
 /// The pad from `bindings.ini` alone (`LARP_BINDINGS_ONLY=1`). Driving, MoveUp
 /// and MoveDown also press the right and left triggers.
+fn look_bindings(b: &Bindings, direction: usize) -> &[u8] {
+    let bound = &b.axes[direction + 6];
+    if bound.is_empty() && !*BINDINGS_ONLY {
+        std::slice::from_ref(&DEFAULT_LOOK_KEYS[direction])
+    } else {
+        bound
+    }
+}
+
+fn keyboard_stick(keys: &[KeyState], b: &Bindings) -> (f32, f32) {
+    let pressed = |direction| {
+        let held = |vk| keys.iter().any(|k| pad_key(k) == vk || same_key(vk, k.virtual_key));
+        let active = match super::stick_key(direction) {
+            Some(key) => keys.iter().any(|k| same_key(key, k.virtual_key)),
+            None if b.axes[direction + 6].is_empty() && !*BINDINGS_ONLY => {
+                let key = DEFAULT_LOOK_KEYS[direction];
+                !b.buttons.iter().any(|&(vk, _)| same_key(vk, key)) && keys.iter().any(|k| pad_key(k) == key)
+            }
+            None => look_bindings(b, direction).iter().copied().any(held),
+        };
+        f32::from(u8::from(active))
+    };
+    super::unit_stick(pressed(1) - pressed(0), pressed(3) - pressed(2))
+}
+
 fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
     let held = |vk: u8| {
         keys.iter()
@@ -511,15 +540,7 @@ fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
     } else {
         (lt, rt, up - down)
     };
-    PadState {
-        buttons,
-        left_trigger,
-        right_trigger,
-        left_x,
-        left_y,
-        right_x: axis(7) - axis(6),
-        right_y: axis(9) - axis(8),
-    }
+    PadState { buttons, left_trigger, right_trigger, left_x, left_y, ..PadState::default() }
 }
 
 /// The keys' pad: the table, and the file's buttons, a key the file binds
@@ -571,8 +592,7 @@ fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat) -> PadState {
         right_trigger,
         left_x: on(KEY_MOVE_RIGHT) - on(KEY_MOVE_LEFT),
         left_y,
-        right_x: on(KEY_LOOK_RIGHT) - on(KEY_LOOK_LEFT),
-        right_y: on(KEY_LOOK_UP) - on(KEY_LOOK_DOWN),
+        ..PadState::default()
     }
 }
 
@@ -862,7 +882,8 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
     apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
-    let k = stand_in_pad(keys, seat);
+    let mut k = stand_in_pad(keys, seat);
+    (k.right_x, k.right_y) = keyboard_stick(keys, &BINDINGS);
     let m = mouse_pad(seat);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     PadState {
@@ -871,8 +892,8 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         right_trigger: further(k.right_trigger, m.right_trigger),
         left_x: k.left_x,
         left_y: k.left_y,
-        right_x: further(k.right_x, m.right_x),
-        right_y: further(k.right_y, m.right_y),
+        right_x: if m.right_x != 0.0 || m.right_y != 0.0 { m.right_x } else { k.right_x },
+        right_y: if m.right_x != 0.0 || m.right_y != 0.0 { m.right_y } else { k.right_y },
     }
 }
 

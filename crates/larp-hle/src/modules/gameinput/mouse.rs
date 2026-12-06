@@ -71,6 +71,7 @@ struct Bindings {
     move_down: u8,
     move_left: u8,
     move_right: u8,
+    right_stick: [u8; 4],
 }
 
 fn parse_vk(name: &str) -> Option<u8> {
@@ -337,6 +338,12 @@ fn load_config() -> &'static Bindings {
             move_down: single_key(&["movedown", "move_down"], b'S'),
             move_left: single_key(&["moveleft", "move_left"], b'A'),
             move_right: single_key(&["moveright", "move_right"], b'D'),
+            right_stick: [
+                single_key(&["right_stick_left", "rightstickleft", "lookleft"], b'J'),
+                single_key(&["right_stick_right", "rightstickright", "lookright"], b'L'),
+                single_key(&["right_stick_down", "rightstickdown", "lookdown"], b'K'),
+                single_key(&["right_stick_up", "rightstickup", "lookup"], b'I'),
+            ],
         }
     })
 }
@@ -647,12 +654,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         // Leave stick neutral
     }
 
-    // Keyboard arrow-style fallback for right stick (I/J/K/L) if mouse isn't moving
-    if rx == 0.0 {
-        rx = on(b'L') - on(b'J');
-    }
-    if ry == 0.0 {
-        ry = on(b'I') - on(b'K');
+    if rx == 0.0 && ry == 0.0 {
+        let [left, right, down, up] = std::array::from_fn(|i| on(super::stick_key(i).unwrap_or(cfg.right_stick[i])));
+        (rx, ry) = super::unit_stick(right - left, up - down);
     }
 
     PadState {

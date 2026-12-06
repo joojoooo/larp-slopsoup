@@ -57,6 +57,7 @@ pub enum Target {
     FirstPerson,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
+    RightStickKey(usize),
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -85,6 +86,7 @@ impl Target {
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::DarnerMouse => Some("off"),
+            Target::RightStickKey(_) => Some("use bindings file"),
         }
     }
 
@@ -104,6 +106,7 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
+            | Target::RightStickKey(_)
             | Target::Language => false,
         }
     }
@@ -185,6 +188,36 @@ pub struct Setting {
 const fn c(text: &'static str, value: f64) -> Choice {
     Choice { text, value }
 }
+
+const LOOK_KEYS: &[Choice] = &[
+    c("A", 65.0),
+    c("B", 66.0),
+    c("C", 67.0),
+    c("D", 68.0),
+    c("E", 69.0),
+    c("F", 70.0),
+    c("G", 71.0),
+    c("H", 72.0),
+    c("I", 73.0),
+    c("J", 74.0),
+    c("K", 75.0),
+    c("L", 76.0),
+    c("M", 77.0),
+    c("N", 78.0),
+    c("O", 79.0),
+    c("P", 80.0),
+    c("Q", 81.0),
+    c("R", 82.0),
+    c("S", 83.0),
+    c("T", 84.0),
+    c("U", 85.0),
+    c("V", 86.0),
+    c("W", 87.0),
+    c("X", 88.0),
+    c("Y", 89.0),
+    c("Z", 90.0),
+    c("Left", 37.0), c("Up", 38.0), c("Right", 39.0), c("Down", 40.0),
+];
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
@@ -407,6 +440,46 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_MNK"),
+    },
+    Setting {
+        key: "right_stick_left",
+        page: Page::Picture,
+        label: "Right stick left",
+        about: "Keyboard override for this direction. Default uses the active bindings file.",
+        target: Target::RightStickKey(0),
+        choices: LOOK_KEYS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_right",
+        page: Page::Picture,
+        label: "Right stick right",
+        about: "Keyboard override for this direction. Default uses the active bindings file.",
+        target: Target::RightStickKey(1),
+        choices: LOOK_KEYS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_down",
+        page: Page::Picture,
+        label: "Right stick down",
+        about: "Keyboard override for this direction. Default uses the active bindings file.",
+        target: Target::RightStickKey(2),
+        choices: LOOK_KEYS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_up",
+        page: Page::Picture,
+        label: "Right stick up",
+        about: "Keyboard override for this direction. Default uses the active bindings file.",
+        target: Target::RightStickKey(3),
+        choices: LOOK_KEYS,
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "scaling_mode",

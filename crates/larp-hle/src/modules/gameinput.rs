@@ -209,6 +209,23 @@ trait Source: Send {
 
 type Rumbler = Box<dyn FnMut(usize, u16, u16) + Send>;
 
+/// F10 overrides, ordered left, right, down, up. Zero uses the active binding file.
+static STICK_KEYS: [std::sync::atomic::AtomicU8; 4] = [const { std::sync::atomic::AtomicU8::new(0) }; 4];
+
+pub(crate) fn set_stick_key(direction: usize, key: Option<u8>) {
+    STICK_KEYS[direction].store(key.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn stick_key(direction: usize) -> Option<u8> {
+    let key = STICK_KEYS[direction].load(std::sync::atomic::Ordering::Relaxed);
+    (key != 0).then_some(key)
+}
+
+fn unit_stick(x: f32, y: f32) -> (f32, f32) {
+    let len = x.hypot(y).max(1.0);
+    (x / len, y / len)
+}
+
 fn fallback(keys: &[KeyState]) -> PadState {
     if mouse::mnk_enabled() {
         return mouse::mnk_pad(keys);
