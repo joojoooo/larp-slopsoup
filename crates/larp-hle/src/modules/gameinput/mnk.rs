@@ -24,6 +24,8 @@
 //!   Darner's own default): a key the file binds drives
 //!   only what the file says. `LARP_BINDINGS_ONLY=1`: the file's keys alone.
 //!   In the driver's seat W and S are throttle and brake (RT, LT);
+//! - hold Alt to steer a positional right stick for minigames. During this
+//!   mode W and S stay on the left stick in the driver seat.
 //! - the weapon wheel: while it is open the mouse pushes the right stick
 //!   toward where it moves (`LARP_WHEEL_SENS`, default 0.008).
 //!
@@ -614,7 +616,45 @@ static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 /// the title's look cameras may ask within one frame.
 static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
 /// The weapon wheel's stick, from the mouse, and whether the wheel was open.
-static WHEEL: Mutex<(f32, f32, bool)> = Mutex::new((0.0, 0.0, false));
+static MOUSE_STICK: Mutex<MouseStick> = Mutex::new(MouseStick {
+    mode: MouseStickMode::Camera,
+    x: 0.0,
+    y: 0.0,
+});
+static MINIGAME_STICK: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MouseStickMode {
+    Camera,
+    Wheel,
+    Minigame,
+}
+
+struct MouseStick {
+    mode: MouseStickMode,
+    x: f32,
+    y: f32,
+}
+
+impl MouseStick {
+    fn move_by(&mut self, dx: i32, dy: i32) {
+        (self.x, self.y) = super::unit_stick(
+            self.x + dx as f32 * *WHEEL_SENS,
+            self.y - dy as f32 * *WHEEL_SENS,
+        );
+    }
+
+    fn deflection(&self) -> (f32, f32) {
+        let len = self.x.hypot(self.y);
+        if len < WHEEL_DEADZONE {
+            (0.0, 0.0)
+        } else if self.mode == MouseStickMode::Wheel {
+            (self.x / len, self.y / len)
+        } else {
+            (self.x, self.y)
+        }
+    }
+}
 
 pub fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
@@ -630,6 +670,9 @@ pub fn take_mouse_delta_for_block(block: usize) -> (i32, i32) {
     }
     let now = now_us();
     let mut latch = lock(&BLEND_LATCH);
+    if MINIGAME_STICK.load(Ordering::Acquire) {
+        return (0, 0);
+    }
     let (last_block, last_us, last_dx, last_dy) = *latch;
     if block != 0 && last_block != 0 && block != last_block && now.saturating_sub(last_us) < 1_500 {
         return (last_dx, last_dy);
@@ -761,6 +804,10 @@ fn apply_capture(capture: bool) {
     }
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
+    MINIGAME_STICK.store(false, Ordering::Release);
+    let mut stick = lock(&MOUSE_STICK);
+    *stick = MouseStick { mode: MouseStickMode::Camera, x: 0.0, y: 0.0 };
+    drop(stick);
     let hwnd = GAME_HWND.load(Ordering::Relaxed) as HWND;
     if capture {
         // Buttons already down (the click that took it) stay the player's own.
@@ -825,31 +872,33 @@ pub(crate) fn toggle_capture() {
 }
 
 /// The mouse buttons as the pad, by seat, and the weapon wheel's stick.
-fn mouse_pad(seat: VehicleSeat) -> PadState {
+fn mouse_pad(seat: VehicleSeat, minigame: bool) -> PadState {
     let mut pad = PadState::default();
     let wheel = mouse_captured() && mousehook::is_radial_wheel_active();
     {
-        let mut w = lock(&WHEEL);
-        if wheel {
-            let (dx, dy) = (
-                RAW_DX.swap(0, Ordering::AcqRel),
-                RAW_DY.swap(0, Ordering::AcqRel),
-            );
-            let (mut x, mut y) = (w.0 + dx as f32 * *WHEEL_SENS, w.1 - dy as f32 * *WHEEL_SENS);
-            let len = (x * x + y * y).sqrt();
-            if len > 1.0 {
-                (x, y) = (x / len, y / len);
+        let mut stick = lock(&MOUSE_STICK);
+        let mode = if wheel {
+            MouseStickMode::Wheel
+        } else if minigame {
+            MouseStickMode::Minigame
+        } else {
+            MouseStickMode::Camera
+        };
+        if stick.mode != mode {
+            let mut latch = lock(&BLEND_LATCH);
+            MINIGAME_STICK.store(mode == MouseStickMode::Minigame, Ordering::Release);
+            if stick.mode != MouseStickMode::Camera {
+                RAW_DX.store(0, Ordering::Relaxed);
+                RAW_DY.store(0, Ordering::Relaxed);
             }
-            *w = (x, y, true);
-            if len >= WHEEL_DEADZONE {
-                // Pushed all the way toward the sector.
-                (pad.right_x, pad.right_y) = (x / len, y / len);
-            }
-        } else if w.2 {
-            // The wheel closed: what the mouse did on it does not turn the camera.
-            *w = (0.0, 0.0, false);
-            RAW_DX.store(0, Ordering::Relaxed);
-            RAW_DY.store(0, Ordering::Relaxed);
+            *latch = (0, 0, 0, 0);
+            *stick = MouseStick { mode, x: 0.0, y: 0.0 };
+        }
+        if mode != MouseStickMode::Camera {
+            let dx = RAW_DX.swap(0, Ordering::AcqRel);
+            let dy = RAW_DY.swap(0, Ordering::AcqRel);
+            stick.move_by(dx, dy);
+            (pad.right_x, pad.right_y) = stick.deflection();
         }
     }
     if !mouse_captured() {
@@ -882,9 +931,11 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
     apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
-    let mut k = stand_in_pad(keys, seat);
+    let minigame = mouse_captured() && keys.iter().any(|key| same_key(0x12, key.virtual_key));
+    let mut k = stand_in_pad(keys, if minigame { VehicleSeat::None } else { seat });
+    (k.left_x, k.left_y) = super::unit_stick(k.left_x, k.left_y);
     (k.right_x, k.right_y) = keyboard_stick(keys, &BINDINGS);
-    let m = mouse_pad(seat);
+    let m = mouse_pad(seat, minigame);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     PadState {
         buttons: k.buttons | m.buttons,
@@ -922,6 +973,17 @@ mod tests {
         // Space is A in the table and X in the file: X alone.
         let pad = stand_in_pad(&held(&[0x20]), VehicleSeat::None);
         assert_eq!(pad.buttons, X);
+    }
+
+    #[test]
+    fn minigame_stick_holds_its_position_and_stays_inside_the_unit_circle() {
+        let mut stick = MouseStick { mode: MouseStickMode::Minigame, x: 0.0, y: 0.0 };
+        stick.move_by(200, -100);
+        let (x, y) = stick.deflection();
+        assert!(x > 0.0 && y > 0.0 && x.hypot(y) <= 1.0);
+        stick.move_by(0, 0);
+        let (next_x, next_y) = stick.deflection();
+        assert!((x - next_x).abs() < 1e-6 && (y - next_y).abs() < 1e-6);
     }
 
     #[test]

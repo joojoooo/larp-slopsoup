@@ -81,6 +81,10 @@ movement bindings control throttle and brake.
 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
 2. Edit any key or sensitivity value and restart the game. The four right-stick directions can also be changed live in **F10**. Choose Default to use the bindings file.
 
+With Darner mouse and keyboard active, hold **Alt** while the game has captured the mouse to move
+the right stick around its full circle. The stick stays where you move it until you release Alt.
+While holding Alt in the driver's seat, **W** and **S** operate the left stick.
+
 ### Showing PC Key-Cap Button Prompts In-Game
 To replace in-game Xbox controller icons with PC Keyboard key caps, set in `Larp\bin\launch.ps1`:
 ```powershell
