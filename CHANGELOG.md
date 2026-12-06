@@ -2,8 +2,9 @@
 
 ## [Unreleased]
 
-RDNA 3 update built from `2c4ec1a`, with selected changes from `strides-keep`,
-gamingwithhomie/larp, Wizardslop, and Jaxe.
+RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
+the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
+credited in the [README](README.md#recent-imports).
 
 ### Added
 
@@ -18,11 +19,26 @@ gamingwithhomie/larp, Wizardslop, and Jaxe.
 
 ### Changed
 
+- AMD GPUs on native Windows default to shader translation with `LARP_JOIN_EDGES`
+  and `LARP_LOOP_EXIT` enabled to reduce register pressure. Each can be toggled
+  independently. [CNF `ca64b8f`](https://github.com/gamingwithhomie/larp/commit/ca64b8f7f1446c4d3de0b24ae75bd09b7ccafc4d)
+- Copy scheduling groups overlapping GPU uploads with less CPU work and preserves
+  their submission order. [CNF `7d96eac`](https://github.com/gamingwithhomie/larp/commit/7d96eac33d2390e20879d9e961f6e989e25ab0ab)
+- Native Windows keeps pipeline blobs in separate directories for the selected
+  adapter, driver, and PIX capture mode. [CNF `8a9372e`](https://github.com/gamingwithhomie/larp/commit/8a9372ee47e447ea6bbb97cd66078b7755b0049d)
 - Pipeline prewarming queues quad-mask variants only for pipelines that used them previously.
 - Wave64 shader translation can retry while retaining the strict part of the stall guard.
 
 ### Fixed
 
+- `v_interp_p2_f16` now applies output scaling and clamp, and writes the selected
+  half of the destination register. [VIctory PR #1696](https://github.com/Marvisak/VIctory/pull/1696)
+- Persistent descriptor-table copies release their allocations after 16 unused
+  command-list resets. Based on the GIMZZY 2.0.0 source snapshot.
+- Shader loads and stores spanning a guest page boundary use the mappings for
+  both pages. [CNF `9150c78`](https://github.com/gamingwithhomie/larp/commit/9150c78a553b7499f9f2f13399a0dca5af51291a)
+- On the verified 1.0.2.1 retail executable, the range allocator serializes slot
+  updates and rejects reserved and out-of-range free-node indices. [CNF PR #709](https://github.com/gamingwithhomie/larp/pull/709)
 - **Boat mission.** After the binoculars scene, the view job skips entries whose objects are
   missing from the frame's instance map and restores the original list when it returns.
   The diagnostic lookup uses the object's own pool. [CNF PR #103](https://github.com/gamingwithhomie/larp/pull/103)
@@ -44,8 +60,11 @@ gamingwithhomie/larp, Wizardslop, and Jaxe.
 
 - Built offline on Windows x64 with pinned Rust 1.98.1 and Microsoft DXC 1.10.2611.19.
   Verified 85 compiled shader replacements and 69 sidecars.
-- All 167 default tests passed, including the boat fix's instance-map test. Three standalone
-  D3D12 regression tests passed on the RX 7800 XT. In-game verification is pending.
+- The GPU and shader crates passed 14 default tests. The RX 7800 XT passed the
+  192-case page-boundary dispatch test, the disk shader-cache replay, and the
+  native pipeline-cache readback. DXC confirmed the same-page fast path.
+- Gameplay and FPS verification are pending.
 - Replace `bin/larp.exe` and the entire `bin/shader-replace/` directory together. Keep saves,
   storage, `game-dir.txt`, and customized settings. Cache invalidation is automatic. Expect
-  shader and pipeline compilation and DirectStorage cache regeneration on first launch.
+  fresh translations and a new native Windows pipeline cache on first launch. The
+  DirectStorage cache rebuilds if its stored decoder identity differs.
