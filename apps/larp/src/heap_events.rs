@@ -1253,9 +1253,8 @@ unsafe fn view_item(t: &HeapEvents, entity: usize, view: u32) -> usize {
 }
 
 /// The key of `object` in the frame's instance map as the finish job forms
-/// it, with the pool index `pool` (the object's own, or another for the
-/// test below); `None` when the pool has no descriptor (the job would fault
-/// there, it does not turn).
+/// it, with the object's own pool index. Returns `None` if its descriptor
+/// cannot provide a key.
 ///
 /// # Safety
 /// `object` is 0 or an object the view's list names, laid out as `v` says,
@@ -1387,17 +1386,14 @@ unsafe fn without_unheld(vis: usize, original: extern "system" fn(usize) -> u64)
                 let n = UNHELD.fetch_add(1, Ordering::Relaxed);
                 if n < 32 || n.is_power_of_two() {
                     let entity: usize = load(entry + v.entry_entity_at);
-                    // The test of the bulk inserter, which takes the pool's
-                    // index from a 4-bit field: does the map hold the object
-                    // under the index's low four bits?
-                    let low = instance_key(v, image, object, pool & 0xF).is_some_and(|k| map_holds(v, image, k));
+
                     tracing::warn!(
                         "view finish: the frame's instance map does not hold the object of entry {i} of view \
                          {view}'s {count} (object {object:#x}, pool {pool}, key {key:#010x}, entity \
-                         {entity:#x}, has an item: {}); held under pool {}: {low}; map {} groups, {} entries; \
+                         {entity:#x}, has an item: {}); map {} groups, {} entries; \
                          left out so the finish job does not turn for ever (case {})",
                         view_item(t, entity, view as u32) != 0,
-                        pool & 0xF,
+
                         global::<u32>(image + v.map),
                         global::<u32>(image + v.map + 4),
                         n + 1,
