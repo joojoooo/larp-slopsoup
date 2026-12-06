@@ -1,10 +1,10 @@
-# Larp AMD workspace guide
+# larp-slopsoup workspace guide
 
-This Rust workspace builds a Windows x64 compatibility layer for an unpacked Xbox Series game. The game executable and assets are supplied separately. Check the current branch and remotes before updating. In this checkout, `origin` is `iceboerg00/larp-amd` and `upstream` is `gamingwithhomie/larp`. The user wants source-built runtimes and a source security review of every incoming change, including changes from upstream and CNF.
+This Rust workspace builds a Windows x64 compatibility layer for an unpacked Xbox Series game. The game executable and assets are supplied separately. Check the current branch and remotes before updating. The README lists the source repositories. The user wants source-built runtimes and a source security review of every incoming change, including changes from upstream and CNF.
 
 ## RDNA 3 branch scope
 
-The `rdna3` branch targets AMD RDNA 3 cards only. The user has tested Larp on a Radeon RX 7800 XT with a Ryzen 7 7800X3D and 32 GB of RAM. Use that system as the reference when evaluating changes.
+The `main` branch targets AMD RDNA 3 cards only. The user has tested Larp on a Radeon RX 7800 XT with a Ryzen 7 7800X3D and 32 GB of RAM. Use that system as the reference when evaluating changes.
 
 - Prioritize fixes and improvements that benefit RDNA 3, especially the RX 7800 XT.
 - Skip NVIDIA, RDNA 2, and RDNA 4 changes that offer no benefit on the RX 7800 XT. For a mixed change, bring in the RDNA 3 and shared parts with any dependencies they need.
