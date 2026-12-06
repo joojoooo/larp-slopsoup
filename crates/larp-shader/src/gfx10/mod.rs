@@ -290,42 +290,155 @@ fn instruction(code: &[u8], offset: usize) -> Result<Instruction, ShaderError> {
     })
 }
 
+/// Builds a direct O(1) opcode lookup table at compile time from a sorted
+/// `(opcode, name)` slice.
+const fn lut<const N: usize>(entries: &[(u16, &'static str)]) -> [Option<&'static str>; N] {
+    let mut out = [None; N];
+    let mut i = 0;
+    while i < entries.len() {
+        let (op, label) = entries[i];
+        assert!((op as usize) < N, "opcode exceeds LUT capacity");
+        out[op as usize] = Some(label);
+        i += 1;
+    }
+    out
+}
+
+const SOP2_LUT: [Option<&'static str>; 64] = lut(opcodes::SOP2);
+const SOPK_LUT: [Option<&'static str>; 32] = lut(opcodes::SOPK);
+const SOP1_LUT: [Option<&'static str>; 80] = lut(opcodes::SOP1);
+const SOPC_LUT: [Option<&'static str>; 24] = lut(opcodes::SOPC);
+const SOPP_LUT: [Option<&'static str>; 48] = lut(opcodes::SOPP);
+const SMEM_LUT: [Option<&'static str>; 176] = lut(opcodes::SMEM);
+const VOP2_LUT: [Option<&'static str>; 64] = lut(opcodes::VOP2);
+const VOP1_LUT: [Option<&'static str>; 112] = lut(opcodes::VOP1);
+const VOPC_LUT: [Option<&'static str>; 256] = lut(opcodes::VOPC);
+const VOP3_LUT: [Option<&'static str>; 900] = lut(opcodes::VOP3);
+const VOP3P_LUT: [Option<&'static str>; 40] = lut(opcodes::VOP3P);
+const VINTRP_LUT: [Option<&'static str>; 4] = lut(opcodes::VINTRP);
+const DS_LUT: [Option<&'static str>; 256] = lut(opcodes::DS);
+const MUBUF_LUT: [Option<&'static str>; 144] = lut(opcodes::MUBUF);
+const MTBUF_LUT: [Option<&'static str>; 16] = lut(opcodes::MTBUF);
+const MIMG_LUT: [Option<&'static str>; 240] = lut(opcodes::MIMG);
+const FLAT_LUT: [Option<&'static str>; 104] = lut(opcodes::FLAT);
+const GLOBAL_LUT: [Option<&'static str>; 104] = lut(opcodes::GLOBAL);
+const SCRATCH_LUT: [Option<&'static str>; 40] = lut(opcodes::SCRATCH);
+
+#[inline]
 fn name(encoding: Encoding, opcode: u16) -> Option<&'static str> {
-    use opcodes as t;
-    let (table, op) = match encoding {
-        Encoding::Sop2 => (t::SOP2, opcode),
-        Encoding::Sopk => (t::SOPK, opcode),
-        Encoding::Sop1 => (t::SOP1, opcode),
-        Encoding::Sopc => (t::SOPC, opcode),
-        Encoding::Sopp => (t::SOPP, opcode),
-        Encoding::Smem => (t::SMEM, opcode),
-        Encoding::Vop2 => (t::VOP2, opcode),
-        Encoding::Vop1 => (t::VOP1, opcode),
-        Encoding::Vopc => (t::VOPC, opcode),
+    let (table, op): (&[Option<&'static str>], u16) = match encoding {
+        Encoding::Sop2 => (&SOP2_LUT, opcode),
+        Encoding::Sopk => (&SOPK_LUT, opcode),
+        Encoding::Sop1 => (&SOP1_LUT, opcode),
+        Encoding::Sopc => (&SOPC_LUT, opcode),
+        Encoding::Sopp => (&SOPP_LUT, opcode),
+        Encoding::Smem => (&SMEM_LUT, opcode),
+        Encoding::Vop2 => (&VOP2_LUT, opcode),
+        Encoding::Vop1 => (&VOP1_LUT, opcode),
+        Encoding::Vopc => (&VOPC_LUT, opcode),
         // VOP3 also encodes the VOPC, VOP2 and VOP1 opcodes at fixed bases.
         Encoding::Vop3 => match opcode {
-            0x000..0x100 => (t::VOPC, opcode),
-            0x100..0x140 => (t::VOP2, opcode - 0x100),
-            0x180..0x200 => (t::VOP1, opcode - 0x180),
-            _ => (t::VOP3, opcode),
+            0x000..0x100 => (&VOPC_LUT, opcode),
+            0x100..0x140 => (&VOP2_LUT, opcode - 0x100),
+            0x180..0x200 => (&VOP1_LUT, opcode - 0x180),
+            _ => (&VOP3_LUT, opcode),
         },
-        Encoding::Vop3p => (t::VOP3P, opcode),
-        Encoding::Vintrp => (t::VINTRP, opcode),
-        Encoding::Ds => (t::DS, opcode),
-        Encoding::Mubuf => (t::MUBUF, opcode),
-        Encoding::Mtbuf => (t::MTBUF, opcode),
-        Encoding::Mimg => (t::MIMG, opcode),
+        Encoding::Vop3p => (&VOP3P_LUT, opcode),
+        Encoding::Vintrp => (&VINTRP_LUT, opcode),
+        Encoding::Ds => (&DS_LUT, opcode),
+        Encoding::Mubuf => (&MUBUF_LUT, opcode),
+        Encoding::Mtbuf => (&MTBUF_LUT, opcode),
+        Encoding::Mimg => (&MIMG_LUT, opcode),
         Encoding::Exp => return Some("exp"),
-        Encoding::Flat => (t::FLAT, opcode),
-        Encoding::Global => (t::GLOBAL, opcode),
-        Encoding::Scratch => (t::SCRATCH, opcode),
+        Encoding::Flat => (&FLAT_LUT, opcode),
+        Encoding::Global => (&GLOBAL_LUT, opcode),
+        Encoding::Scratch => (&SCRATCH_LUT, opcode),
     };
-    table
-        .binary_search_by_key(&op, |&(o, _)| o)
-        .ok()
-        .map(|i| table[i].1)
+    table.get(usize::from(op)).copied().flatten()
 }
 
 fn isa(offset: usize, reason: &'static str) -> ShaderError {
     ShaderError::Isa { offset, reason }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opcode_lut_matches_binary_search_for_all_encodings() {
+        use opcodes as t;
+        let check = |enc: Encoding, table: &[(u16, &'static str)], max_op: u16| {
+            for op in 0..=max_op {
+                let expected = table
+                    .binary_search_by_key(&op, |&(o, _)| o)
+                    .ok()
+                    .map(|i| table[i].1);
+                assert_eq!(name(enc, op), expected, "mismatch for {enc:?} op={op:#x}");
+            }
+        };
+        check(Encoding::Sop2, t::SOP2, 0x40);
+        check(Encoding::Sopk, t::SOPK, 0x20);
+        check(Encoding::Sop1, t::SOP1, 0x50);
+        check(Encoding::Sopc, t::SOPC, 0x18);
+        check(Encoding::Sopp, t::SOPP, 0x30);
+        check(Encoding::Smem, t::SMEM, 0xb0);
+        check(Encoding::Vop2, t::VOP2, 0x40);
+        check(Encoding::Vop1, t::VOP1, 0x70);
+        check(Encoding::Vopc, t::VOPC, 0x100);
+        check(Encoding::Vop3p, t::VOP3P, 0x28);
+        check(Encoding::Vintrp, t::VINTRP, 0x04);
+        check(Encoding::Ds, t::DS, 0x100);
+        check(Encoding::Mubuf, t::MUBUF, 0x90);
+        check(Encoding::Mtbuf, t::MTBUF, 0x10);
+        check(Encoding::Mimg, t::MIMG, 0xf0);
+        check(Encoding::Flat, t::FLAT, 0x68);
+        check(Encoding::Global, t::GLOBAL, 0x68);
+        check(Encoding::Scratch, t::SCRATCH, 0x28);
+        // VOP3 aliases VOPC/VOP2/VOP1 at fixed bases plus its own range up to 0x380.
+        for op in 0..=0x390u16 {
+            let (tbl, adj) = match op {
+                0x000..0x100 => (t::VOPC, op),
+                0x100..0x140 => (t::VOP2, op - 0x100),
+                0x180..0x200 => (t::VOP1, op - 0x180),
+                _ => (t::VOP3, op),
+            };
+            let expected = tbl.binary_search_by_key(&adj, |&(o, _)| o).ok().map(|i| tbl[i].1);
+            assert_eq!(name(Encoding::Vop3, op), expected, "Vop3 mismatch at {op:#x}");
+        }
+        assert_eq!(name(Encoding::Exp, 0), Some("exp"));
+    }
+
+    #[test]
+    fn valu_dwords_matches_split_for_all_valu_opcodes() {
+        for &(op, label) in opcodes::VOP1
+            .iter()
+            .chain(opcodes::VOP2)
+            .chain(opcodes::VOPC)
+            .chain(opcodes::VOP3)
+            .chain(opcodes::VOP3P)
+        {
+            let _ = op;
+            let got = fields::valu_dwords(label);
+            let parts: Vec<&str> = label.split('_').collect();
+            let expected = match label {
+                "v_lshlrev_b64" | "v_lshrrev_b64" | "v_ashrrev_i64" => (2, [1, 2, 2]),
+                "v_ldexp_f64" | "v_trig_preop_f64" | "v_cmp_class_f64" | "v_cmpx_class_f64" => {
+                    (2, [2, 1, 2])
+                }
+                "v_mad_u64_u32" | "v_mad_i64_i32" => (2, [1, 1, 2]),
+                "v_qsad_pk_u16_u8" | "v_mqsad_pk_u16_u8" => (2, [2, 1, 2]),
+                "v_mqsad_u32_u8" => (4, [2, 1, 4]),
+                "v_frexp_exp_i32_f64" => (1, [2; 3]),
+                _ if parts.len() == 4 && parts[1] == "cvt" => {
+                    (fields::type_dwords(parts[2]), [fields::type_dwords(parts[3]); 3])
+                }
+                _ => {
+                    let n = fields::type_dwords(parts.last().copied().unwrap_or(""));
+                    (n, [n; 3])
+                }
+            };
+            assert_eq!(got, expected, "valu_dwords mismatch for {label}");
+        }
+    }
 }
