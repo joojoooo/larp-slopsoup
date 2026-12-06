@@ -45,7 +45,7 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-/// The most verbose level this build can log.
+/// The most verbose level this build logs by default.
 const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
     LevelFilter::TRACE
 } else {
@@ -61,13 +61,14 @@ const DEFAULT: &str = if cfg!(feature = "diagnostics") {
 };
 
 pub fn init() {
-    let filter = std::env::var("LARP_LOG")
+    let requested = std::env::var("LARP_LOG")
         .or_else(|_| std::env::var("RUST_LOG"))
         .ok()
-        .and_then(|v| EnvFilter::try_new(v).ok())
-        .unwrap_or_else(|| EnvFilter::new(DEFAULT));
+        .and_then(|v| EnvFilter::try_new(v).ok());
+    let cap = if requested.is_some() { CAP.max(LevelFilter::DEBUG) } else { CAP };
+    let filter = requested.unwrap_or_else(|| EnvFilter::new(DEFAULT));
     let _ = tracing_subscriber::registry()
-        .with(CAP)
+        .with(cap)
         .with(filter)
         .with(
             tracing_subscriber::fmt::layer()
