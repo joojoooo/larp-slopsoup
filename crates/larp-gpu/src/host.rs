@@ -2010,6 +2010,11 @@ pub(crate) struct HostList {
     /// resting state now, each with the state it is in
     /// ([`HostList::own_use`]): back there before the list closes.
     away: Mutex<Vec<(std::sync::Arc<crate::resource::HostTexture>, u32)>>,
+    /// Something that orders or counts was recorded since the list was
+    /// opened though it may do no work (a global barrier of the title's
+    /// or ours, a legacy resource barrier, a query begin or end): the
+    /// list runs even when [`HostList::untouched`] ([`HostList::skippable`]).
+    must_run: std::sync::atomic::AtomicBool,
     /// The twins of depth textures the list's commands name
     /// ([`HostList::holds_twin`]), by twin.
     twins: Mutex<FastMap<usize, std::sync::Arc<crate::resource::Twin>>>,
@@ -6283,6 +6288,7 @@ impl Host {
                 named: Mutex::default(),
                 entries: Mutex::default(),
                 away: Mutex::default(),
+                must_run: std::sync::atomic::AtomicBool::new(false),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
@@ -9184,6 +9190,8 @@ impl Host {
             // allocator may have been reset since.
             if list.released() {
                 crate::allocators::skipped();
+            } else if list.skippable() {
+                crate::allocators::skipped_empty();
             } else {
                 #[cfg(feature = "diagnostics")]
                 if list.untouched() {
@@ -9995,6 +10003,7 @@ impl HostList {
         self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.must_run.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -10461,6 +10470,32 @@ impl HostList {
             }
         }
         self.named.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    /// Something that orders or counts was recorded into the list
+    /// ([`HostList::skippable`]).
+    pub(crate) fn must_run(&self) {
+        self.must_run.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the list can be left out of its submission: nothing
+    /// recorded since it was opened does work ([`HostList::untouched`]) or
+    /// orders or counts anything (`must_run`). Its state alone is not
+    /// inherited by the next list (D3D12 lists start from no state), so the
+    /// card runs the same work without the list's start and end. Off with
+    /// `LARP_SKIP_EMPTY_LISTS=0`, while the card's time is measured
+    /// (its lists' timestamps are read when they land), or under
+    /// `LARP_GPU_TIMING`.
+    pub(crate) fn skippable(&self) -> bool {
+        #[cfg(feature = "diagnostics")]
+        if timing() {
+            return false;
+        }
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var("LARP_SKIP_EMPTY_LISTS").map_or(true, |v| v.trim() != "0"))
+            && !crate::cardzones::on()
+            && !self.must_run.load(Ordering::Relaxed)
+            && self.untouched()
     }
 
     /// Notes a pipeline the list binds.
