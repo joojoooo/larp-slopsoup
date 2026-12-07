@@ -2,6 +2,8 @@
 
 This Rust workspace builds a Windows x64 compatibility layer for an unpacked Xbox Series game. The game executable and assets are supplied separately. Check the current branch and remotes before updating. The README lists the source repositories. The user wants source-built runtimes and a source security review of every incoming change, including changes from upstream and CNF.
 
+Use `R:\` for temporary files, including temporary repository clones, downloads, and Larp build files.
+
 ## RDNA 3 branch scope
 
 The `main` branch targets AMD RDNA 3 cards only. The user has tested Larp on a Radeon RX 7800 XT with a Ryzen 7 7800X3D and 32 GB of RAM. Use that system as the reference when evaluating changes.
@@ -21,20 +23,12 @@ The `main` branch targets AMD RDNA 3 cards only. The user has tested Larp on a R
 ## Build from scratch on Windows
 
 - Use the x64 MSVC Rust toolchain pinned in `rust-toolchain.toml`, Visual Studio C++ Build Tools, and Windows SDK headers and libraries. The GPU crate compiles a C++17 shim. Report any extra tool or dependency download needed and any toolchain override.
-- Use an official Microsoft x64 [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler/releases) with HLSL 2021 and Shader Model 6.6 support, such as DXC 1.10.2611.19. Set `DXC` to its absolute `dxc.exe` path to avoid picking up an older SDK compiler. Keep its companion DLLs with it and verify the release digest and Microsoft signatures where available.
-- Build from a clean checkout or fresh build outputs. `apps/larp/build.rs` writes to `target/shader-replace` relative to the source root, even if Cargo's target directory is overridden. A fresh shader output directory prevents old files from surviving source deletions or a compiler change.
+- Use an official Microsoft x64 [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler/releases) with HLSL 2021 and Shader Model 6.6 support, such as DXC 1.10.2611.19. The launcher downloads DXC and verifies the archive digest and Microsoft signatures. To use a local compiler, set `DXC` to the absolute path of a verified `dxc.exe` and keep its companion DLLs with it.
+- Build with `build-larp.cmd` and press Enter to accept the default destination of `R:\`. To skip the destination prompt, run `.\build-larp.cmd -Destination 'R:\'` from PowerShell. Each run uses fresh build and shader output directories under `R:\larp-build\`, alongside the shared Cargo cache.
 
-```powershell
-# Run from the repository root with the x64 MSVC toolchain.
-$env:DXC = 'C:\path\to\verified\DXC\bin\x64\dxc.exe'
-cargo fetch --locked
-# Review any new dependency build scripts and procedural macros before building.
-cargo build --release --locked --offline -p larp
-```
+Review new dependency build scripts and procedural macros before launching the build. Use `Cargo.lock` and compare downloaded crate archives with its SHA-256 checksums. If Cargo's Windows TLS client fails, use a certificate-validating client to retrieve the pinned archives from crates.io and supply the verified files through Cargo's vendored directory source.
 
-Review dependencies before executing their build scripts or procedural macros. Use `Cargo.lock` and compare downloaded crate archives with its SHA-256 checksums. If Cargo's Windows TLS client fails, use a certificate-validating client to retrieve the pinned archives from crates.io and supply the verified files through Cargo's vendored directory source. Keep build and download caches in the workspace when practical.
-
-The normal build produces `target/release/larp.exe` and `target/shader-replace/`. Verify that each replacement HLSL file has a compiled `.dxil` and that the sidecars match the source. Keep the executable and shader outputs from the same commit together. Record the commit, tool versions, and output SHA-256 hashes.
+The launcher stages `larp.exe`, `shader-replace\`, `build-info.txt`, and `SHA256SUMS.txt` together under `R:\larp-build\<run>\output\`. Verify that each replacement HLSL file has a compiled `.dxil` and that the sidecars match the source. Keep the executable and shader outputs from the same commit together with the recorded commit, tool versions, and output SHA-256 hashes.
 
 ## Assemble the Larp Runtime
 
@@ -72,7 +66,7 @@ Verify the staged files, including all DLLs, shaders, sidecars, and scripts. Kee
 
 ## Report what to keep or clear after every update
 
-Always tell the user what to replace, what to keep, and whether any existing file or folder must be cleared **before the first launch**, even when the answer is that no deletion is needed. Use the actual runtime path. Explain which caches will regenerate and the expected first-launch work. Report the cleanup separately from build artifacts under the repository's `target/`. Preserve user data and leave deletion to the user unless they request it.
+Always tell the user what to replace, what to keep, and whether any existing file or folder must be cleared **before the first launch**, even when the answer is that no deletion is needed. Use the actual runtime path. Explain which caches will regenerate and the expected first-launch work. Report runtime cleanup separately from build artifacts under `R:\larp-build\`. Preserve user data and leave deletion to the user unless they request it.
 
 - **Keep** `data/<title-id>/saves` and `data/<title-id>/storage` together. This user's title ID is `7952987A`. Keep `data/<title-id>/settings.ini` for preferences, `game-dir.txt` for an unchanged game path, and copies of customized `options.ini`, `bindings.ini`, or `controls.ini`. Merge custom values into updated defaults if the format changed.
 - **Replace** `bin/larp.exe` and `bin/shader-replace/` together. Use a fresh runtime folder for a full package update or remove obsolete shipped files from the replaced directories. Keep the old runtime as a save backup until the updated one is verified.
