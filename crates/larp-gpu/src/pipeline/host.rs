@@ -1463,6 +1463,21 @@ fn serialize_root_signature(
     samplers: &[D3D12_STATIC_SAMPLER_DESC],
     compute: bool,
 ) -> windows::core::Result<Arc<[u8]>> {
+    serialize_root_signature_with_flags(
+        params,
+        samplers,
+        compute,
+        D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
+            | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED,
+    )
+}
+
+fn serialize_root_signature_with_flags(
+    params: &[D3D12_ROOT_PARAMETER1],
+    samplers: &[D3D12_STATIC_SAMPLER_DESC],
+    compute: bool,
+    extra_flags: D3D12_ROOT_SIGNATURE_FLAGS,
+) -> windows::core::Result<Arc<[u8]>> {
     let input = if compute {
         D3D12_ROOT_SIGNATURE_FLAG_NONE
     } else {
@@ -1476,9 +1491,7 @@ fn serialize_root_signature(
                 pParameters: params.as_ptr(),
                 NumStaticSamplers: samplers.len() as u32,
                 pStaticSamplers: samplers.as_ptr(),
-                Flags: input
-                    | D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
-                    | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED,
+                Flags: input | extra_flags,
             },
         },
     };
@@ -1562,6 +1575,7 @@ mod tests {
     fn legacy_serialize_root_signature(
         stages: &[(&larp_shader::emit::HostShader, D3D12_SHADER_VISIBILITY)],
         compute: bool,
+        extra_flags: D3D12_ROOT_SIGNATURE_FLAGS,
     ) -> windows::core::Result<Arc<[u8]>> {
         let mut params: Vec<D3D12_ROOT_PARAMETER1> = Vec::new();
         let mut ranges: Vec<Box<D3D12_DESCRIPTOR_RANGE1>> = Vec::new();
@@ -1654,7 +1668,7 @@ mod tests {
                 });
             }
         }
-        let blob = serialize_root_signature(&params, &samplers, compute)?;
+        let blob = serialize_root_signature_with_flags(&params, &samplers, compute, extra_flags)?;
         drop(params);
         drop(ranges);
         Ok(blob)
@@ -1860,12 +1874,25 @@ mod tests {
         let compute_stages = [(&cs, D3D12_SHADER_VISIBILITY_ALL)];
         let minimal_stages = [(&minimal_vs, D3D12_SHADER_VISIBILITY_VERTEX)];
 
+        // Windows 10 inbox d3d12.dll (without Agility SDK in the test runner)
+        // rejects the SM 6.6 directly-indexed heap flags. Probe an empty
+        // root signature with those flags so Windows 11/Wine test them too,
+        // while Windows 10 still verifies all root parameters, ranges, and
+        // static samplers bit-for-bit.
+        let direct_heaps = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
+            | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
+        let extra_flags = if serialize_root_signature_with_flags(&[], &[], false, direct_heaps).is_ok() {
+            direct_heaps
+        } else {
+            D3D12_ROOT_SIGNATURE_FLAG_NONE
+        };
+
         for (stages, compute) in [
             (graphics_stages.as_slice(), false),
             (compute_stages.as_slice(), true),
             (minimal_stages.as_slice(), false),
         ] {
-            let legacy_blob = legacy_serialize_root_signature(stages, compute)
+            let legacy_blob = legacy_serialize_root_signature(stages, compute, extra_flags)
                 .expect("legacy root signature should serialize");
             let mut param_keys = Vec::new();
             let mut sampler_keys = Vec::new();
@@ -1893,7 +1920,7 @@ mod tests {
                 samplers: sampler_keys,
             };
             let cached_blob = with_root_signature_descs(&key, |params, samplers| {
-                serialize_root_signature(params, samplers, key.compute)
+                serialize_root_signature_with_flags(params, samplers, key.compute, extra_flags)
             })
             .expect("cached root signature should serialize");
             assert!(!legacy_blob.is_empty());
