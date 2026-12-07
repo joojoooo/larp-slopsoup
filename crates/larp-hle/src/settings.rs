@@ -245,7 +245,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
-        Target::TextureDetail | Target::FirstPerson | Target::DarnerMouse => match text.trim() {
+        Target::TextureDetail | Target::FirstPerson | Target::WorldSmith | Target::DarnerMouse => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
@@ -304,7 +304,7 @@ fn ours(target: Target, value: Option<f64>) {
             };
             larp_core::i18n::set_language(tag);
         }
-        Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::WorldSmith | Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
 
@@ -347,7 +347,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::FirstPerson | Target::WorldSmith | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -381,6 +381,23 @@ pub fn requested_resolution() -> Option<(u32, u32)> {
         }
     }
     None
+}
+
+/// Whether startup should load the WorldSmith trainer for this run.
+pub fn worldsmith_requested() -> bool {
+    state().as_ref().is_some_and(|s| {
+        s.opts.iter().any(|o| o.def.target == Target::WorldSmith && o.written() == Some(1.0))
+    })
+}
+
+/// Show that the requested trainer was unavailable when the title started.
+pub fn worldsmith_unavailable() {
+    let mut guard = state();
+    if let Some(opt) = guard.as_mut().and_then(|s| {
+        s.opts.iter_mut().find(|o| o.def.target == Target::WorldSmith)
+    }) {
+        opt.running = Some(0);
+    }
 }
 
 pub fn load(path: PathBuf) {
@@ -682,6 +699,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::WorldSmith
             | Target::DarnerMouse
             | Target::RightStickKey(_)
             | Target::Language => None,
@@ -723,6 +741,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::WorldSmith
             | Target::DarnerMouse
             | Target::RightStickKey(_)
             | Target::Language => {}

@@ -1,0 +1,103 @@
+diff --git a/core/src/hotkey.rs b/core/src/hotkey.rs
+--- a/core/src/hotkey.rs
++++ b/core/src/hotkey.rs
+@@ -77,10 +77,10 @@ type GetState = unsafe extern "system" fn(u32, *mut State) -> u32;
+ fn xinput() -> Option<GetState> {
+     static FOUND: OnceLock<Option<GetState>> = OnceLock::new();
+     *FOUND.get_or_init(|| {
+-        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
++        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+         for dll in ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"] {
+             let name: Vec<u16> = dll.encode_utf16().chain(std::iter::once(0)).collect();
+-            let lib = unsafe { LoadLibraryW(name.as_ptr()) };
++            let lib = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+             if lib.is_null() {
+                 continue;
+             }
+diff --git a/core/src/menu.rs b/core/src/menu.rs
+--- a/core/src/menu.rs
++++ b/core/src/menu.rs
+@@ -251,3 +251,3 @@
+     ("Camera & GUI", "First person, free camera, hide HUD, see-through me, no black bars, vignette off or a colour", &[TOGGLE + 29, TOGGLE + 35, TOGGLE + 36, TOGGLE + 33, TOGGLE + 42, TOGGLE + 43]),
+-    ("Menu", "Menu position, language, keys, reset everything, unload worldsmith", &[42, 98, SUB + 24, 80, 91]),
++    ("Menu", "Menu position, language, keys, reset everything", &[42, 98, SUB + 24, 80]),
+     ("Damage proofs", "Bullets, fire, blasts, staggers, falls", &[TOGGLE + 19, TOGGLE + 20, TOGGLE + 4, TOGGLE + 18, TOGGLE + 2]),
+diff --git a/core/src/props.rs b/core/src/props.rs
+--- a/core/src/props.rs
++++ b/core/src/props.rs
+@@ -4,6 +4,7 @@
+ use crate::locate::Game;
+ use crate::log;
+ use crate::mem::read;
++#[cfg(not(feature = "embed"))]
+ use std::path::PathBuf;
+ use std::sync::Mutex;
+
+@@ -15,6 +16,7 @@
+
+ static STATE: Mutex<State> = Mutex::new(State { props: Vec::new(), at: 0, spawned: Vec::new() });
+
++#[cfg(not(feature = "embed"))]
+ pub fn data_file(name: &str) -> Option<PathBuf> {
+     let beside = crate::log::beside(name)?;
+     if beside.exists() {
+@@ -25,22 +27,18 @@
+     Some(ws.join("research").join(name)).filter(|p| p.exists())
+ }
+
++#[cfg(not(feature = "embed"))]
+ pub fn data_text(name: &str) -> Option<String> {
+-    data_file(name).and_then(|p| std::fs::read_to_string(p).ok()).or_else(|| embedded(name).and_then(|v| String::from_utf8(v).ok()))
++    std::fs::read_to_string(data_file(name)?).ok()
+ }
+
+ #[cfg(feature = "embed")]
+-fn embedded(name: &str) -> Option<Vec<u8>> {
++pub fn data_text(name: &str) -> Option<String> {
+     macro_rules! files {
+-        ($($f:literal),*) => { match name { $($f => Some(include_bytes!(concat!(env!("WORLDSMITH_DATA"), "/", $f)).to_vec()),)* _ => None } };
++        ($($f:literal),*) => { match name { $($f => Some(include_str!(concat!(env!("WORLDSMITH_DATA"), "/", $f)).to_owned()),)* _ => None } };
+     }
+     files!("names.txt", "names2.txt", "vehicles.txt", "props.txt", "vehicle-names.txt", "property-names.tsv", "liveries.tsv", "unique-variants.tsv", "vehicle-presets.tsv", "ped-models.tsv", "weapon-models.txt")
+ }
+
+-#[cfg(not(feature = "embed"))]
+-fn embedded(_: &str) -> Option<Vec<u8>> {
+-    None
+-}
+-
+ pub fn list() -> Vec<(String, u64)> {
+     STATE.lock().unwrap().props.clone()
+ }
+diff --git a/translations/en.toml b/translations/en.toml
+--- a/translations/en.toml
++++ b/translations/en.toml
+@@ -224,3 +224,3 @@
+ "Menu position" = "Menu position"
+-"Menu position, language, keys, reset everything, unload worldsmith" = "Menu position, language, keys, reset everything, unload worldsmith"
++"Menu position, language, keys, reset everything" = "Menu position, language, keys, reset everything"
+ "Military" = "Military"
+diff --git a/translations/ru.toml b/translations/ru.toml
+--- a/translations/ru.toml
++++ b/translations/ru.toml
+@@ -213,3 +213,3 @@
+ "Menu position" = "Положение меню"
+-"Menu position, language, keys, reset everything, unload worldsmith" = "Положение меню, язык, клавиши, сброс и выгрузка WorldSmith"
++"Menu position, language, keys, reset everything" = "Положение меню, язык, клавиши и сброс настроек"
+ "Military" = "Военная техника"
+diff --git a/translations/tr.toml b/translations/tr.toml
+--- a/translations/tr.toml
++++ b/translations/tr.toml
+@@ -213,3 +213,3 @@
+ "Menu position" = "Menü konumu"
+-"Menu position, language, keys, reset everything, unload worldsmith" = "Menü konumu, dil, tuşlar, her şeyi sıfırla, worldsmith'i kaldır"
++"Menu position, language, keys, reset everything" = "Menü konumu, dil, tuşlar, her şeyi sıfırla"
+ "Military" = "Askeri araçlar"
+diff --git a/translations/zh-CN.toml b/translations/zh-CN.toml
+--- a/translations/zh-CN.toml
++++ b/translations/zh-CN.toml
+@@ -225,3 +225,3 @@
+ "Menu position" = "菜单位置"
+-"Menu position, language, keys, reset everything, unload worldsmith" = "菜单位置、语言、按键、全部重置、卸载 worldsmith"
++"Menu position, language, keys, reset everything" = "菜单位置、语言、按键、全部重置"
+ "Military" = "军事载具"

@@ -10,6 +10,55 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Starts the optional WorldSmith core from the runtime's bin directory.
+#[cfg(windows)]
+pub fn start_worldsmith() -> anyhow::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    use anyhow::{Context, bail};
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
+
+    let exe = std::env::current_exe().context("locating larp.exe")?;
+    let data = exe.with_file_name("worldsmith");
+    let dll = data.join("worldsmith_core.dll");
+    if !dll.is_file() {
+        bail!("WorldSmith core missing at {}", dll.display());
+    }
+    larp_core::ensure_outside_repo(&data)?;
+    let path: Vec<u16> = dll.as_os_str().encode_wide().chain(Some(0)).collect();
+    let data: Vec<u16> = data.as_os_str().encode_wide().chain(Some(0)).collect();
+
+    // SAFETY: The DLL path is absolute and NUL-terminated. Resolve its OS
+    // dependencies from System32.
+    let module = unsafe { LoadLibraryExW(path.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if module.is_null() {
+        return Err(std::io::Error::last_os_error()).with_context(|| format!("loading {}", dll.display()));
+    }
+    // SAFETY: module is loaded and the name is NUL-terminated.
+    let Some(start) = (unsafe { GetProcAddress(module, c"ws_start".as_ptr().cast()) }) else {
+        unsafe { FreeLibrary(module) };
+        bail!("{} does not export ws_start", dll.display());
+    };
+    // SAFETY: This is WorldSmith's exported C ABI. It copies the UTF-16 path
+    // before returning. Keep the module loaded while its worker and hooks run.
+    let start: unsafe extern "C" fn(*const u16) -> i32 = unsafe { std::mem::transmute(start) };
+    if unsafe { start(data.as_ptr()) } == 0 {
+        unsafe { FreeLibrary(module) };
+        bail!("{} refused to start", dll.display());
+    }
+    println!("WorldSmith     started (F8 opens the story-mode menu)");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn start_worldsmith() -> anyhow::Result<()> {
+    anyhow::bail!("WorldSmith requires Windows x64")
+}
+
 static MFG_LOADED: AtomicBool = AtomicBool::new(false);
 
 pub fn mfg_loaded() -> bool {

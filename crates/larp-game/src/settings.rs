@@ -57,6 +57,8 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
+    /// Optional WorldSmith story-mode trainer, loaded once at startup.
+    WorldSmith,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
     RightStickKey(usize),
@@ -88,6 +90,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
+            Target::WorldSmith => Some("off"),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),
         }
@@ -109,6 +112,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::WorldSmith
             | Target::DarnerMouse
             | Target::RightStickKey(_)
             | Target::Language => false,
@@ -445,6 +449,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "worldsmith",
+        page: Page::Picture,
+        label: "WorldSmith mod menu",
+        about: "WorldSmith by worldsmithh. Press F8 in story mode after enabling it and restarting.",
+        target: Target::WorldSmith,
+        choices: SWITCH,
+        when: When::Start("WorldSmith installs its game hooks at startup"),
+        env: None,
     },
     Setting {
         key: "darner_mouse",

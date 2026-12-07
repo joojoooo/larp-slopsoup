@@ -1,0 +1,3 @@
+[submodule "worldsmith"]
+	path = third-party/worldsmith
+	url = https://github.com/worldsmithh/WorldSmithTrainerVI.git

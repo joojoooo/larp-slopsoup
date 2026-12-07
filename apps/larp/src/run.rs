@@ -219,6 +219,17 @@ pub fn run(
     larp_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
+    if larp_hle::settings::worldsmith_requested() {
+        let started = if build.is_some() {
+            crate::mods::start_worldsmith()
+        } else {
+            Err(anyhow::anyhow!("WorldSmith requires the supported Xbox Series 1.0.2.1 build"))
+        };
+        if let Err(error) = started {
+            larp_hle::settings::worldsmith_unavailable();
+            eprintln!("WorldSmith     {error:#}");
+        }
+    }
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
     let code = main

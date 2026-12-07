@@ -113,6 +113,61 @@ Enhanced `larp.exe` includes **native HID support** over **both USB and Bluetoot
 Enhanced `larp.exe` loads `.dll` and `.asi` mods natively at startup — no `xinput1_4.dll` proxy needed:
 
 1. Create a **`mods`** folder inside your `Larp\` folder (`Larp\mods\`).
-2. Drop your trainer `.dll` or `.asi` (e.g., `worldsmith.dll`) into `Larp\mods\`.
+2. Drop your trainer `.dll` or `.asi` into `Larp\mods\`.
 3. **Z-ROX Controller Hold (`LARP_TRAINER=1`):** When `LARP_TRAINER=1` is set, `larp.exe` maps the shared Z-ROX memory page (`0x5A52_4F58_0000`) so navigating the Z-ROX menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
-4. Set `$env:LARP_NO_MODS = '1'` if you want to temporarily boot with all mods disabled.
+4. Set `$env:LARP_NO_MODS = '1'` to skip automatic loading from the `mods` folders.
+
+### WorldSmith in Larp settings
+
+The optional WorldSmith integration supports the GTA VI Xbox Series 1.0.2.1
+story-mode build. Press **View + Menu** on an Xbox controller or **F10** on a
+keyboard to open Larp settings. Under **Picture → WorldSmith mod menu**, choose
+**On**, then restart Larp. Choose **Off** and restart to disable it. The setting
+is off by default and lives in the title's `settings.ini`. Close WorldSmith
+before navigating Larp settings.
+
+#### WorldSmith controls
+
+In story mode, hold **RB** and tap **D-pad left** to open WorldSmith in
+controller mode. Repeat the shortcut from any page to close it. WorldSmith
+reads Xbox controllers through XInput.
+
+| Action | Xbox controller | Keyboard |
+|---|---|---|
+| Open or close WorldSmith | Hold `RB` and tap D-pad left | `F8` |
+| Move the selection | D-pad up/down. Hold to scroll. | Arrow up/down |
+| Open a submenu, run an action, or toggle a feature | `A` or D-pad right | `Enter` or arrow right |
+| Change a slider | D-pad left/right | Arrow left/right |
+| Go back | `B` or D-pad left. `B` closes the menu at the top level. | `Backspace` or arrow left |
+| Open search | `Y` | `Tab` |
+
+Use the controller to browse and activate menu items. Search text is entered
+with a keyboard. If you opened WorldSmith with **F8**, use **RB + D-pad left**
+to hand menu navigation to the controller.
+
+Larp loads `bin/worldsmith/worldsmith_core.dll` directly. The DLL contains all
+11 catalogs, and WorldSmith stores its settings, logs, and other runtime files
+beside the DLL in `bin/worldsmith/`. Larp stores the on/off preference in its
+own `settings.ini`. The automatic `mods` loader can stay disabled.
+
+To reproduce the core DLL build, initialize the pinned
+[`third-party/worldsmith`](../third-party/worldsmith) submodule and export its
+source to a fresh directory on `R:\`. Apply
+[`tools/worldsmith-larp.patch`](../tools/worldsmith-larp.patch) there with
+`git apply`. The patch limits WorldSmith's XInput lookup to System32, removes
+the upstream loader's unload menu entry, and makes embedded builds read catalogs
+from the DLL. From that directory, set `WORLDSMITH_DATA` to the verified catalog
+source directory on `R:\`. Point `CARGO_TARGET_DIR` and your temporary directory
+variables at `R:\`, then build with the workspace's pinned Windows toolchain.
+
+```powershell
+rustup run 1.98.1-x86_64-pc-windows-msvc cargo build --release --locked -p worldsmith-core --features embed --target x86_64-pc-windows-msvc
+```
+
+Copy the resulting `worldsmith_core.dll` into `bin/worldsmith/` next to the
+upstream `NOTICE.md` and `LICENSE`. Keep your WorldSmith settings and other
+runtime files in that folder when updating the DLL. The public source checkout
+excludes the game-derived catalog inputs.
+
+**worldsmith by worldsmithh** and the WorldSmith contributors
+(GPL-3.0-or-later). Banner and menu art by **Cavs**. [Upstream notice](https://github.com/worldsmithh/WorldSmithTrainerVI/blob/994e3f07716ba1d6e956091bc7924fbbd9152bb0/NOTICE.md)

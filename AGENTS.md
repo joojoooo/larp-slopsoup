@@ -4,6 +4,8 @@ This Rust workspace builds a Windows x64 compatibility layer for an unpacked Xbo
 
 Use `R:\` for temporary files, including temporary repository clones, downloads, and Larp build files.
 
+For WorldSmith updates, follow [the WorldSmith update guide](docs/worldsmith-update.md).
+
 ## RDNA 3 branch scope
 
 The `main` branch targets AMD RDNA 3 cards only. The user has tested Larp on a Radeon RX 7800 XT with a Ryzen 7 7800X3D and 32 GB of RAM. Use that system as the reference when evaluating changes.
