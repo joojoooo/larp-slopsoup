@@ -95,14 +95,15 @@ fn own_and_must_run_raw_lists_are_never_skipped() {
         copy.list.CopyBufferRegion(&dst_res, 0, &src_res, 0, 64);
     }
     copy.close();
-    // Layer-internal `execute_own` (`own = true`) must execute raw commands even
-    // when no title `HostList` tracking or `must_run()` ran.
+    // Both `execute_own` (`own = true`) and `execute` must mark raw-command lists
+    // `must_run` and execute them even when callers do not pre-mark `copy.must_run()`.
     if late() {
         host.execute_own(&copy);
+        assert!(!copy.skippable(), "execute_own must leave list non-skippable");
         settle_now(WHY_SYNC);
     } else {
-        copy.must_run();
         host.execute(&[&copy]);
+        assert!(!copy.skippable(), "execute must leave list non-skippable");
     }
     // SAFETY: GPU work has landed and finished; read back the destination slice.
     let copied = unsafe { std::slice::from_raw_parts(dst_ptr, 64) };
@@ -110,8 +111,6 @@ fn own_and_must_run_raw_lists_are_never_skipped() {
 
     copy.reset();
     assert!(copy.skippable(), "reset must clear must_run back to skippable");
-    copy.must_run();
-    assert!(!copy.skippable(), "must_run list must never report skippable");
     // SAFETY: buffers are idle and mapped for at least 256 bytes.
     unsafe {
         std::ptr::write_bytes(dst_ptr, 0x00, 64);
@@ -119,8 +118,9 @@ fn own_and_must_run_raw_lists_are_never_skipped() {
     }
     copy.close();
     host.execute(&[&copy]);
+    assert!(!copy.skippable(), "execute must mark raw list must_run");
     // SAFETY: synchronous `execute` waited for completion.
     let copied_sync = unsafe { std::slice::from_raw_parts(dst_ptr, 64) };
-    assert!(copied_sync.iter().all(|&b| b == 0xA5), "must_run execute skipped raw CopyBufferRegion");
-    println!("verified own/must_run raw CopyBufferRegion on {}", adapter_name(host));
+    assert!(copied_sync.iter().all(|&b| b == 0xA5), "execute skipped raw CopyBufferRegion");
+    println!("verified own/execute raw CopyBufferRegion on {}", adapter_name(host));
 }

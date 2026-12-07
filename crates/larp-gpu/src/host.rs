@@ -8333,6 +8333,15 @@ impl Host {
     /// Runs closed lists and waits for them, and with [`late`] for
     /// everything sent to the card before them, which is settled first.
     pub(crate) fn execute(&self, runs: &[&HostList]) {
+        // Host/synchronous submissions may record onto the raw
+        // `ID3D12GraphicsCommandList` without title `HostList` tracking
+        // (`present` fallback, `rt::make_empty` TLAS build, captures, pass
+        // recording). Mark them `must_run` so `LARP_SKIP_EMPTY_LISTS` never
+        // drops them; normal title submissions use [`Host::execute_late`] and
+        // keep skipping empty lists.
+        for list in runs {
+            list.must_run();
+        }
         let _ = self.submit(runs, false, false, crate::queues::GRAPHICS, [0; 2]);
     }
 
@@ -8868,6 +8877,9 @@ impl Host {
     /// it ran and was waited for after all.
     fn execute_own(&self, list: &HostList) -> u64 {
         late_threads();
+        // Ensure `list.skippable()` itself stays false on layer-owned raw-list
+        // submissions as well (alongside the `!own` guard in `Host::submit`).
+        list.must_run();
         let Some((submitted, sent)) = self.submit(&[list], true, true, crate::queues::GRAPHICS, [0; 2]) else {
             return 0;
         };
