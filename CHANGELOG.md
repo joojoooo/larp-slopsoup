@@ -105,6 +105,10 @@ credited in the [README](README.md#recent-imports).
 
 ### Fixed
 
+- Ensure layer-internal raw command lists (including `Host::present` swap-chain copy,
+  planes, and overlay recording, `execute_own` submissions, and diagnostic readback/pass-capture
+  lists) are never omitted by `LARP_SKIP_EMPTY_LISTS`, fixing a black window with the title stuck
+  unseen when no title `HostList` tracking is recorded on the copy list.
 - Rebuild the swap chain when the game destroys its first window and presents to a replacement
   window. This addresses a white window with working audio and input.
   [CNF #1329](https://github.com/gamingwithhomie/larp/pull/1329)
@@ -156,15 +160,19 @@ credited in the [README](README.md#recent-imports).
 - The 2026-12-07 performance import brings in CNF #1686 (`ecf0a4b`, `b9e23f8`), CNF #1481
   (`a1b9178`), the thread-priority portion of larp-amd #248 (`097d39f`, excluding `RUST_FRAME_TIMES`
   and `RUST_HEAP_DEDUP`), and ReVictory-RDNA3's empty-command-list skipping (`f4643bd`) with the
-  legacy `ResourceBarrier` `must_run` safeguard from #102 (`b332943`) and a `LARP_GPU_TIMING` guard.
+  legacy `ResourceBarrier` `must_run` safeguard from #102 (`b332943`), a `LARP_GPU_TIMING` guard,
+  and raw-list guards (`must_run` on `Host::present` copy/planes/overlay recording, `capture`, and
+  `passrec` lists plus never skipping `execute_own` lists in `Host::submit`).
   The golden root-signature serialization test probes whether the host's `d3d12.dll` accepts SM 6.6
   direct-heap flags in unconfigured test binaries, validating parameters, ranges, samplers, and IA
-  flags bit-for-bit on Windows 10 inbox `d3d12.dll` as well. The Windows x64 release build (Rust
-  1.98.1, DXC 1.10.2611.19), diagnostics check, 85 replacement `.dxil` outputs with 69 matching
-  sidecars, and 226 default workspace unit tests pass (with 26 ignored hardware, controller,
-  external-file, DXC, and benchmark tests skipped). Existing shader, pipeline, image, and
-  DirectStorage caches remain compatible and can be kept; gameplay FPS and frame-time verification
-  on the RX 7800 XT / 7800X3D remain pending.
+  flags bit-for-bit on Windows 10 inbox `d3d12.dll` as well. The `submit_disposition` unit test
+  validates empty-list skip rules without needing enhanced barriers, while hardware D3D12 raw-list
+  execution remains `#[ignore]`. The Windows x64 release build (Rust 1.98.1, DXC 1.10.2611.19),
+  diagnostics check, 85 replacement `.dxil` outputs with 69 matching sidecars, and 227 default
+  workspace unit tests pass (with 27 ignored hardware, controller, external-file, DXC, and
+  benchmark tests skipped). Existing shader, pipeline, image, and DirectStorage caches remain
+  compatible and can be kept; gameplay FPS and frame-time verification on the RX 7800 XT / 7800X3D
+  remain pending.
 - The graphics and stability follow-up passed the Windows x64 release build and 102 default
   tests, including SDR and HDR10 plane selection. DXV accepted all 85 replacement shaders.
   Five shadow replacements changed, and all 69 sidecars matched source. Page-boundary
