@@ -62,3 +62,65 @@ pub(crate) fn adapter_name(host: &Host) -> String {
         .trim_end_matches('\0')
         .to_owned()
 }
+
+#[test]
+fn submit_disposition_never_skips_own_or_non_skippable_lists() {
+    assert_eq!(submit_disposition(false, true, || true), SubmitDisposition::SkipReleased);
+    assert_eq!(submit_disposition(true, true, || true), SubmitDisposition::SkipReleased);
+    assert_eq!(submit_disposition(false, false, || true), SubmitDisposition::SkipEmpty);
+    assert_eq!(submit_disposition(false, false, || false), SubmitDisposition::Run);
+    assert_eq!(submit_disposition(true, false, || panic!("own lists bypass skippable()")), SubmitDisposition::Run);
+}
+
+#[test]
+#[ignore = "requires a D3D12 adapter with enhanced barriers"]
+fn own_and_must_run_raw_lists_are_never_skipped() {
+    if std::env::var("LARP_SKIP_EMPTY_LISTS").is_ok_and(|v| v.trim() == "0") || crate::cardzones::on() {
+        return;
+    }
+    let host = host().expect("a D3D12 device with enhanced barriers");
+    let copy = host.new_list().expect("allocate host list");
+    assert!(copy.skippable(), "untouched list without must_run should be skippable");
+
+    let (src_res, src_ptr) = host
+        .shared_buffer(crate::hostmem::Pool::Upload, 256)
+        .expect("allocate shared source buffer");
+    let (dst_res, dst_ptr) = host
+        .shared_buffer(crate::hostmem::Pool::ReadBack, 256)
+        .expect("allocate shared dest buffer");
+    // SAFETY: both shared buffers are mapped for at least 256 bytes and idle.
+    unsafe {
+        std::ptr::write_bytes(src_ptr, 0xA5, 64);
+        std::ptr::write_bytes(dst_ptr, 0x00, 64);
+        copy.list.CopyBufferRegion(&dst_res, 0, &src_res, 0, 64);
+    }
+    copy.close();
+    // Layer-internal `execute_own` (`own = true`) must execute raw commands even
+    // when no title `HostList` tracking or `must_run()` ran.
+    if late() {
+        host.execute_own(&copy);
+        settle_now(WHY_SYNC);
+    } else {
+        copy.must_run();
+        host.execute(&[&copy]);
+    }
+    // SAFETY: GPU work has landed and finished; read back the destination slice.
+    let copied = unsafe { std::slice::from_raw_parts(dst_ptr, 64) };
+    assert!(copied.iter().all(|&b| b == 0xA5), "execute_own skipped raw CopyBufferRegion");
+
+    copy.reset();
+    assert!(copy.skippable(), "reset must clear must_run back to skippable");
+    copy.must_run();
+    assert!(!copy.skippable(), "must_run list must never report skippable");
+    // SAFETY: buffers are idle and mapped for at least 256 bytes.
+    unsafe {
+        std::ptr::write_bytes(dst_ptr, 0x00, 64);
+        copy.list.CopyBufferRegion(&dst_res, 0, &src_res, 0, 64);
+    }
+    copy.close();
+    host.execute(&[&copy]);
+    // SAFETY: synchronous `execute` waited for completion.
+    let copied_sync = unsafe { std::slice::from_raw_parts(dst_ptr, 64) };
+    assert!(copied_sync.iter().all(|&b| b == 0xA5), "must_run execute skipped raw CopyBufferRegion");
+    println!("verified own/must_run raw CopyBufferRegion on {}", adapter_name(host));
+}

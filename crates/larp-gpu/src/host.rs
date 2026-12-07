@@ -9188,22 +9188,22 @@ impl Host {
             // A list given back with nothing recorded since (that of a
             // title list submitted again with no reset) is not run: its
             // allocator may have been reset since.
-            if list.released() {
-                crate::allocators::skipped();
-            } else if list.skippable() {
-                crate::allocators::skipped_empty();
-            } else {
-                #[cfg(feature = "diagnostics")]
-                if list.untouched() {
-                    crate::allocators::sent_untouched();
+            match submit_disposition(own, list.released(), || list.skippable()) {
+                SubmitDisposition::SkipReleased => crate::allocators::skipped(),
+                SubmitDisposition::SkipEmpty => crate::allocators::skipped_empty(),
+                SubmitDisposition::Run => {
+                    #[cfg(feature = "diagnostics")]
+                    if list.untouched() {
+                        crate::allocators::sent_untouched();
+                    }
+                    // Its title barriers run, in this order: the layouts they
+                    // leave are the textures' from here.
+                    list.layouts_submitted();
+                    lists.push(list.list.cast().ok());
+                    // Frame generation's colour without the interface: a copy this list recorded
+                    // before the title's interface composite is the frame's (`crate::hudless`).
+                    crate::hudless::submitted(list.take_hudless());
                 }
-                // Its title barriers run, in this order: the layouts they
-                // leave are the textures' from here.
-                list.layouts_submitted();
-                lists.push(list.list.cast().ok());
-                // Frame generation's colour without the interface: a copy this list recorded
-                // before the title's interface composite is the frame's (`crate::hudless`).
-                crate::hudless::submitted(list.take_hudless());
             }
             // A list that ends at a bottom-of-pipe value write a queue may
             // wait for ends a group: the fence is signalled behind it, and
@@ -13144,6 +13144,9 @@ impl Host {
                 None => &p.copy,
             };
             copy.reset();
+            // Swap-chain copy/planes/overlay commands record onto `copy.list`
+            // directly without title `HostList` tracking; never skip `copy`.
+            copy.must_run();
             let list = &copy.list;
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
@@ -14277,6 +14280,31 @@ fn pump() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubmitDisposition {
+    SkipReleased,
+    SkipEmpty,
+    Run,
+}
+
+/// Decides whether a command list in a submission is skipped as released,
+/// skipped as empty, or queued for execution. Layer-internal submissions (`own`)
+/// are never skipped as empty even if they record directly onto the raw list.
+#[inline]
+pub(crate) fn submit_disposition(
+    own: bool,
+    released: bool,
+    skippable: impl FnOnce() -> bool,
+) -> SubmitDisposition {
+    if released {
+        SubmitDisposition::SkipReleased
+    } else if !own && skippable() {
+        SubmitDisposition::SkipEmpty
+    } else {
+        SubmitDisposition::Run
     }
 }
 
