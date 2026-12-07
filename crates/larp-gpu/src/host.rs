@@ -14956,7 +14956,7 @@ mod alt_enter_tests {
     }
 
     fn a_window_before() -> Windowed {
-        Windowed { hwnd: 1, style: 0, ex_style: 0, placement: WINDOWPLACEMENT::default(), topmost: false }
+        Windowed { hwnd: 1, style: 0, ex_style: 0, placement: WINDOWPLACEMENT::default() }
     }
 
     /// The callback gets the mode the window ended in: borderless after a

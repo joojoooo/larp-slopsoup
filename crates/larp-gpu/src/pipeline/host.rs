@@ -20,7 +20,6 @@ use crate::host::host;
 
 #[cfg(test)]
 #[path = "host/tests.rs"]
-#[path = "host/tests.rs"]
 mod rectangle_tests;
 
 /// A stream's graphics state, owned (the title's stream lives only for the

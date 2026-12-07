@@ -31,7 +31,7 @@
 //! variant of, which the title says only at the draw ([`note_quad`]).
 //! [`DRAWN_FILE`]: keys of graphics pipelines requested by draws. A
 //! run appends what the files lack; creations are told apart by the key a
-//! title pipeline has across runs (`make::key_of`: the title's bytes can
+//! title pipeline has across runs (`make::key_of_described`: the title's bytes can
 //! differ in their padding). The creating thread only puts its record
 //! aside ([`note`]); the files are read and written by whoever saves
 //! ([`save`]: the blobs' writer, and the end). A run's first save reads the files whole
@@ -375,10 +375,10 @@ impl Disk {
                 end += 1;
             }
             if first_save {
-                let before = keys.len();
+                let records = bytes[..whole].split(|&b| b == b'\n').filter(|line| !line.is_empty()).count();
                 let runs = drawn_keep_runs();
-                keys.retain(|_, seen| runs == 0 || run.saturating_sub(*seen) <= runs);
-                if before != keys.len() {
+                keys.retain(|_, seen| drawn_recent(*seen, run, runs));
+                if records > keys.len() {
                     let replacement: String = keys.iter().map(|(key, seen)| format!("{key}\t{seen}\n")).collect();
                     let fresh = path.with_extension(format!("{}.new", std::process::id()));
                     drop(file);
@@ -546,12 +546,16 @@ fn next_drawn_run(keys: &HashMap<String, u64>) -> u64 {
     keys.values().copied().max().unwrap_or(0).saturating_add(1)
 }
 
+fn drawn_recent(seen: u64, run: u64, keep_runs: u64) -> bool {
+    keep_runs == 0 || run.saturating_sub(seen) <= keep_runs
+}
+
 fn read_drawn(dir: &Path) -> HashSet<String> {
     let Ok(bytes) = std::fs::read(dir.join(DRAWN_FILE)) else { return HashSet::new() };
     let (keys, _) = drawn_index(&bytes);
     let run = next_drawn_run(&keys);
     let runs = drawn_keep_runs();
-    keys.into_iter().filter(|(_, seen)| runs == 0 || run.saturating_sub(*seen) <= runs)
+    keys.into_iter().filter(|(_, seen)| drawn_recent(*seen, run, runs))
         .map(|(key, _)| key).collect()
 }
 
@@ -615,7 +619,7 @@ impl<'a> Listed<'a> {
         self.state.map(|raw| Arc::new(decode_graphics_state(raw)))
     }
 
-    /// The key the title pipeline has across runs (`make::key_of`), reusing
+    /// The key the title pipeline has across runs (`make::key_of_described`), reusing
     /// decoded graphics states and cached descriptions from `cache`.
     pub(crate) fn key_cached(&self, cache: &mut GraphicsStates<'a>) -> String {
         let (_, described) = self.graphics_cached(cache);
@@ -779,6 +783,21 @@ mod tests {
     }
 
     #[test]
+    fn drawn_history_ages_legacy_and_numbered_rows_and_keeps_the_latest_run() {
+        let old = "a".repeat(32);
+        let recent = "b".repeat(32);
+        let text = format!("{old}\n{recent}\t8\n{recent}\t10\n{old}\t1");
+        let (keys, whole) = drawn_index(text.as_bytes());
+        assert_eq!(whole, text.len() - old.len() - 2);
+        assert_eq!(keys[&old], 0);
+        assert_eq!(keys[&recent], 10);
+        let run = next_drawn_run(&keys);
+        assert!(!drawn_recent(keys[&old], run, DRAWN_KEEP_RUNS));
+        assert!(drawn_recent(keys[&recent], run, DRAWN_KEEP_RUNS));
+        assert!(drawn_recent(keys[&old], run, 0));
+    }
+
+    #[test]
     fn drawn_pipeline_history_recovers_from_a_torn_line() {
         let dir = std::env::temp_dir().join(format!(
             "larp-drawn-{}-{:?}",
@@ -816,7 +835,6 @@ mod tests {
             };
             let start = std::time::Instant::now();
             let mut count = 0;
-            let mut sum = 0;
             let mut largest = 0;
             let mut total = 0;
             let mut hash = blake3::Hasher::new();

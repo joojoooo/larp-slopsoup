@@ -124,7 +124,7 @@ impl Pending {
         }
     }
 
-    /// What identifies it across runs ([`key_of`]).
+    /// What identifies it across runs ([`key_of_described`]).
     pub(crate) fn key(&self) -> &str {
         &self.key
     }
@@ -274,14 +274,6 @@ pub(crate) fn key_of_described<'a>(
     }
     key.update(described.as_bytes());
     key.finalize().to_hex()[..32].to_owned()
-}
-
-/// What identifies a title pipeline across runs: its shaders, by stage and
-/// container hash, and all its graphics state holds.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, graphics: Option<&GraphicsState>) -> String {
-    let described = graphics.map(GraphicsState::describe);
-    key_of_described(shaders, described.as_deref().unwrap_or(""))
 }
 
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
