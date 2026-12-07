@@ -1927,7 +1927,7 @@ mod tests {
         // Low Windows commit headroom pauses their retention, as the drawn pipelines'.
         assert!(!keeps_quad_variant(true, || false));
         assert!(!keeps_quad_variant(false, || true));
-        assert!(!keeps_quad_variant(false, true));
+        assert!(!keeps_quad_variant(false, || false));
     }
 
     #[test]

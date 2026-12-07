@@ -25,6 +25,22 @@ pub const TOGGLE: u32 = 0x100;
 /// Not the menu's: F7 switches the `first_person` option, menu open or not.
 pub const FIRST_PERSON: u32 = 0x200;
 
+const SWALLOW_MAX: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+struct ClosingInput {
+    actions: u32,
+    buttons: u32,
+    keys: [u64; 4],
+}
+
+impl ClosingInput {
+    fn overlaps(self, current: Self) -> bool {
+        self.actions & current.actions != 0 || self.buttons & current.buttons != 0
+            || self.keys.into_iter().zip(current.keys).any(|(then, now)| then & now != 0)
+    }
+}
+
 const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
@@ -55,8 +71,8 @@ pub(super) struct Menu {
     held: u32,
     /// The direction repeating and when it repeats next.
     repeat: Option<(u32, Instant)>,
-    /// Closed, and the title gets nothing until all is let go.
-    swallow: bool,
+    /// Input held at close, with an expiry for stuck buttons and keys.
+    swallow: Option<(ClosingInput, Instant)>,
     /// A line for the next panel (a refused change).
     note: Option<String>,
 }
@@ -81,13 +97,15 @@ fn pick(index: usize) -> Pick {
 
 /// Whether the menu is shown (mouse and keyboard lets the mouse go while it is).
 pub fn is_open() -> bool {
-    state().as_ref().is_some_and(|s| s.menu.open)
+    super::menu_open()
 }
 
 /// The menu's share of a poll of the input: `held`, the actions held now,
 /// and whether anything at all is pressed. True if the title is to get no
 /// input from this poll.
-pub fn input(held: u32, anything: bool) -> bool {
+pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
+    let current = ClosingInput { actions: held, buttons, keys };
+    let now = Instant::now();
     let mut guard = state();
     let Some(s) = guard.as_mut() else {
         return false;
@@ -105,22 +123,22 @@ pub fn input(held: u32, anything: bool) -> bool {
     }
     if pressed & TOGGLE != 0 {
         if s.menu.open {
-            close(s);
+            close(s, current, now);
         } else {
             s.menu.open = true;
-            s.menu.swallow = false;
+            super::set_menu_open(true);
+            s.menu.swallow = None;
             show(s);
         }
         return true;
     }
     if !s.menu.open {
-        if s.menu.swallow && anything {
+        if s.menu.swallow.is_some_and(|(closing, until)| now < until && closing.overlaps(current)) {
             return true;
         }
-        s.menu.swallow = false;
+        s.menu.swallow = None;
         return false;
     }
-    let now = Instant::now();
     let mut act = pressed;
     match s.menu.repeat {
         _ if pressed & DIRECTIONS != 0 => {
@@ -135,7 +153,7 @@ pub fn input(held: u32, anything: bool) -> bool {
         _ => {}
     }
     if act != 0 {
-        act_on(s, act);
+        act_on(s, act, current, now);
         if s.menu.open {
             show(s);
         }
@@ -143,16 +161,17 @@ pub fn input(held: u32, anything: bool) -> bool {
     true
 }
 
-fn close(s: &mut State) {
+fn close(s: &mut State, current: ClosingInput, now: Instant) {
     s.menu.open = false;
+    super::set_menu_open(false);
     s.menu.edit = None;
     s.menu.repeat = None;
     s.menu.note = None;
-    s.menu.swallow = true;
+    s.menu.swallow = Some((current, now + SWALLOW_MAX));
     overlay::hide();
 }
 
-fn act_on(s: &mut State, act: u32) {
+fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
     let page = s.menu.page;
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
@@ -188,7 +207,7 @@ fn act_on(s: &mut State, act: u32) {
             None => s.menu.edit = Some(index(s.opts[o].wanted)),
         }
     } else if act & BACK != 0 {
-        close(s);
+        close(s, current, now);
         return;
     }
     // The cursor's row stays in view.

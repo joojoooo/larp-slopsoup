@@ -819,6 +819,7 @@ mod tests {
             let mut sum = 0;
             let mut largest = 0;
             let mut total = 0;
+            let mut hash = blake3::Hasher::new();
             let mut states = GraphicsStates::default();
             let mut consume = |record: &Listed<'a>| {
                 count += 1;

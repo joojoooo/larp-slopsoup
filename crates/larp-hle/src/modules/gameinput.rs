@@ -154,8 +154,7 @@ impl Packets {
         let steps = self.packet[slot].map_or(0, |before| packet.wrapping_sub(before));
         if self.packet[slot] != Some(packet) {
             self.packet[slot] = Some(packet);
-            HOST_PACKETS[slot].fetch_add(1, Ordering::Relaxed);
-            HOST_PACKET_STEPS[slot].fetch_add(u64::from(steps), Ordering::Relaxed);
+            stats::host_packet(slot, steps);
         }
         // A line per press and release, with the log's own time: beside
         // the kernel's time for the same event (`evtest` on the pad) it
@@ -356,8 +355,13 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
             }
         }
     }
-    let anything = !keys.is_empty() || pads.iter().flatten().any(PadState::pressed);
-    if menu::input(held, anything) {
+    let buttons = pads.iter().flatten().fold(0, |all, pad| all | pad.buttons);
+    let mut key_bits = [0; 4];
+    for key in &keys {
+        let vk = usize::from(key.virtual_key);
+        key_bits[vk / 64] |= 1u64 << (vk % 64);
+    }
+    if menu::input(held, buttons, key_bits) {
         (pads.map(|p| p.map(|_| PadState::default())), Vec::new())
     } else {
         (pads, keys)
@@ -1594,7 +1598,7 @@ mod host {
         down.into_iter()
             .map(|vk| KeyState {
                 // SAFETY: plain query.
-                scan_code: unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) },
+                scan_code: super::extended_scan_code(vk, unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) }),
                 virtual_key: vk,
                 // shortcut: no characters (code point 0);
                 // the title reads scan codes and virtual keys only.
@@ -1685,5 +1689,24 @@ mod menu_share {
             return 0;
         }
         MENU_BUTTONS
+    }
+}
+
+/// Applies the `0xE000` extended-key scan-code prefix for navigation, arrow,
+/// numpad-divide, Windows/Apps, and right-side modifier keys.
+///
+/// `MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX)` returns the base scan code without
+/// `0xE000` on several virtual keys (such as Arrow Up/Down/Left/Right), which
+/// causes titles that decode extended scan codes to confuse them with Numpad
+/// `8/2/4/6`.
+fn extended_scan_code(vk: u8, raw_scan: u32) -> u32 {
+    let extended = matches!(
+        vk,
+        0x21..=0x28 | 0x2D | 0x2E | 0x5B..=0x5D | 0x6F | 0xA3 | 0xA5
+    );
+    if extended {
+        raw_scan | 0xE000
+    } else {
+        raw_scan
     }
 }

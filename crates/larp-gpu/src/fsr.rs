@@ -266,7 +266,6 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     let Some(api) = ffx::api() else { return refused("no FidelityFX runtime", ffx::ERROR) };
     let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
     let version = title_version(desc);
-    let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
     let mut override_desc = std::env::var("LARP_FSR_VERSION")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -283,14 +282,12 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
                     }
                 })
         });
-    if version.is_some() {
-        backend.header.next = &mut version_desc.header;
-        if let Some(ref mut ov) = override_desc {
-            version_desc.header.next = &mut ov.header;
-        }
-    } else if let Some(ref mut ov) = override_desc {
-        backend.header.next = &mut ov.header;
-    }
+    let next = override_desc.as_mut().map_or(std::ptr::null_mut(), |ov| &raw mut ov.header);
+    let mut version_desc = version.map(|version| UpscaleVersion {
+        header: Header { kind: ffx::CREATE_UPSCALE_VERSION, next },
+        version,
+    });
+    backend.header.next = version_desc.as_mut().map_or(next, |desc| &raw mut desc.header);
     let mut create = CreateUpscale {
         header: Header { kind: ffx::CREATE_UPSCALE, next: &mut backend.header },
         flags: if without_auto_exposure() { title.flags & !AUTO_EXPOSURE } else { title.flags },

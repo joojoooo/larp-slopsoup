@@ -144,6 +144,16 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// A change waits for the manager's update: the one thing the update's
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
+/// Whether the F10 settings menu overlay is currently open (lock-free read).
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn menu_open() -> bool {
+    MENU_OPEN.load(Ordering::Relaxed)
+}
+
+pub(super) fn set_menu_open(open: bool) {
+    MENU_OPEN.store(open, Ordering::Relaxed);
+}
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -174,13 +184,15 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
+        // One of the option's own values, by its text (as `settings.ini`
+        // takes it), or a part of the output's size.
         Target::UpscalerScale => {
-            let text = text.trim();
+            let t = text.trim();
             s.choices
                 .iter()
-                .find(|c| c.text.eq_ignore_ascii_case(text))
+                .find(|c| c.text.eq_ignore_ascii_case(t))
                 .map(|c| c.value)
-                .or_else(|| text.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
+                .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
         }
         Target::Field { .. } => text
             .trim()
@@ -491,6 +503,27 @@ pub fn load(path: PathBuf) {
         live: false,
         applied: false,
     });
+    larp_gpu::on_alt_enter(alt_enter_switched);
+}
+
+/// Alt+Enter switched the window, on the window's thread (`larp_gpu::on_alt_enter`).
+fn alt_enter_switched(borderless: bool) {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else { return };
+    let Some(option) = s.opts.iter_mut().find(|o| matches!(o.def.target, Target::Borderless)) else { return };
+    if option.env.is_some() || std::env::var("LARP_DISPLAY_MODE").is_ok_and(|v| !v.trim().is_empty()) {
+        return;
+    }
+    let to = Some(usize::from(borderless));
+    if option.wanted == to {
+        return;
+    }
+    option.wanted = to;
+    option.running = to;
+    s.file.set(option.def.key, option.def.choices[usize::from(borderless)].text, option.def.page);
+    if let Err(error) = save(&s.path, &s.file.text()) {
+        tracing::warn!(%error, "settings: could not save the window mode after Alt+Enter");
+    }
 }
 
 /// The title's settings manager is hooked: its apply always, its update's
@@ -861,9 +894,65 @@ fn thread() -> String {
 }
 #[cfg(test)]
 mod tests {
-    use larp_game::settings::SETTINGS;
+    use std::path::PathBuf;
 
-    use super::parse;
+    use larp_game::settings::{BLOCK_SIZE, SETTINGS, Setting, Target};
+
+    use super::{
+        Opt, Pick, State, applying, env, file, get, menu, parse, put, state,
+    };
+
+
+    /// The title's first [`applying`] of a block holding its own `taa`:
+    /// with `taa` at default the block keeps the title's value (nothing of
+    /// ours goes in); an explicit 0, 1 or 2 is written over it. Either way
+    /// the title's value is read first. The only test of this module that
+    /// sets [`super::STATE`].
+    #[test]
+    fn taa_at_default_leaves_the_titles_value_untouched() {
+        let taa = SETTINGS
+            .iter()
+            .find(|s| s.key == "taa")
+            .expect("setting exists");
+        let values: Vec<f64> = taa.choices.iter().map(|c| c.value).collect();
+        assert_eq!(values, [0.0, 1.0, 2.0]);
+        // Non-zero title value (`1` or `2` depending on profile).
+        const TITLE: f64 = 2.0;
+        // With `taa` at `pick`: the block's `taa` after the apply, and the
+        // title's value as read.
+        let apply = |pick: Pick| {
+            *state() = Some(State {
+                path: PathBuf::new(),
+                file: file::File::parse(""),
+                opts: vec![Opt {
+                    def: taa,
+                    wanted: pick,
+                    running: pick,
+                    queued: None,
+                    title: None,
+                    env: None,
+                }],
+                menu: menu::Menu::default(),
+                manager: None,
+                live: false,
+                applied: false,
+            });
+            let mut copy = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+            let block = copy.as_mut_ptr().cast::<u8>();
+            // SAFETY: our copy, BLOCK_SIZE bytes, on this thread only.
+            let after = unsafe {
+                put(block, taa.target, TITLE);
+                applying(block);
+                get(block, taa.target)
+            };
+            let title = state().take().and_then(|s| s.opts[0].title);
+            (after, title)
+        };
+        assert_eq!(apply(None), (Some(TITLE), Some(TITLE)));
+        for (i, c) in taa.choices.iter().enumerate() {
+            assert_eq!(apply(Some(i)), (Some(c.value), Some(TITLE)), "taa {}", c.text);
+        }
+    }
 
     #[test]
     fn antilag2_takes_its_two_values_by_text_or_number() {
@@ -873,5 +962,42 @@ mod tests {
         assert_eq!(parse(s, "0"), Some(Some(0)));
         assert_eq!(parse(s, "1"), Some(Some(1)));
         assert_eq!(parse(s, "boost"), None);
+    }
+
+    /// `upscaler_mode` read from a variable of its own, so no other test
+    /// or the user's environment can race it.
+    fn scale_from_env(value: &str) -> Option<(String, f64)> {
+        const VAR: &str = "LARP_TEST_663_UPSCALER_SCALE";
+        let def = SETTINGS
+            .iter()
+            .find(|s| s.target == Target::UpscalerScale)
+            .unwrap();
+        let s = Setting {
+            env: Some(VAR),
+            ..*def
+        };
+        // SAFETY: only this test reads or writes this variable.
+        unsafe { std::env::set_var(VAR, value) };
+        let got = env(&s);
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(VAR) };
+        got
+    }
+
+    #[test]
+    fn upscaler_scale_env_takes_the_choice_names() {
+        assert_eq!(
+            scale_from_env("quality"),
+            Some(("quality".to_owned(), 2.0 / 3.0))
+        );
+        assert_eq!(
+            scale_from_env(" Ultra Performance "),
+            Some(("Ultra Performance".to_owned(), 1.0 / 3.0))
+        );
+        assert_eq!(scale_from_env("NATIVE"), Some(("NATIVE".to_owned(), 1.0)));
+        // A number still works, in range only.
+        assert_eq!(scale_from_env("0.75"), Some(("0.75".to_owned(), 0.75)));
+        assert_eq!(scale_from_env("0.2"), None);
+        assert_eq!(scale_from_env("junk"), None);
     }
 }

@@ -7,6 +7,8 @@
 //! - Natural PC GTA keybinds + customizable `controls.ini` beside `larp`
 //! - Auto cursor capture on window click (when in `mnk` mode or no controller used),
 //!   auto release on focus loss, `F10` menu open, or `Alt+Tab`
+//! - In gamepad-only mode, hide the OS cursor only over the client area while
+//!   the game window is foreground; keep title-bar and resize cursors visible
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -50,6 +52,8 @@ static RAW_DY: AtomicI32 = AtomicI32::new(0);
 static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
 static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static MENU_RELEASED_CAPTURE: AtomicBool = AtomicBool::new(false);
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
 static INVERT_Y: AtomicBool = AtomicBool::new(false);
@@ -72,6 +76,7 @@ struct Bindings {
     move_left: u8,
     move_right: u8,
     right_stick: [u8; 4],
+    melee_mouse: u32,
 }
 
 fn parse_vk(name: &str) -> Option<u8> {
@@ -313,6 +318,13 @@ fn load_config() -> &'static Bindings {
         push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
         push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
         push_bind(&["dpadright", "dpad_right"], 0x27, RIGHT);
+        buttons.extend(key_for(&["melee"], 0).into_iter().filter(|&vk| vk != 0).map(|vk| (vk, X)));
+        let melee_mouse = custom.get("melee").into_iter().flat_map(|keys| keys.split(','))
+            .fold(0, |mask, key| mask | match key.trim().to_ascii_lowercase().as_str() {
+                "mouse4" => MB_X1,
+                "mouse5" => MB_X2,
+                _ => 0,
+            });
         buttons.push((b'1', UP));
         buttons.push((b'2', DOWN));
         buttons.push((b'3', LEFT));
@@ -338,6 +350,7 @@ fn load_config() -> &'static Bindings {
             move_down: single_key(&["movedown", "move_down"], b'S'),
             move_left: single_key(&["moveleft", "move_left"], b'A'),
             move_right: single_key(&["moveright", "move_right"], b'D'),
+            melee_mouse,
             right_stick: [
                 single_key(&["right_stick_left", "rightstickleft", "lookleft"], b'J'),
                 single_key(&["right_stick_right", "rightstickright", "lookright"], b'L'),
@@ -379,6 +392,9 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, ShowCursor};
     let prev = CAPTURED.swap(capture, Ordering::Relaxed);
+    if !capture {
+        crate::mapmouse::release();
+    }
     if prev == capture {
         return;
     }
@@ -413,6 +429,12 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
 }
 
 #[cfg(windows)]
+fn should_hide_pad_cursor(message: u32, lparam: isize, foreground: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    message == wm::WM_SETCURSOR && foreground && (lparam as u16) == wm::HTCLIENT as u16
+}
+
+#[cfg(windows)]
 pub fn handle_window_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
     message: u32,
@@ -425,25 +447,46 @@ pub fn handle_window_message(
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
     if !mnk_enabled() {
+        if CAPTURED.load(Ordering::Relaxed) {
+            set_capture(hwnd, false);
+        }
+        let foreground = unsafe { wm::GetForegroundWindow() == hwnd };
+        if should_hide_pad_cursor(message, lparam, foreground) {
+            unsafe { wm::SetCursor(std::ptr::null_mut()) };
+            return true;
+        }
         return false;
     }
     if !REGISTERED.load(Ordering::Relaxed) {
         register_raw_mouse(hwnd);
     }
 
+    let menu_open = crate::settings::is_open();
+    if menu_open && CAPTURED.load(Ordering::Relaxed) {
+        MENU_RELEASED_CAPTURE.store(true, Ordering::Relaxed);
+        set_capture(hwnd, false);
+    } else if !menu_open
+        && matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT)
+        && unsafe { wm::GetForegroundWindow() == hwnd }
+        && MENU_RELEASED_CAPTURE.swap(false, Ordering::Relaxed)
+    {
+        set_capture(hwnd, true);
+    }
     match message {
         wm::WM_KILLFOCUS => {
+            MENU_RELEASED_CAPTURE.store(false, Ordering::Relaxed);
             set_capture(hwnd, false);
             false
         }
         wm::WM_ACTIVATE => {
             if (wparam & 0xFFFF) == 0 {
+                MENU_RELEASED_CAPTURE.store(false, Ordering::Relaxed);
                 set_capture(hwnd, false);
             }
             false
         }
         wm::WM_LBUTTONDOWN => {
-            if !CAPTURED.load(Ordering::Relaxed)
+            if !menu_open && !CAPTURED.load(Ordering::Relaxed)
                 && (controls_mode() == ControlsMode::Mnk
                     || !super::HOST_PAD_USED.load(Ordering::Relaxed))
             {
@@ -492,7 +535,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MOUSEWHEEL => {
-            if CAPTURED.load(Ordering::Relaxed) {
+            if CAPTURED.load(Ordering::Relaxed) && !crate::mapmouse::wheel(wparam) {
                 let delta = ((wparam >> 16) as u16) as i16;
                 let signed = if WHEEL_INVERT.load(Ordering::Relaxed) {
                     -i32::from(delta)
@@ -500,13 +543,6 @@ pub fn handle_window_message(
                     i32::from(delta)
                 };
                 WHEEL_ACCUM.fetch_add(signed, Ordering::Relaxed);
-            }
-            false
-        }
-        wm::WM_KEYDOWN => {
-            // Alt+M or F10 releases mouse capture cleanly
-            if wparam == 0x79 /* VK_F10 */ {
-                set_capture(hwnd, false);
             }
             false
         }
@@ -627,10 +663,14 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     if mb & MB_MIDDLE != 0 {
         buttons |= RIGHT_STICK;
     }
-    if mb & MB_X1 != 0 {
+    if mb & cfg.melee_mouse != 0 {
+        buttons |= X;
+    }
+    let mb_extra = mb & !cfg.melee_mouse;
+    if mb_extra & MB_X1 != 0 {
         buttons |= LEFT_SHOULDER;
     }
-    if mb & MB_X2 != 0 {
+    if mb_extra & MB_X2 != 0 {
         buttons |= RIGHT_SHOULDER;
     }
 
@@ -641,13 +681,18 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         buttons |= RIGHT;
     }
 
-    let left_trigger = if mb & MB_RIGHT != 0 { 1.0 } else { on(cfg.left_trigger_vk) };
-    let right_trigger = if mb & MB_LEFT != 0 { 1.0 } else { on(cfg.right_trigger_vk) };
+    let (map_open, [zoom_out, zoom_in]) = crate::mapmouse::input();
+    let left_trigger = if mb & MB_RIGHT != 0 || zoom_out { 1.0 } else { on(cfg.left_trigger_vk) };
+    let right_trigger = if mb & MB_LEFT != 0 || zoom_in { 1.0 } else { on(cfg.right_trigger_vk) };
 
     let dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
     let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
     let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed)).max(0.01);
-    let (mut rx, mut ry) = smooth_mouse_stick(dx, dy, sens, INVERT_Y.load(Ordering::Relaxed));
+    let (mut rx, mut ry) = if map_open {
+        (0.0, 0.0)
+    } else {
+        smooth_mouse_stick(dx, dy, sens, INVERT_Y.load(Ordering::Relaxed))
+    };
 
     // If vehicle auto-center is disabled, keep tiny deadzone-breaking nudge only when moving
     if !VEHICLE_AUTO_CENTER.load(Ordering::Relaxed) && rx.abs() < 0.02 && ry.abs() < 0.02 {
@@ -673,6 +718,17 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn gamepad_cursor_hides_only_over_foreground_client_area() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        assert!(should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, true));
+        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCAPTION as isize, true));
+        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTLEFT as isize, true));
+        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, false));
+        assert!(!should_hide_pad_cursor(wm::WM_MOUSEMOVE, wm::HTCLIENT as isize, true));
+    }
 
     fn ks(vk: u8) -> KeyState {
         KeyState {

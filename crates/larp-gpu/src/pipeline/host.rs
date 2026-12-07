@@ -20,7 +20,8 @@ use crate::host::host;
 
 #[cfg(test)]
 #[path = "host/tests.rs"]
-mod tests;
+#[path = "host/tests.rs"]
+mod rectangle_tests;
 
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
@@ -931,7 +932,7 @@ impl HostPipeline {
                 if !with_gs {
                     desc.GS = D3D12_SHADER_BYTECODE::default();
                 }
-                make(&desc, &name(rect_gs.as_ref().filter(|_| with_gs)))
+                make(&desc, &name(rect_gs.as_deref().filter(|_| with_gs)))
             },
             super::blobs::passed_over,
             || {
