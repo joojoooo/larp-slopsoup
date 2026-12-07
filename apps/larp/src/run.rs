@@ -127,16 +127,16 @@ pub fn run(
     //   LARP_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
     //   LARP_PROMPTS=xbox: keep stock Xbox prompts
     {
-        let prompts_env = std::env::var("LARP_PROMPTS").ok();
-        let env_lc = prompts_env.as_deref().map(|s| s.trim().to_ascii_lowercase());
-        let style = match env_lc.as_deref() {
-            Some("xbox") => None,
-            Some("playstation" | "ps" | "dualsense") => Some(larp_game::prompts::Style::PlayStation),
-            Some("keys" | "keycaps" | "keyboard" | "kb") => Some(larp_game::prompts::Style::KeyCaps),
-            _ if larp_hle::modules::gameinput::playstation_pad_present() => {
-                Some(larp_game::prompts::Style::PlayStation)
+        let style = match prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref()) {
+            PromptsAsked::Auto => {
+                if larp_hle::modules::gameinput::playstation_pad_present() {
+                    Some(larp_game::prompts::Style::PlayStation)
+                } else {
+                    None
+                }
             }
-            _ => None,
+            PromptsAsked::Xbox => None,
+            PromptsAsked::Forced(style) => Some(style),
         };
         if let Some(style) = style {
             let label = match style {
@@ -264,7 +264,7 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
     Ok(())
 }
 
-/// Unless `LARP_UPSCALER=off`: the title's FidelityFX upscaler is answered
+/// Unless `LARP_UPSCALER=off` (or `0`): the title's FidelityFX upscaler is answered
 /// by DLSS or FSR (`larp_gpu::dlss`, `larp_gpu::fsr`): the four
 /// FidelityFX imports go to the layer and the title's upscaler pick is
 /// detoured to the FidelityFX path. Everything is checked first (the build's
@@ -460,5 +460,66 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+/// What `LARP_PROMPTS` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptsAsked {
+    /// `auto`, and unset, empty or unknown: chosen at start.
+    Auto,
+    /// `xbox`: the title's own prompts.
+    Xbox,
+    /// `playstation` (`ps`, `dualsense`) or `keys` (`keycaps`, `keyboard`, `kb`).
+    Forced(larp_game::prompts::Style),
+}
+
+/// `LARP_PROMPTS`, as [`larp_core::switch::word`] reads it.
+fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
+    use larp_game::prompts::Style;
+    let words = [
+        "auto",
+        "playstation",
+        "ps",
+        "dualsense",
+        "keys",
+        "keycaps",
+        "keyboard",
+        "kb",
+        "xbox",
+    ];
+    match larp_core::switch::word_in("LARP_PROMPTS", value, &words) {
+        Some("xbox") => PromptsAsked::Xbox,
+        Some("playstation" | "ps" | "dualsense") => PromptsAsked::Forced(Style::PlayStation),
+        Some("keys" | "keycaps" | "keyboard" | "kb") => PromptsAsked::Forced(Style::KeyCaps),
+        _ => PromptsAsked::Auto,
+    }
+}
+
+#[cfg(test)]
+mod prompt_style_tests {
+    use super::{PromptsAsked, prompts_asked};
+    use larp_game::prompts::Style;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn prompts_variable_maps_each_word_to_its_style() {
+        let asked = |v: &str| prompts_asked(Some(OsStr::new(v)));
+        assert_eq!(prompts_asked(None), PromptsAsked::Auto, "unset");
+        assert_eq!(asked("auto"), PromptsAsked::Auto);
+        assert_eq!(asked("xbox"), PromptsAsked::Xbox);
+        for v in ["playstation", "ps", "dualsense", " PS "] {
+            assert_eq!(asked(v), PromptsAsked::Forced(Style::PlayStation), "{v:?}");
+        }
+        for v in ["keys", "keycaps", "keyboard", "kb", "Keys\r"] {
+            assert_eq!(asked(v), PromptsAsked::Forced(Style::KeyCaps), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn prompts_variable_reads_empty_and_unknown_as_auto() {
+        for v in ["", "key", "playstation5", "1"] {
+            let asked = prompts_asked(Some(OsStr::new(v)));
+            assert_eq!(asked, PromptsAsked::Auto, "{v:?}");
+        }
     }
 }

@@ -198,7 +198,7 @@ fn better() -> Option<u64> {
 }
 
 /// What `LARP_CORES` asks for (the module's text).
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     Fast,
     Title,
@@ -209,20 +209,22 @@ enum Mode {
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = match std::env::var("LARP_CORES").as_deref().map(str::trim) {
-            Ok("title") => Mode::Title,
-            Ok("free") => Mode::Free,
-            Ok("fast") | Err(_) => Mode::Fast,
-            Ok(other) => {
-                tracing::warn!("thread placement: LARP_CORES={other} is none of fast, title and free; fast is used");
-                Mode::Fast
-            }
-        };
+        let mode = parse_mode(std::env::var_os("LARP_CORES").as_deref());
         if mode == Mode::Free {
             tracing::info!("thread placement: LARP_CORES=free; nothing is bound");
         }
         mode
     })
+}
+
+/// `LARP_CORES` (`fast`, `title` or `free`), as [`larp_core::switch::word`]
+/// reads it: anything else is [`Mode::Fast`].
+fn parse_mode(value: Option<&std::ffi::OsStr>) -> Mode {
+    match larp_core::switch::word_in("LARP_CORES", value, &["fast", "title", "free"]) {
+        Some("title") => Mode::Title,
+        Some("free") => Mode::Free,
+        _ => Mode::Fast,
+    }
 }
 
 /// Reads the mode and, in [`Mode::Fast`], which processors threads are
@@ -589,5 +591,29 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processthreads-*",
         ],
         exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Mode, parse_mode};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn cores_mode_reads_each_word_whatever_its_case() {
+        let mode = |v: &str| parse_mode(Some(OsStr::new(v)));
+        assert_eq!(parse_mode(None), Mode::Fast, "unset");
+        assert_eq!(mode("fast"), Mode::Fast);
+        assert_eq!(mode("title"), Mode::Title);
+        assert_eq!(mode("free"), Mode::Free);
+        assert_eq!(mode("FREE"), Mode::Free);
+        assert_eq!(mode(" Title\r"), Mode::Title);
+    }
+
+    #[test]
+    fn cores_mode_reads_empty_and_other_values_as_fast() {
+        let mode = |v: &str| parse_mode(Some(OsStr::new(v)));
+        for value in ["", " ", "fre", "freely", "1"] {
+            assert_eq!(mode(value), Mode::Fast, "{value:?}");
+        }
     }
 }
