@@ -18,7 +18,8 @@
 ## 2. Environment Variables (`LARP_*`)
 
 Set these in `Larp\bin\launch.ps1` after it clears inherited `LARP_*` variables, or in your
-shell before running `larp.exe run` directly.
+shell before running `larp.exe run` directly. Boolean switches in the table accept
+`0`, `off`, `false`, and `no` as off. Other nonempty values enable them.
 
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |
@@ -30,14 +31,12 @@ shell before running `larp.exe run` directly.
 | `LARP_VEHICLE_AUTO_CENTER` | `0`, `1` | `1` | Set `0` to disable camera auto-center nudge behavior. |
 | `LARP_PROMPTS` | `auto`, `playstation`, `keys`, `xbox` | `auto` | In-game button icon style (`auto` = PlayStation symbols if DualSense/DS4 connected; `keys` = PC keyboard key caps). |
 | `LARP_DS_TRIGGERS` | `0`, `1` | `0` (`1` in `launch.ps1`) | Enables DualSense adaptive triggers over USB & Bluetooth. |
-| `LARP_DS_TRIGGER_RUMBLE` | `0`, `1` | `0` | Mirrors controller rumble onto DualSense triggers. |
 | `LARP_DS_LIGHTBAR` | `RRGGBB` hex or `off` | blue | Custom DualSense LED lightbar color (e.g. `FF0080`) or `off`. |
 
 ### Display, HDR, Upscaling & Frame Generation
 | Variable | Values | Default | Description |
 |---|---|---|---|
-| `LARP_DISPLAY_MODE` | `windowed`, `borderless`, `fullscreen` | `windowed` | Automatically enters Borderless or Exclusive Fullscreen at startup. |
-| `LARP_DISPLAY_REFRESH` | `<Hz>` (`24..500`) | desktop | Target refresh rate when `LARP_DISPLAY_MODE=fullscreen`. |
+| `LARP_DISPLAY_MODE` | `windowed`, `borderless`, `fullscreen` | `windowed` | Enters borderless fullscreen at startup for `borderless` or `fullscreen`. |
 | `LARP_WINDOW_SIZED` | `0`, `1` | `1` | Sizes swap-chain buffers from the client area in physical pixels, up to the largest game plane. Set to `0` to always use the largest game plane. |
 | `LARP_PRESENT_QUEUE` | `0`, `1` | `1` | Uses a dedicated high-priority D3D12 queue for presentation when available. Set to `0` to present on the graphics queue. |
 | `LARP_DARK_TITLE` | `auto`, `1`, `0` | `auto` | Applies Windows 10/11 dark title bar (`auto` follows system theme). |
@@ -62,7 +61,7 @@ shell before running `larp.exe run` directly.
 | `LARP_KEEP_DRAWN_PIPELINES` | `0`, `off`, `false`, `no` to disable | on | Retains graphics pipelines requested by earlier draws during warmup. History is collected in `cache\pipelines\drawn-pipelines.txt` in either mode. Retention stops for the run when available Windows commit drops below 4 GiB or cannot be measured. |
 | `LARP_FRAMETIMES` | `<file>` | unset | Appends intervals between title presents in microseconds, one per line. Use a separate output file for each benchmark run. Buffered output flushes about once a second during active presents. |
 | `LARP_LANGUAGE` | `auto`, `en`, `de`, `fr`, `pl`, `tr`, `zh-CN`, `zh-TW` | `auto` (OS UI) | UI/overlay/CLI language (also switchable live in the `F10` menu or via `--lang`). |
-| `LARP_DSTORAGE_WORKERS` | `<1..64>` | logical cores | Worker thread count for DirectStorage decompression. |
+| `LARP_DSTORAGE_WORKERS` | `<1..64>` | logical processors, capped by installed RAM | Worker count for DirectStorage decompression. Systems with 25?32 GiB use at most 12 workers by default. |
 | `LARP_DSTORAGE_STAGING_MB` | `<16..512>` | `32` | DirectStorage staging buffer size in MiB for fast NVMe drives. |
 | `LARP_NO_ADVISOR` | `0`, `1` | `0` | Silences startup NVIDIA shader heap and XMP/EXPO RAM speed warnings. |
 | `LARP_D3D12_DEBUG` | `0`, `1` | `0` | Enables the Windows D3D12 debug layer (requires Graphics Tools optional feature). |
@@ -74,3 +73,32 @@ shell before running `larp.exe run` directly.
 | `LARP_SKIP_EMPTY_LISTS` | `0` to disable | on | Omits untouched host command lists with no ordering or counting commands (global/legacy barriers or occlusion queries) from `ExecuteCommandLists`. Automatically inactive when `LARP_CARD_TIMES`, Tracy cardzones, or `LARP_GPU_TIMING` is active. |
 | `LARP_FSR_AUTO_EXPOSURE` | `0`, `off`, `false`, `no` to disable | title / FSR default | Experimental AMD FSR-only override: clears `FFX_UPSCALE_ENABLE_AUTO_EXPOSURE` when creating the FSR context. Unset preserves the title's flags. Ignored by DLSS and DittoSR. |
 | `LARP_FSR_PRE_EXPOSURE` | positive finite float (e.g. `0.25`) | title default | Experimental AMD FSR-only override for `DispatchUpscale::pre_exposure`. Invalid, zero, negative, NaN and infinite values are ignored. Ignored by DLSS and DittoSR. |
+
+### Additional GPU and input controls
+
+| Variable | Values | Default | Description |
+|---|---|---|---|
+| `LARP_MAP_MOUSE` | `wheel` | off | Enables wheel zoom through emulated triggers on the Xbox Series master map with the captured PC mouse mode. |
+| `LARP_MAP_WHEEL_INVERT` | `1` | off | Reverses the map wheel direction. |
+| `LARP_UPSCALER` | `off`, `dlss`, `fsr` | auto | Chooses the external upscaler. Set `off` to keep the title path. |
+| `LARP_UPSCALER_SCALE` | choice name or `0.33..1.0` | title default | Sets the render scale. `native` uses full resolution. |
+| `LARP_ANTILAG2` | `off`, `on`, `0`, `1` | off | Enables Radeon Anti-Lag 2 on a supported AMD driver. Also available in F10. |
+| `LARP_D3D12_GBV` | boolean | off | Enables GPU-based validation when the D3D12 debug layer is on. |
+| `LARP_D3D12_DRED` | boolean | off | Enables device-removed breadcrumbs and page-fault data. |
+| `LARP_NAME_OBJECTS` | boolean | off | Assigns D3D12 debug names to host objects. DRED also enables naming. |
+| `LARP_RT_WHOLE` | boolean | off | Uses fully backed ray-tracing structure and position buffers for captures. |
+| `LARP_CAPTURE_WORLD` | boolean | off | Adds world-entry frame captures in a diagnostics build. |
+| `LARP_DUMP_TARGETS` | boolean | off | Dumps render targets for selected capture frames in a diagnostics build. |
+| `LARP_PIX` | boolean | off | Loads the installed Microsoft PIX GPU capture library. |
+| `LARP_DLSS_JITTER` | `negate` | unset | Negates the jitter passed to DLSS. |
+| `LARP_ONE_QUEUE` | boolean | off | Runs title compute submissions on the graphics queue. |
+| `LARP_SHADER_REPLACE` | folder, `0`, `off`, `false`, `no` | shipped folder | Overrides the shader replacement directory or disables replacements. |
+| `LARP_CORES` | `fast`, `ccd`, `title`, `free` | `fast` | `ccd` can select one fitting L3 domain on a symmetric multi-CCD CPU. The 7800X3D has one V-Cache CCD. |
+| `LARP_OPT_COPY_BATCH` | `0` or `off` to disable | on | Batches and coalesces GPU uploads. |
+| `LARP_DESCRIPTOR_STRIPES` | `0`, `1`, `2` | `0` | Uses 64 low-bit locks by default. Modes 1 and 2 hash indices into up to 1,024 or 16,384 locks per heap. |
+| `LARP_KEEP_WORLD_LOAD` | `1` | off | Keeps up to 256 graphics pipelines made during the initial world load while commit headroom permits. |
+| `LARP_QUAD_VARIANT_WAIT` | `1` | off | Allows waiting for non-lasting quad-mask variants. |
+| `LARP_TITLE_MEMORY` | `process`, `title` | `process` | Reports tracked title allocations to the title in `title` mode. |
+| `LARP_PIPELINE_COMMIT_BRAKE` | `0` to disable | on | Pauses background compile dequeue below 6 GiB of estimated commit headroom. It resumes at 10 GiB or after 60 seconds. Draw-requested work can proceed. |
+| `LARP_USED_PIPELINES_KEEP_RUNS` | integer, `0` keeps all | `10` | Ages out graphics warmup history by run in `drawn-pipelines.txt`. |
+| `LARP_WAIT_SPIN_US` | `0..200` | `0` | Polls non-alertable single-object waits for the specified microseconds before blocking. |

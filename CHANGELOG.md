@@ -6,6 +6,21 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-07 RDNA 3 imports
+
+- Improved RDNA 3 descriptor joins, integer texture loads and atomics, wave32 rules, and the DXIL
+  optimizer. Added natural-loop LICM and the water tile shader replacement. [CNF #2191](https://github.com/gamingwithhomie/larp/pull/2191)
+- Added opt-in AMD Anti-Lag 2 and its F10 control, native upscaler scale, and the single-CCD
+  placement choice on symmetric multi-CCD systems.
+- Reduced CPU work in copy submission, descriptor retirement, heap lookups, and pipeline catalog
+  decoding. Added Windows commit-pressure throttling and ten-run drawn-pipeline history aging.
+  [ReVictory-RDNA3 #105](https://github.com/VGLALALA/ReVictory-RDNA3/pull/105), [#107](https://github.com/VGLALALA/ReVictory-RDNA3/pull/107)
+- Bounded DirectStorage staging bypass, reused XMA, Opus, and DSP scratch storage, and kept old
+  save data in place when a blob cannot be read. Fixed async cancellation, input script parsing,
+  F10 input release, and duplicate diagnostic archive names.
+- On the first launch after replacing the executable and shaders, start with fresh
+  `Larp\cache\shaders` and `Larp\cache\pipelines`. Keep the title saves and storage.
+
 ### Added
 
 - AMD FSR accepts opt-in automatic exposure and pre-exposure overrides through

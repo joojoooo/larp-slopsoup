@@ -34,7 +34,7 @@ See the [changelog](CHANGELOG.md) for what landed. The commit history records th
 
 ### Source review checkpoints
 
-Checked on 2026-12-07. The latest performance pass started at `27372d2`, with targeted performance cherry-picks and ports added on 2026-12-07.
+Checked on 2026-12-07 against the local source mirror. This update starts at `d88d518c`.
 These tips record history and patch triage. The changelog and commit history identify the patches
 reviewed in full and imported. For the next check, verify each saved tip is an ancestor of the new
 tip and review `<saved-tip>..<new-tip>`. If a branch was rewritten, compare from the merge base
@@ -43,7 +43,9 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
-| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `56e8ad001364c9a73f36d90db61b56c558f78ed6` | Imported descriptor-slot queue and write-watch optimizations. The other new commits cover documentation and a DualSense follow-up that depends on #1525. Integer image loads and descriptor-join lowering still need separate translation and gameplay checks. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| [CNF](https://github.com/gamingwithhomie/larp) | `main` ? `a8b35269511545e1cfb995ce27533b3d7aef5fe5` | Imported shared shader, GPU, and HLE fixes. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| CNF | `release/amd-v1.2.3` ? `652b2482dc9320af81963141b55208b33d322265` | AMD Anti-Lag 2, F10 controls, and CPU placement. |
+| CNF [#2191](https://github.com/gamingwithhomie/larp/pull/2191) | PR head ? `7190ef380b43f8e53dd531e866807666f64141eb` | Natural-loop invariant code motion. This was the selected open PR for this update. |
 | CNF [#1686](https://github.com/gamingwithhomie/larp/pull/1686) | PR head · `b9e23f8c0798861ee2ec6a4923b2a5fa5bb6318d` | Imported root-signature caching and zero-copy DXIL borrowing (`ecf0a4b` and `b9e23f8`), scoping the cache to `Host` and borrowing slices safely. |
 | CNF [#1481](https://github.com/gamingwithhomie/larp/pull/1481) | PR head · `a1b91781a798b3f721771cb6d3a65c3e5ec6149b` | Imported heap-span byte counting moved into the debug growth log. |
 | CNF [#1557](https://github.com/gamingwithhomie/larp/pull/1557) | PR head · `d4d8f95530fbd018840423d60d3b000d5c7463f0` | Imported both fixed-function state commits, including the state replay tests. |
@@ -51,7 +53,7 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | CNF | `amd-v1.1.8` · `0e95de67d2aa098af19407dfe497feca6faa9311` | Older AMD test line. Its unique candidates were compared with the newer AMD branch. |
 | CNF | `linux-test` · `7578ad35d064092e66b8de785f9bf71c22e78038` | Two sync merges bring this branch up to CNF main's previous checkpoint, `05e5f00`. |
 | CNF | `stock-original` · `85b5b41a99d7685823ce43854b5f524f3109f536` | Original source baseline, already in this fork's history. |
-| [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `f91072afbff8a15bcbf6afbe1a7bbb3a974ca6e6` | Imported AVX2 shadow diffs. The merge base is `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. Anti-Lag 2, the FidelityFX swap-chain integration, and the shader-cache epoch changes need separate validation. |
+| [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` ? `52b27468d8b3126c0d89d449e978b2af69a61d94` | Imported RDNA 3 shader lowering, native upscaler scale, and shared GPU optimizations. The merge base is `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. |
 | larp-amd [#134](https://github.com/iceboerg00/larp-amd/pull/134) | PR head · `ed302c0b1b93ae2aefbede1cd1b90759e4893f3c` | Imported independent read handles for DirectStorage workers. |
 | larp-amd [#218](https://github.com/iceboerg00/larp-amd/pull/218) | PR head · `da08edca9200b7bb1b65a0704b0fb38208c35d21` | Imported frame pacing, the plain-present relay, and DPI-aware swap-chain sizing. The port waits on the new queue before releasing or replacing the swap chain. |
 | larp-amd [#248](https://github.com/iceboerg00/larp-amd/pull/248) | PR head · `097d39fd277f47691262403d2b08abc91f74119c` | Imported the thread-priority portion for recording and frame threads (`LARP_RECORD_PRIORITY`). Excluded `RUST_FRAME_TIMES` (`LARP_FRAMETIMES` is already present), experimental `RUST_HEAP_DEDUP`, and external profiler scripts. |
@@ -63,7 +65,7 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | [Darner](https://git.gtahub.st/trustno1/Darner) | `main` · `e3adbda0d0080a32323271e73cb99c9b82e78b63` | Adds opt-in driving bindings, a replacement-shader loader, and an opt-in try-lock for releasing held queue work. The queue change needs validation against this fork's submission path. |
 | Darner | `task-c1` · `6e5b79ed2a7830545df9bcaf6acadf63e0241e63` | Typed-buffer and cross-page test follow-ups. |
 | [Darner GitHub mirror](https://github.com/tyr0nsur/Darner) | `main` · `b7fca30a4e2d24c117d0e90d2dcdf5a339c005ea` | Mirrors the Darner updates with separate source and attribution commits. |
-| [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard) | `main` · `fd74c9f0f18d5c990b2b8f86d4a663f87ba72e07` | The wheelchair aiming follow-up uses the fork's vehicle detection. The earlier positional right stick is already here. |
+| [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard) | `main` ? `004fe3adfae56cdb31ee94da43d0fb54238f8136` | Imported the extended scan-code prefix for navigation and selected modifier keys. |
 | CNF Mouse & Keyboard | `community-mnk` · `eefe3d8fa113290c02cd67a134ee38cc4a0f5e91` | Broader input, keybinding, and HUD prompt port. |
 | [VIgilante](https://git.gtahub.st/johnders/VIgilante) | `main` · `003e538dffc9916b6a3cd32587995585c271abc8` | Versions 2.0.13–2.0.14 add texture-ahead experiments and thread telemetry. The 7800X3D has no efficiency cores for the optional affinity change. |
 | [GTA HUB CNF mirror](https://git.gtahub.st/recklessfish/CNF-Larp) | `main` · `345fcde44a671b57ef3ff3a296e7d5cc6acb6d90` | Older republished snapshot. Prefer individual source patches with history from CNF. |
@@ -74,7 +76,7 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | VIctory-xmem | `rdna2-3` · `b2676d6b0943032239942681b7c6277819e9ced6` | RT barriers, pool residency, and RADV upload experiments use the VIctory renderer. |
 | [ReTerryDavis/ReVIctory](https://github.com/ReTerryDavis/ReVIctory) | `main` · `e19b15b866a476bb5b0eddb08628ed3f5afb4df3` | New RT and pipeline work uses a separate renderer. This fork already scopes the native pipeline cache by adapter and driver. |
 | ReTerryDavis/ReVIctory | `optimization-testing` · `30f351de58f5922bde62506d169b1ce16e09886e` | Older experimental branch ending in a DXGI VRAM reservation change. |
-| [VGLALALA/ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` · `26038e3e98452ad187ed9776e088323977159613` | Uses Larp after PR #89. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. New changes include launcher fixes, save import, and empty-list skipping. |
+| [VGLALALA/ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` ? `cc354bc48a72c8b3e2f980b7f90952bd5d3f3cfa` | Imported the commit brake, page-file growth estimate, and pipeline history aging from #105 and #107. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
 | ReVictory-RDNA3 | `perf-skip-empty-lists` · `5f4ccf7e5371e10a688b8889bb5c5d57ee3ccaf6` | Empty-list skipping (`f4643bd`) improved average FPS by 6.5% in the donor's RX 7900 XTX route; ported together with the legacy `ResourceBarrier` safeguard from #102 and a `LARP_GPU_TIMING` guard. [Donor measurements](https://github.com/VGLALALA/ReVictory-RDNA3/blob/f4643bdcb1ff6e88389c09ef003e5531eca26187/docs/bench-2026-12-06.md) |
 | ReVictory-RDNA3 [#102](https://github.com/VGLALALA/ReVictory-RDNA3/pull/102) | PR head · `b33294372806af9a65035d7d0fa01bd4f4f2a350` | Imported the legacy `ResourceBarrier` `must_run` safeguard for empty-command-list skipping; left out the donor's launcher, overlay, cheat, and bench changes. |
 | ReVictory-RDNA3 [#114](https://github.com/VGLALALA/ReVictory-RDNA3/pull/114) | PR head · `2124fb9cc5515b0733db93ee7eb0508607455a22` | Marks lists submitted through `Host::execute` and `Host::execute_own` as `must_run` so raw host command lists are never skipped as empty while `Host::execute_late` retains title empty-list skipping. |
@@ -87,6 +89,17 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | XCL | Git checkpoint unavailable | Behavioral reference. Both the original and successor GitHub repositories were inaccessible. |
 
 ### Recent imports
+
+- Shader translation widens eligible descriptor joins on RDNA 3, handles integer image loads
+  and heap-picked integer atomics, and reduces allocations in GVN. CNF #2191 adds natural-loop
+  invariant code motion. The water tile compute replacement ships with the matching build.
+- AMD Anti-Lag 2 is available in F10 and defaults to off. The upscaler scale has a native option.
+  The Ryzen 7 7800X3D keeps its single V-Cache CCD selection under the default placement policy.
+- GPU copies can overlap recording and submission work. Descriptor slot retirement and memory
+  bookkeeping have shorter hot paths. Pipeline warmup uses a shared graphics-state cache and
+  an opt-out Windows commit brake. Drawn-pipeline history ages over ten runs by default.
+- DirectStorage applies a RAM-based worker default and bounds staging bypass. The HLE changes
+  also cover XAsync cancellation, save migration, audio scratch reuse, and stuck input after F10.
 
 - Pipeline creation caches serialized D3D12 root signatures per `Host` and borrows translated DXIL
   slices without copying. Heap-view passes defer byte summation into the debug log check.
