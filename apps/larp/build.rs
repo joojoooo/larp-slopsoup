@@ -14,7 +14,10 @@
 //! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
 //! default, stated); validation on, which also writes the container's hash
 //! (native D3D12 refuses a container without one outside developer mode);
-//! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
+//! `-Qstrip_reflect` drops the reflection part, which no runtime reads;
+//! `-Qstrip_debug` defensively ensures no debug container section is emitted
+//! (without `-Zi`/`-Zs`, current SDK 10.0.26100 emits none, keeping `.dxil`
+//! outputs byte-for-byte identical).
 //!
 //! The script runs again when anything under `shaders/` changes, and when
 //! the output folder does: a compiled file taken out of it (to see a fault
@@ -91,7 +94,7 @@ fn dxc() -> PathBuf {
 fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let run = Command::new(dxc)
-        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect"])
+        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug"])
         .arg(from)
         .arg("-Fo")
         .arg(&part)
