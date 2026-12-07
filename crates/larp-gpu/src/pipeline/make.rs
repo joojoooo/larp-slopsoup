@@ -427,8 +427,8 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             BudgetedWait::SkipQuadVariant => {
                 // `quad_mask` variant: `draw::State::quad_pipeline` seamlessly falls
                 // back to the already-compiled `base` pipeline while workers compile
-                // this variant in the background. Spend 0 ms of the frame's wait
-                // budget so normal pipelines keep the full budget.
+                // this variant in the background, avoiding render-thread stalls on
+                // both default and budgeted wait paths.
             }
             BudgetedWait::Wait(budget) => {
                 wait_budgeted(p, frame, budget);
@@ -467,8 +467,10 @@ fn budgeted_wait(
     dropped_once: bool,
     budget: Option<Duration>,
 ) -> BudgetedWait {
+    if !lasting && is_quad_variant {
+        return BudgetedWait::SkipQuadVariant;
+    }
     match budget {
-        Some(_) if !lasting && is_quad_variant => BudgetedWait::SkipQuadVariant,
         Some(d) if !lasting && !dropped_once => BudgetedWait::Wait(d),
         _ => BudgetedWait::DefaultPath,
     }
@@ -1508,13 +1510,19 @@ mod tests {
     }
 
     #[test]
-    fn quad_mask_variants_skip_wait_budget_while_normal_pipelines_keep_dropped_once_guard() {
+    fn quad_mask_variants_skip_wait_while_normal_pipelines_keep_default_and_budget_guards() {
         let b = Some(Duration::from_millis(8));
-        // Unset budget always keeps the default path.
+        // Unset budget keeps DefaultPath for non-quad and lasting pipelines, while
+        // non-lasting quad_mask variants skip waiting (falling back to base).
         for lasting in [false, true] {
             for is_quad in [false, true] {
                 for dropped_once in [false, true] {
-                    assert_eq!(budgeted_wait(lasting, is_quad, dropped_once, None), BudgetedWait::DefaultPath);
+                    let expected = if !lasting && is_quad {
+                        BudgetedWait::SkipQuadVariant
+                    } else {
+                        BudgetedWait::DefaultPath
+                    };
+                    assert_eq!(budgeted_wait(lasting, is_quad, dropped_once, None), expected);
                 }
             }
         }

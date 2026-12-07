@@ -50,8 +50,9 @@ credited in the [README](README.md#recent-imports).
   re-sorting the range. [CNF #1070](https://github.com/gamingwithhomie/larp/pull/1070)
 - The ray-tracing triangle-copy pass loads a geometry's transform once per active dispatch
   thread and reuses it across vertices and iterations. [CNF #1278](https://github.com/gamingwithhomie/larp/pull/1278)
-- With `LARP_PIPELINE_WAIT_MS` set, non-lasting quad-mask variants can use the base pipeline
-  while the variant compiles. The wait budget remains available for draws that need it.
+- Non-lasting quad-mask pipeline variants use their base pipeline while the variant compiles,
+  avoiding render-thread stalls even when `LARP_PIPELINE_WAIT_MS` is unset. With
+  `LARP_PIPELINE_WAIT_MS` set, the wait budget remains available for non-quad draws that need it.
   [CNF #1277](https://github.com/gamingwithhomie/larp/pull/1277)
 - Shadow buffer comparisons use AVX2 when supported. Idle shadow snapshot buffers now have a
   total cap of 64 MiB, and evicted buffers are freed after unlocking the pool.
