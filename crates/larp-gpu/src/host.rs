@@ -654,7 +654,13 @@ pub(crate) fn copy_line(frames: f64) {
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
-    tracing::debug!(
+    // With `LARP_CARD_TIMES` an INFO line: what the copy queue carries over the bus each frame.
+    macro_rules! copy_say {
+        ($($t:tt)*) => {
+            if crate::cardzones::times() { tracing::info!($($t)*) } else { tracing::debug!($($t)*) }
+        };
+    }
+    copy_say!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
          signals; host submissions put behind it {:.1}, of them {:.1} it had not reached",
@@ -1750,8 +1756,20 @@ fn vkd3d_reports_faults() -> Option<String> {
 
 /// The host GPU, created on first use; `None` without one (a run then
 /// behaves as before: nothing executes).
+static HOST: OnceLock<Option<Host>> = OnceLock::new();
+
+fn initialized<T>(cell: &OnceLock<Option<T>>) -> Option<&T> {
+    cell.get().and_then(Option::as_ref)
+}
+
+/// The host, if another caller has already created it. Telemetry must not
+/// initialize D3D12 just to read optional adapter counters.
+pub(crate) fn host_if_initialized() -> Option<&'static Host> {
+    initialized(&HOST)
+}
+
 pub(crate) fn host() -> Option<&'static Host> {
-    static HOST: OnceLock<Option<Host>> = OnceLock::new();
+
     HOST.get_or_init(|| match create() {
         Ok(host) => Some(host),
         Err(e) => {
@@ -8114,7 +8132,7 @@ impl Host {
                 self.card_sent(crate::queues::GRAPHICS);
                 fence.SetEventOnCompletion(sent, event)?;
                 let _waiting = larp_tracy::zone!("wait: the card (a level read back)");
-                WaitForSingleObject(event, INFINITE);
+                wait_card(event, "a mip level read back");
                 Ok(())
             })()
         };
@@ -8270,7 +8288,7 @@ impl Host {
                 self.card_sent(crate::queues::GRAPHICS);
                 fence.SetEventOnCompletion(sent, event)?;
                 let waiting = larp_tracy::zone!("wait: the card (card copies fetched)");
-                WaitForSingleObject(event, INFINITE);
+                wait_card(event, "the relay's fetch");
                 drop(waiting);
                 Ok(after)
             })()
@@ -13450,6 +13468,163 @@ impl Meter {
     }
 }
 
+#[cfg(test)]
+mod meter_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use tracing::span::{Attributes, Id, Record};
+
+    use super::*;
+
+    /// Keeps the text of every line logged at the level or above (info:
+    /// what a release build shows).
+    struct Lines(Arc<Mutex<Vec<String>>>, tracing::Level);
+
+    impl tracing::Subscriber for Lines {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= self.1
+        }
+
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            struct Text(String);
+            impl tracing::field::Visit for Text {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    }
+                }
+            }
+            let mut text = Text(String::new());
+            event.record(&mut text);
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(text.0);
+        }
+
+        fn enter(&self, _: &Id) {}
+
+        fn exit(&self, _: &Id) {}
+    }
+
+    /// A message-only window of the system's STATIC class: the meter reads
+    /// and sets its caption as it does the title's window, with no display.
+    fn window() -> HWND {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+        // SAFETY: a predefined class and NUL-terminated names; the
+        // message-only parent, no menu or creation data.
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                windows::core::w!("STATIC"),
+                windows::core::w!("larp meter test"),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                1,
+                1,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("a message-only window")
+    }
+
+    /// Presents `frames` frames to `hwnd` as one second's: the last of them
+    /// finds a second gone by, and `since_logged` since the last logged line.
+    fn second(meter: &mut Meter, hwnd: HWND, frames: u32, since_logged: Duration) {
+        for _ in 1..frames {
+            meter.frame(hwnd);
+        }
+        let now = std::time::Instant::now();
+        meter.since = now
+            .checked_sub(Duration::from_secs(1))
+            .expect("a clock past its first second");
+        meter.logged = now
+            .checked_sub(since_logged)
+            .expect("a clock past the time between logged lines");
+        meter.frame(hwnd);
+    }
+
+    /// The first line that starts with `prefix`.
+    fn line(lines: &[String], prefix: &str) -> String {
+        lines
+            .iter()
+            .find(|l| l.starts_with(prefix))
+            .cloned()
+            .unwrap_or_else(|| panic!("no line {prefix:?} in {lines:#?}"))
+    }
+
+    /// Set in the process [`a_debug_second_leaves_the_host_uncreated`]
+    /// starts again for itself.
+    const UNCREATED_CHILD: &str = "LARP_METER_TEST_UNCREATED_CHILD";
+
+    /// A logged second at debug level, with the card's times asked for,
+    /// creates no host device: its lines read the card's figures only from
+    /// a host something else made (#1424). The host is made once per
+    /// process, so the second is counted in a process of its own.
+    #[test]
+    fn a_debug_second_leaves_the_host_uncreated() {
+        if std::env::var_os(UNCREATED_CHILD).is_some() {
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let capture = Lines(lines.clone(), tracing::Level::DEBUG);
+            let budget = tracing::subscriber::with_default(capture, || {
+                let hwnd = window();
+                let mut meter = Meter::new();
+                second(&mut meter, hwnd, 10, Duration::from_secs(5));
+                // The card's budget part of the host memory line, which a
+                // second writes only every 30 seconds, never at the first.
+                crate::cardmem::line(&crate::hostmem::now(), 0)
+            });
+            // The second was logged at debug level, with the card's times.
+            let lines = lines.lock().unwrap();
+            line(&lines, "indirect mesh dispatches: ");
+            line(&lines, "the card's time by what ran (LARP_CARD_TIMES), ");
+            assert!(budget.starts_with("; the card's budget: "), "{budget}");
+            assert!(
+                HOST.get().is_none(),
+                "the logged second created the host device"
+            );
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "host::meter_tests::a_debug_second_leaves_the_host_uncreated",
+                "--test-threads=1",
+            ])
+            .env(UNCREATED_CHILD, "1")
+            .env("LARP_CARD_TIMES", "1")
+            .output()
+            .expect("the test binary started again");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // One test run: a name that matches none passes with 0.
+        assert!(out.status.success() && said.contains("1 passed;"), "{said}");
+    }
+
+}
+
 impl Host {
     /// Shows `shown`, a title texture's host copy, as frame `frame` (saved
     /// if captures are on), with the planes `over` laid over it in their
@@ -14978,5 +15153,21 @@ mod switch_tests {
                 }
             }
         }
+    }
+}
+
+
+#[cfg(test)]
+mod initialized_host_tests {
+    use super::initialized;
+    use std::sync::OnceLock;
+
+    #[test]
+    fn optional_lookup_does_not_initialize_the_cell() {
+        let cell = OnceLock::<Option<u8>>::new();
+        assert_eq!(initialized(&cell), None);
+        assert!(cell.get().is_none());
+        cell.set(Some(7)).expect("set test host");
+        assert_eq!(initialized(&cell), Some(&7));
     }
 }

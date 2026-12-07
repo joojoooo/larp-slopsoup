@@ -41,7 +41,7 @@ use super::host::{GraphicsState, HostPipeline};
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
     shaders: Vec<Arc<Shader>>,
-    pub(crate) graphics: Option<Box<GraphicsState>>,
+    pub(crate) graphics: Option<Arc<GraphicsState>>,
     queue_state: AtomicU8,
     made: OnceLock<Option<HostPipeline>>,
     /// What identifies it across runs (shader containers and state).
@@ -52,6 +52,10 @@ pub(crate) struct Pending {
     /// ([`Pending::make`]): the title's creation of it queues it no more
     /// ([`queue`]), the first draw or dispatch with it does.
     warmed: AtomicBool,
+    /// Created by the title during its world's load (after the menu's hold,
+    /// before the render phases): made and kept, since the world draws it
+    /// within seconds ([`created`]).
+    world: AtomicBool,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -73,8 +77,17 @@ unsafe impl Send for Pending {}
 unsafe impl Sync for Pending {}
 
 impl Pending {
-    pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Box<GraphicsState>>) -> Pending {
-        let key = key_of(shaders.iter().map(|s| (s.stage, s.hash.as_str())), graphics.as_deref());
+    pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Arc<GraphicsState>>) -> Pending {
+        let described = graphics.as_deref().map(GraphicsState::describe);
+        Self::new_described(shaders, graphics, described.as_deref().unwrap_or(""))
+    }
+
+    pub(crate) fn new_described(
+        shaders: Vec<Arc<Shader>>,
+        graphics: Option<Arc<GraphicsState>>,
+        described: &str,
+    ) -> Pending {
+        let key = key_of_described(shaders.iter().map(|s| (s.stage, s.hash.as_str())), described);
         Pending {
             shaders,
             graphics,
@@ -83,6 +96,7 @@ impl Pending {
             key,
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
+            world: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -102,6 +116,7 @@ impl Pending {
             key: quad_key(&base.key),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
+            world: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             dropped_once: AtomicBool::new(false),
@@ -155,7 +170,9 @@ impl Pending {
         let compute = self.computes();
         let warming = !compute && self.asked.load(Ordering::Relaxed) == u64::MAX;
         let keep_drawn = warming && drawn_pipelines().contains(&self.key) && drawn_commit_available();
-        let warming = warming && !keep_drawn;
+        let keep_quad = warming && keeps_quad_variant(self.base.is_some(), drawn_commit_available);
+        let world = warming && self.world.load(Ordering::Relaxed) && drawn_commit_available();
+        let warming = warming && !(keep_drawn || keep_quad || world);
         let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
         if passed {
             let released = {
@@ -176,7 +193,8 @@ impl Pending {
             made = host();
         }
         let retained = keep_drawn && made.is_some() && drawn_commit_available();
-        let keep = made.is_none() || compute || retained || {
+        let world = world && made.is_some() && drawn_commit_available();
+        let keep = made.is_none() || compute || retained || world || (keep_quad && drawn_commit_available()) || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
             if !asked {
@@ -186,6 +204,9 @@ impl Pending {
             asked
         };
         if keep {
+            if world {
+                WORLD_LOAD_KEPT.fetch_add(1, Ordering::Relaxed);
+            }
             let kept = if compute { &KEPT_COMPUTE } else { &KEPT_FOR_DRAWS };
             kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
             if retained {
@@ -241,15 +262,26 @@ impl Pending {
 }
 
 /// What identifies a title pipeline across runs: its shaders, by stage and
-/// container hash, and all its graphics state holds.
-pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, graphics: Option<&GraphicsState>) -> String {
+/// container hash, and a preformatted `GraphicsState::describe()` string.
+pub(crate) fn key_of_described<'a>(
+    shaders: impl Iterator<Item = (&'a str, &'a str)>,
+    described: &str,
+) -> String {
     let mut key = blake3::Hasher::new();
     for (stage, hash) in shaders {
         key.update(stage.as_bytes());
         key.update(hash.as_bytes());
     }
-    key.update(graphics.map(|g| g.describe()).unwrap_or_default().as_bytes());
+    key.update(described.as_bytes());
     key.finalize().to_hex()[..32].to_owned()
+}
+
+/// What identifies a title pipeline across runs: its shaders, by stage and
+/// container hash, and all its graphics state holds.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, graphics: Option<&GraphicsState>) -> String {
+    let described = graphics.map(GraphicsState::describe);
+    key_of_described(shaders, described.as_deref().unwrap_or(""))
 }
 
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
@@ -343,6 +375,10 @@ enum DrawnCommitGuard {
     Stopped,
 }
 
+fn keeps_quad_variant(is_quad_variant: bool, commit_available: impl FnOnce() -> bool) -> bool {
+    is_quad_variant && commit_available()
+}
+
 fn drawn_commit_available() -> bool {
     static GUARD: Mutex<DrawnCommitGuard> = Mutex::new(DrawnCommitGuard::Initial);
     let mut guard = GUARD.lock().unwrap_or_else(|e| e.into_inner());
@@ -423,6 +459,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             p.base.is_some(),
             p.dropped_once.load(Ordering::Relaxed),
             pipeline_wait_budget(),
+            quad_variant_waits(),
         ) {
             BudgetedWait::SkipQuadVariant => {
                 // `quad_mask` variant: `draw::State::quad_pipeline` seamlessly falls
@@ -461,19 +498,47 @@ enum BudgetedWait {
     DefaultPath,
 }
 
+/// A quad mask variant that is not lasting is never waited for unless
+/// `LARP_QUAD_VARIANT_WAIT=1` ([`quad_variant_waits`]), with or without a
+/// wait budget: its draw has the base pipeline meanwhile
+/// (`draw::State::quad_pipeline`). A lasting one (its pixel program bakes
+/// into a target kept across frames) keeps the default wait: drawn whole
+/// there, the pixels the mask leaves out would stay.
 fn budgeted_wait(
     lasting: bool,
     is_quad_variant: bool,
     dropped_once: bool,
     budget: Option<Duration>,
+    quad_variant_waits: bool,
 ) -> BudgetedWait {
-    if !lasting && is_quad_variant {
+    if lasting {
+        return BudgetedWait::DefaultPath;
+    }
+    if is_quad_variant && !quad_variant_waits {
         return BudgetedWait::SkipQuadVariant;
     }
     match budget {
-        Some(d) if !lasting && !dropped_once => BudgetedWait::Wait(d),
+        Some(d) if !dropped_once => BudgetedWait::Wait(d),
         _ => BudgetedWait::DefaultPath,
     }
+}
+
+/// Whether a draw waits for its quad mask variant (`Pending::quad_of`)
+/// being made, `LARP_QUAD_VARIANT_WAIT=1` (the earlier behaviour). By
+/// default it does not: a variant not made yet is made on the thread that
+/// waits for it, the title's, a graphics compile of up to 2.7 s in one run
+/// at sea with the whole frame held. Drawn with its base pipeline meanwhile,
+/// the draw covers the pixels the mask would leave out, for the frames until
+/// the workers have made the variant.
+fn quad_variant_waits() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_QUAD_VARIANT_WAIT").as_deref() == Ok("1");
+        if on {
+            tracing::info!("pipelines: draws wait for their quad mask variant being made (LARP_QUAD_VARIANT_WAIT)");
+        }
+        on
+    })
 }
 
 fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
@@ -612,7 +677,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let started = Instant::now();
-    if claim(p) {
+    let here = claim(p);
+    if here {
         let _noted = crate::stall::doing(crate::stall::Doing::PipelineMake, frame);
         make_here(p);
     } else {
@@ -634,6 +700,16 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let waited = started.elapsed();
+    if waited >= Duration::from_millis(100) && !holding_input() {
+        static SAID: AtomicU64 = AtomicU64::new(0);
+        let nth = SAID.fetch_add(1, Ordering::Relaxed) + 1;
+        if nth <= 16 || nth.is_power_of_two() {
+            tracing::info!(ms = waited.as_millis() as u64, made_by_this_thread = here,
+                compute = p.computes(), lasting = p.lasting(), shaders = ?p.shaders, nth, frame,
+                pso = %p.key(), quad = p.base.is_some(), base_pso = p.base.as_ref().map(|base| base.key()),
+                "pipeline: a draw or dispatch waited for its pipeline in play");
+        }
+    }
     let mut episode = EPISODE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(e) = episode.as_mut() {
         e.waits += 1;
@@ -954,13 +1030,21 @@ pub(crate) fn shared(p: Pending) -> Arc<Pending> {
 /// Hands `p` to the workers unless it is queued or made, or one of its
 /// shaders is skipped (`LARP_SKIP_PIPELINES`).
 fn queue(p: &Arc<Pending>) {
-    // One made and released already has its blob: its first draw makes it.
-    if p.warmed.load(Ordering::Relaxed) {
+    // One made and released already has its blob: its first draw makes it,
+    // unless the title created it during its world's load: a blob on disk
+    // is not a live pipeline, so that one is made and kept now.
+    if queue_skips_warmed(p.warmed.load(Ordering::Relaxed), p.world.load(Ordering::Relaxed)) {
         return;
     }
     if super::skipped_shader(&p.shaders).is_none() && !p.shaders.is_empty() {
         start(p, QUEUED);
     }
+}
+
+/// Whether [`queue`] leaves a pipeline to its first draw: one warmed from
+/// its blob and released, unless it is kept for the world's load.
+fn queue_skips_warmed(warmed: bool, world: bool) -> bool {
+    warmed && !world
 }
 
 /// At the title's creation of a pipeline: the one with its key, queued for
@@ -970,8 +1054,100 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     LISTED.call_once(listed);
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
+    // The world's load (after the menu's hold, before the render phases):
+    // kept once made (`LARP_KEEP_WORLD_LOAD=1`, opt-in). Otherwise these
+    // are made and let go with nothing asking, and the world's first frames
+    // make them again at their draws (139 in the first second of one run, a
+    // 1.6 s frame).
+    if keep_world_load()
+        && !p.computes()
+        && in_world_load(
+            PHASES_HOOKED.load(Ordering::Relaxed),
+            HOLD.load(Ordering::Relaxed),
+            PHASES_DONE.load(Ordering::Relaxed),
+            HOLD_ENDED_MS.load(Ordering::Relaxed),
+            crate::host::now_ms(),
+        )
+        && world_load_admits(&p)
+    {
+        p.world.store(true, Ordering::Relaxed);
+    }
     queue(&p);
     p
+}
+
+/// Pipelines made and kept because the title created them during its
+/// world's load ([`Pending::world`]).
+static WORLD_LOAD_KEPT: AtomicU64 = AtomicU64::new(0);
+
+/// The most creations the world's load marks to keep: the world's first
+/// second made 139 at their draws in one run, so this covers the entry burst
+/// while bounding what an 8-12 GB card or a 16-32 GB PC holds extra.
+const WORLD_LOAD_MAX: u64 = 256;
+
+/// Creations the world's load has marked ([`world_load_admits`]).
+static WORLD_LOAD_MARKED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether one more creation in the world's load may be marked to keep: not
+/// past [`WORLD_LOAD_MAX`], and not once Windows commit headroom is low (the
+/// same 4 GiB floor that pauses drawn-pipeline retention).
+fn world_load_admits(p: &Pending) -> bool {
+    if p.world.load(Ordering::Relaxed) {
+        return true;
+    }
+    let commit_low = !drawn_commit_available();
+    WORLD_LOAD_MARKED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |marked| {
+        world_load_may_mark(marked, commit_low).then_some(marked + 1)
+    }).is_ok()
+}
+
+/// [`world_load_admits`] for `marked` creations so far and the commit guard.
+fn world_load_may_mark(marked: u64, commit_low: bool) -> bool {
+    marked < WORLD_LOAD_MAX && !commit_low
+}
+
+/// Whether `LARP_KEEP_WORLD_LOAD` keeps the pipelines made for the world's
+/// load: opt-in, only when it is `1`.
+fn parse_keep_world_load(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim() == "1")
+}
+
+fn keep_world_load() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_keep_world_load(std::env::var("LARP_KEEP_WORLD_LOAD").ok().as_deref()))
+}
+
+/// The detour of the title's render-phase build is placed
+/// ([`render_phases_hooked`]): only then does [`wait_until_all_made`] run,
+/// so only then can [`PHASES_DONE`] close the world-load window.
+static PHASES_HOOKED: AtomicBool = AtomicBool::new(false);
+
+/// When (host ms) the menu's hold ended; 0 while it has not.
+static HOLD_ENDED_MS: AtomicU64 = AtomicU64::new(0);
+
+/// The longest the world-load window stays open after the hold, in case the
+/// render phases are never built (a title left at its menu).
+const WORLD_LOAD_WINDOW_MS: u64 = 600_000;
+
+/// The menu's hold ended: opens the world-load window ([`in_world_load`]).
+/// The clock is read only with `LARP_KEEP_WORLD_LOAD=1`.
+fn note_hold_ended() {
+    if keep_world_load() {
+        HOLD_ENDED_MS.store(crate::host::now_ms().max(1), Ordering::Relaxed);
+    }
+}
+
+/// Called when the detour of the title's render-phase build is placed.
+pub(crate) fn render_phases_hooked() {
+    PHASES_HOOKED.store(true, Ordering::Relaxed);
+}
+
+/// Whether a creation now falls in the world's load: the render-phase
+/// detour is placed, the hold is over, the phases are not built yet, and
+/// the hold ended less than [`WORLD_LOAD_WINDOW_MS`] ago. Without the
+/// detour nothing would close the window, so it never opens.
+fn in_world_load(hooked: bool, hold: bool, phases_done: bool, hold_ended_ms: u64, now_ms: u64) -> bool {
+    hooked && !hold && !phases_done && hold_ended_ms != 0 && now_ms.saturating_sub(hold_ended_ms) < WORLD_LOAD_WINDOW_MS
 }
 
 /// Queues every pipeline the list of earlier runs names
@@ -992,19 +1168,22 @@ fn listed() {
         let began = Instant::now();
         let bytes = super::created::container_bytes();
         let mut stored = super::created::ListedShaders::new(&bytes);
+        let list_bytes = super::created::list_bytes();
+        let mut states = super::created::GraphicsStates::default();
         let with_variant = super::created::quads();
         let [mut queued, mut variants, mut without_shader] = [0u64; 3];
-        super::created::visit_list(|listed| {
+        super::created::visit_listed(&list_bytes, |listed| {
             let shaders: Option<Vec<Arc<Shader>>> = listed
-                .shaders
+                .shaders()
                 .iter()
-                .map(|(stage, hash)| stored.resolve(stage, hash))
+                .map(|&(stage, hash)| stored.resolve(stage, hash))
                 .collect();
             let Some(shaders) = shaders else {
                 without_shader += 1;
                 return;
             };
-            let p = shared(Pending::new(shaders, listed.graphics()));
+            let (graphics, described) = listed.graphics_cached(&mut states);
+            let p = shared(Pending::new_described(shaders, graphics, described));
             queue(&p);
             queued += 1;
             if p.graphics.is_some() && with_variant.contains(p.key()) {
@@ -1051,6 +1230,10 @@ pub fn holding_input() -> bool {
 
 const HOLD_EMPTY: Duration = Duration::from_secs(3);
 
+/// The title's render phases are built ([`wait_until_all_made`] returned):
+/// its creations from then are in play.
+static PHASES_DONE: AtomicBool = AtomicBool::new(false);
+
 /// Whether the title stands in [`wait_until_all_made`] (its watchdog is
 /// fed meanwhile, [`feeder`]).
 static AT_PHASES: AtomicBool = AtomicBool::new(false);
@@ -1076,11 +1259,19 @@ pub fn wait_until_all_made() {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
+    PHASES_DONE.store(true, Ordering::Relaxed);
     tracing::info!(
         queued_at_its_start = waiting,
         ms = began.elapsed().as_millis() as u64,
         "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
     );
+    if keep_world_load() {
+        tracing::info!(
+            world_load_kept = WORLD_LOAD_KEPT.load(Ordering::Relaxed),
+            world_load_marked = WORLD_LOAD_MARKED.load(Ordering::Relaxed),
+            "pipelines (LARP_KEEP_WORLD_LOAD): the world's load is over"
+        );
+    }
 }
 
 /// Pipelines made of those ever queued (by workers and by title threads).
@@ -1116,6 +1307,7 @@ fn progress() {
             if waiting == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
+                    note_hold_ended();
                     HOLD.store(false, Ordering::Relaxed);
                     tracing::info!(
                         made,
@@ -1144,6 +1336,7 @@ fn progress() {
     });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread for their progress, the title is not held at its menu");
+        note_hold_ended();
         HOLD.store(false, Ordering::Relaxed);
     }
 }
@@ -1325,11 +1518,136 @@ fn start(p: &Arc<Pending>, priority: u8) {
 fn next() -> Arc<Pending> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
+        memory_line(&queue);
+        if braking(&queue) {
+            // Nothing taken while waiting. A draw that asks meanwhile wakes
+            // a worker (`start` notifies), and `braking` is false then.
+            queue = AVAILABLE
+                .wait_timeout(queue, Duration::from_millis(250))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+            continue;
+        }
         if let Some(p) = queue.pop() {
             return p;
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
     }
+}
+
+/// ReVictory (issue #97: an RTX 5080's run committed ~120 GB while the
+/// pipelines were made at the start, then a failed allocation ended it):
+/// the workers take no pipeline only queued (none a draw asked for) while
+/// less than [`BRAKE_LOW`] is left to commit on the PC (page-file growth
+/// counted, `crate::commit`), until [`BRAKE_HIGH`] is again, for at most
+/// [`BRAKE_FOR`] a time. What is made is on disk: a start after a stop goes
+/// on from there. `LARP_PIPELINE_COMMIT_BRAKE=0` turns it off.
+const BRAKE_LOW: u64 = 6 << 30;
+const BRAKE_HIGH: u64 = 10 << 30;
+const BRAKE_FOR: Duration = Duration::from_secs(60);
+
+/// The brake: since when it holds (`None`: it doesn't), and whether that
+/// time ran out (the workers go on until enough is left again).
+type Brake = (Option<Instant>, bool);
+static BRAKE: Mutex<Brake> = Mutex::new((None, false));
+
+/// What a step of the brake did, for the log.
+#[derive(Debug, PartialEq)]
+enum BrakeEvent {
+    None,
+    Started,
+    Released { held: Duration, gave_up: bool },
+    GaveUp,
+}
+
+/// One step of the brake at `now` with `left` to commit: its next state,
+/// whether the workers wait, and what changed.
+fn brake_step(state: Brake, left: u64, now: Instant) -> (Brake, bool, BrakeEvent) {
+    match state {
+        (None, _) if left < BRAKE_LOW => ((Some(now), false), true, BrakeEvent::Started),
+        (None, _) => (state, false, BrakeEvent::None),
+        (Some(since), gave_up) if left >= BRAKE_HIGH => {
+            ((None, false), false, BrakeEvent::Released { held: now.saturating_duration_since(since), gave_up })
+        }
+        (Some(_), true) => (state, false, BrakeEvent::None),
+        (Some(since), false) if now.saturating_duration_since(since) >= BRAKE_FOR => {
+            ((Some(since), true), false, BrakeEvent::GaveUp)
+        }
+        (Some(_), false) => (state, true, BrakeEvent::None),
+    }
+}
+
+/// The commit left, looked at no more than once a second: [`braking`] runs
+/// under the queue's lock, which the title's threads take too.
+fn commit_left_now() -> Option<u64> {
+    static LAST: Mutex<Option<(Instant, Option<u64>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, left)) = *last
+        && at.elapsed() < Duration::from_secs(1)
+    {
+        return left;
+    }
+    let left = crate::commit::commit_left();
+    *last = Some((Instant::now(), left));
+    left
+}
+
+fn braking(queue: &Queue) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("LARP_PIPELINE_COMMIT_BRAKE").is_none_or(|v| v != "0"))
+        || queue.queued.is_empty()
+    {
+        return false;
+    }
+    let Some(left) = commit_left_now() else { return false };
+    let mut brake = BRAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let (next, waits, event) = brake_step(*brake, left, Instant::now());
+    *brake = next;
+    drop(brake);
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    match event {
+        BrakeEvent::Started => tracing::warn!(
+            "host pipeline workers: {:.1} GB is left to commit on this PC; they make only what draws ask for until \
+             {:.0} GB is again, at most {} s. If it stays this low, close the game: the pipelines made so far are on \
+             disk (LARP_PIPELINE_COMMIT_BRAKE=0 turns this off)",
+            gib(left),
+            gib(BRAKE_HIGH),
+            BRAKE_FOR.as_secs(),
+        ),
+        BrakeEvent::Released { held, gave_up: false } => tracing::info!(
+            seconds = held.as_secs_f32(),
+            "host pipeline workers: enough is left to commit again; they go on"
+        ),
+        BrakeEvent::GaveUp => tracing::warn!(
+            left_gb = gib(left),
+            "host pipeline workers: still little left to commit after the brake's time; they go on"
+        ),
+        BrakeEvent::Released { gave_up: true, .. } | BrakeEvent::None => {}
+    }
+    // Only now, while it would hold, the walk of what draws asked for.
+    waits && !queue.requested.iter().any(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED)
+}
+
+// ReVictory (issue #97): every 30 s while pipelines wait to be made, one
+/// line of how many and of the commit left, so a run that runs out shows
+/// when.
+fn memory_line(queue: &Queue) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static START: OnceLock<Instant> = OnceLock::new();
+    if queue.queued.is_empty() && queue.requested.is_empty() {
+        return;
+    }
+    let now = START.get_or_init(Instant::now).elapsed().as_secs() + 1;
+    let last = LAST.load(Ordering::Relaxed);
+    if now < last + 30 || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    tracing::info!(
+        "host pipeline workers: {} wait; {:.1} GB left to commit on this PC",
+        WAITING.load(Ordering::Relaxed),
+        crate::commit::commit_left().map_or(f64::NAN, gib),
+    );
 }
 
 /// How many workers make pipelines: three quarters of the logical
@@ -1513,6 +1831,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_world_load_marks_at_most_its_cap_and_none_when_commit_is_low() {
+        assert!(world_load_may_mark(0, false));
+        assert!(world_load_may_mark(WORLD_LOAD_MAX - 1, false));
+        assert!(!world_load_may_mark(WORLD_LOAD_MAX, false));
+        assert!(!world_load_may_mark(0, true));
+    }
+
+    #[test]
+    fn a_warmed_pipeline_is_queued_again_only_for_the_world_load() {
+        assert!(!queue_skips_warmed(false, false));
+        assert!(!queue_skips_warmed(false, true));
+        assert!(queue_skips_warmed(true, false));
+        assert!(!queue_skips_warmed(true, true));
+    }
+
+    #[test]
+    fn world_load_window_needs_the_detour_and_closes() {
+        let ended = 10_000;
+        // Open: detour placed, hold over, phases not built, within the window.
+        assert!(in_world_load(true, false, false, ended, ended + 5_000));
+        // No detour (no hook for this build, or not placed): never opens.
+        assert!(!in_world_load(false, false, false, ended, ended + 5_000));
+        // Still at the menu's hold, or the hold never ended.
+        assert!(!in_world_load(true, true, false, ended, ended + 5_000));
+        assert!(!in_world_load(true, false, false, 0, 5_000));
+        // The render phases are built: closed.
+        assert!(!in_world_load(true, false, true, ended, ended + 5_000));
+        // Past the time limit: closed.
+        assert!(in_world_load(true, false, false, ended, ended + WORLD_LOAD_WINDOW_MS - 1));
+        assert!(!in_world_load(true, false, false, ended, ended + WORLD_LOAD_WINDOW_MS));
+    }
+
+    #[test]
+    fn keep_world_load_is_off_unless_one() {
+        assert!(!parse_keep_world_load(None));
+        assert!(parse_keep_world_load(Some("1")));
+        assert!(parse_keep_world_load(Some(" 1 ")));
+        assert!(!parse_keep_world_load(Some("")));
+        assert!(!parse_keep_world_load(Some("junk")));
+        assert!(!parse_keep_world_load(Some("0")));
+        assert!(!parse_keep_world_load(Some(" 0 ")));
+    }
+
+    #[test]
     fn drawn_pipeline_retention_defaults_on_and_can_be_disabled() {
         for value in [None, Some(""), Some("1"), Some("on")] {
             assert!(keep_drawn_enabled(value));
@@ -1537,32 +1899,54 @@ mod tests {
     #[test]
     fn quad_mask_variants_skip_wait_while_normal_pipelines_keep_default_and_budget_guards() {
         let b = Some(Duration::from_millis(8));
-        // Unset budget keeps DefaultPath for non-quad and lasting pipelines, while
-        // non-lasting quad_mask variants skip waiting (falling back to base).
+        // With LARP_QUAD_VARIANT_WAIT=1, an unset budget keeps the default path.
         for lasting in [false, true] {
             for is_quad in [false, true] {
                 for dropped_once in [false, true] {
-                    let expected = if !lasting && is_quad {
-                        BudgetedWait::SkipQuadVariant
-                    } else {
-                        BudgetedWait::DefaultPath
-                    };
-                    assert_eq!(budgeted_wait(lasting, is_quad, dropped_once, None), expected);
+                    assert_eq!(budgeted_wait(lasting, is_quad, dropped_once, None, true), BudgetedWait::DefaultPath);
                 }
             }
         }
-        // Lasting pipelines always keep the default wait path.
-        assert_eq!(budgeted_wait(true, false, false, b), BudgetedWait::DefaultPath);
-        assert_eq!(budgeted_wait(true, true, false, b), BudgetedWait::DefaultPath);
+        // Lasting pipelines keep the default wait path.
+        assert_eq!(budgeted_wait(true, false, false, b, true), BudgetedWait::DefaultPath);
+        assert_eq!(budgeted_wait(true, true, false, b, true), BudgetedWait::DefaultPath);
         // Non-lasting quad_mask variants skip spending wait budget (base fallback).
-        assert_eq!(budgeted_wait(false, true, false, b), BudgetedWait::SkipQuadVariant);
-        assert_eq!(budgeted_wait(false, true, true, b), BudgetedWait::SkipQuadVariant);
+        assert_eq!(budgeted_wait(false, true, false, b, true), BudgetedWait::Wait(b.unwrap()));
+        assert_eq!(budgeted_wait(false, true, true, b, true), BudgetedWait::DefaultPath);
         // Normal non-lasting pipelines spend budget once, then fall back to DefaultPath.
         assert_eq!(
-            budgeted_wait(false, false, false, b),
+            budgeted_wait(false, false, false, b, true),
             BudgetedWait::Wait(Duration::from_millis(8))
         );
-        assert_eq!(budgeted_wait(false, false, true, b), BudgetedWait::DefaultPath);
+        assert_eq!(budgeted_wait(false, false, true, b, true), BudgetedWait::DefaultPath);
+    }
+
+    #[test]
+    fn quad_mask_variants_stay_resident_only_while_commit_headroom_holds() {
+        assert!(keeps_quad_variant(true, || true));
+        // Low Windows commit headroom pauses their retention, as the drawn pipelines'.
+        assert!(!keeps_quad_variant(true, || false));
+        assert!(!keeps_quad_variant(false, || true));
+        assert!(!keeps_quad_variant(false, true));
+    }
+
+    #[test]
+    fn quad_mask_variants_are_not_waited_for_by_default() {
+        let b = Some(Duration::from_millis(8));
+        for budget in [None, b] {
+            for dropped_once in [false, true] {
+                assert_eq!(budgeted_wait(false, true, dropped_once, budget, false), BudgetedWait::SkipQuadVariant);
+                // A lasting variant (a bake target) keeps the default wait.
+                assert_eq!(budgeted_wait(true, true, dropped_once, budget, false), BudgetedWait::DefaultPath);
+            }
+        }
+        // Other pipelines are unchanged by it.
+        assert_eq!(budgeted_wait(false, false, false, None, false), BudgetedWait::DefaultPath);
+        assert_eq!(budgeted_wait(true, false, false, None, false), BudgetedWait::DefaultPath);
+        assert_eq!(
+            budgeted_wait(false, false, false, b, false),
+            BudgetedWait::Wait(Duration::from_millis(8))
+        );
     }
 }
 

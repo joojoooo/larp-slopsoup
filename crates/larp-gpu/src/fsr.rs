@@ -443,7 +443,9 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: the runtime's context, an open host list and live
             // host resources.
+            crate::cardzones::own(list, "layer: FSR upscaling");
             result = Some(unsafe { (api.dispatch)(&mut *context, &d.header) });
+            crate::cardzones::own(list, "the title's work behind its upscaler dispatch");
         } else {
             SKIPPED.fetch_add(1, Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);
