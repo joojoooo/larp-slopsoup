@@ -20,8 +20,6 @@ mod sp3;
 
 pub use fields::{Cache, Dpp, Fields, NULL, Operand, Sdwa, Valu};
 
-use std::collections::BTreeMap;
-
 use crate::ShaderError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,16 +68,22 @@ pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
     if !code.len().is_multiple_of(4) {
         return Err(isa(code.len(), "code size is not a multiple of 4"));
     }
-    let mut found = BTreeMap::new();
+    let words = code.len() / 4;
+    let mut slot = vec![u32::MAX; words];
+    let mut list: Vec<Instruction> = Vec::with_capacity((words / 2).min(4096));
     let mut pending = vec![0usize];
     while let Some(mut offset) = pending.pop() {
-        while !found.contains_key(&offset) {
+        while offset >= code.len() || slot[offset / 4] == u32::MAX {
             let inst = instruction(code, offset)?;
             let next = offset + 4 * inst.words.len();
             let flow = control(&inst, code.len(), |at| {
-                found.range(..at).next_back().map(|(_, i)| i)
+                let end = at.div_ceil(4).min(slot.len());
+                (0..end)
+                    .rev()
+                    .find_map(|idx| (slot[idx] != u32::MAX).then(|| &list[slot[idx] as usize]))
             })?;
-            found.insert(offset, inst);
+            slot[offset / 4] = list.len() as u32;
+            list.push(inst);
             match flow {
                 Flow::Next => offset = next,
                 Flow::Stop => break,
@@ -91,7 +95,7 @@ pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
             }
         }
     }
-    let list: Vec<Instruction> = found.into_values().collect();
+    list.sort_unstable_by_key(|i| i.offset);
     if let Some(w) = list
         .windows(2)
         .find(|w| w[0].offset + 4 * w[0].words.len() > w[1].offset)
@@ -440,5 +444,61 @@ mod tests {
             };
             assert_eq!(got, expected, "valu_dwords mismatch for {label}");
         }
+    }
+
+    #[test]
+    fn decode_handles_branches_and_sorts_by_offset() {
+        // Synthetic GFX10 program: s_cbranch_scc1 +2 -> v_add_f32 -> s_endpgm | v_mul_f32 -> s_endpgm
+        let words: [u32; 5] = [
+            0xBF85_0002, // offset 0:  s_cbranch_scc1 +2 (target offset 12)
+            0x0600_0200, // offset 4:  v_add_f32 v0, v0, v1 (VOP2 op 3)
+            0xBF81_0000, // offset 8:  s_endpgm
+            0x0E00_0200, // offset 12: v_mul_f32 v0, v0, v1 (VOP2 op 7)
+            0xBF81_0000, // offset 16: s_endpgm
+        ];
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let list = decode(&code).expect("decode synthetic program");
+        let offsets: Vec<usize> = list.iter().map(|i| i.offset).collect();
+        assert_eq!(offsets, vec![0, 4, 8, 12, 16]);
+        assert_eq!(list[0].name(), Some("s_cbranch_scc1"));
+        assert_eq!(list[2].name(), Some("s_endpgm"));
+        assert_eq!(list[4].name(), Some("s_endpgm"));
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn benchmark_decode_and_ir_build() {
+        use std::time::Instant;
+        // 2,000-instruction synthetic GFX10 program (v_add_f32 / v_mul_f32 / v_cvt_f32_u32 + s_endpgm).
+        let n = 2_000usize;
+        let mut words = Vec::with_capacity(n + 1);
+        for i in 0..n {
+            let dst = (i % 32) as u32;
+            let src1 = ((i + 1) % 32) as u32;
+            let src0 = 256 + ((i + 2) % 32) as u32; // VGPR
+            let w = match i % 3 {
+                0 => (0x03 << 25) | (dst << 17) | (src1 << 9) | src0, // v_add_f32
+                1 => (0x07 << 25) | (dst << 17) | (src1 << 9) | src0, // v_mul_f32
+                _ => (0x3F << 25) | (dst << 17) | (0x06 << 9) | src0, // v_cvt_f32_u32 (VOP1)
+            };
+            words.push(w);
+        }
+        words.push(0xBF81_0000); // s_endpgm
+        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+
+        let iters = 200usize;
+        let t0 = Instant::now();
+        let mut count = 0usize;
+        for _ in 0..iters {
+            let p = crate::ir::build(&code, false, 64).expect("ir::build");
+            count += p.blocks[0].insts.len();
+        }
+        let dt = t0.elapsed();
+        std::hint::black_box(count);
+        eprintln!(
+            "gfx10::decode + ir::build ({iters} x {n} insts): {:.2} ms ({:.2} us/shader)",
+            dt.as_secs_f64() * 1e3,
+            dt.as_secs_f64() * 1e6 / iters as f64,
+        );
     }
 }
