@@ -22,7 +22,7 @@ This is an independent community project. You supply your own copy of the game a
 | [Wizardslop](https://github.com/wizard369op/wizardslop) | Named upscaler scale settings. |
 | [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | Opt-in debug logging in release builds. |
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming, input support, and GPU fixes carried through the upstream ports. |
-| [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | Opt-in frame timing and RX 7900 XTX benchmarks that informed the pipeline warmup work. |
+| [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | Opt-in frame timing, empty-command-list skipping, and RX 7900 XTX benchmarks that informed the pipeline warmup work. |
 | [ReVictory](https://github.com/ReTerryDavis/ReVIctory) | A separate renderer and title-function implementations used as references when comparing fixes. |
 | GIMZZY 2.0.0 source snapshot | Reclaiming idle persistent descriptor tables. The snapshot also helped identify shader, copy scheduling, and allocator fixes. |
 
@@ -34,7 +34,7 @@ See the [changelog](CHANGELOG.md) for what landed. The commit history records th
 
 ### Source review checkpoints
 
-Checked on 2026-12-06. The latest performance pass started at `27372d2`.
+Checked on 2026-12-07. The latest performance pass started at `27372d2`, with targeted performance cherry-picks and ports added on 2026-12-07.
 These tips record history and patch triage. The changelog and commit history identify the patches
 reviewed in full and imported. For the next check, verify each saved tip is an ancestor of the new
 tip and review `<saved-tip>..<new-tip>`. If a branch was rewritten, compare from the merge base
@@ -44,6 +44,8 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
 | [CNF](https://github.com/gamingwithhomie/larp) | `main` · `56e8ad001364c9a73f36d90db61b56c558f78ed6` | Imported descriptor-slot queue and write-watch optimizations. The other new commits cover documentation and a DualSense follow-up that depends on #1525. Integer image loads and descriptor-join lowering still need separate translation and gameplay checks. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| CNF [#1686](https://github.com/gamingwithhomie/larp/pull/1686) | PR head · `b9e23f8c0798861ee2ec6a4923b2a5fa5bb6318d` | Imported root-signature caching and zero-copy DXIL borrowing (`ecf0a4b` and `b9e23f8`), scoping the cache to `Host` and borrowing slices safely. |
+| CNF [#1481](https://github.com/gamingwithhomie/larp/pull/1481) | PR head · `a1b91781a798b3f721771cb6d3a65c3e5ec6149b` | Imported heap-span byte counting moved into the debug growth log. |
 | CNF [#1557](https://github.com/gamingwithhomie/larp/pull/1557) | PR head · `d4d8f95530fbd018840423d60d3b000d5c7463f0` | Imported both fixed-function state commits, including the state replay tests. |
 | CNF | `amd-test` · `e23da0ae27cf804464fc89789bd8dec8e0ba6374` | Includes the 1.2.0 shader batch and merges checked `main` changes. The custom-resolution HDR fix came from this branch. |
 | CNF | `amd-v1.1.8` · `0e95de67d2aa098af19407dfe497feca6faa9311` | Older AMD test line. Its unique candidates were compared with the newer AMD branch. |
@@ -52,6 +54,7 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `f91072afbff8a15bcbf6afbe1a7bbb3a974ca6e6` | Imported AVX2 shadow diffs. The merge base is `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. Anti-Lag 2, the FidelityFX swap-chain integration, and the shader-cache epoch changes need separate validation. |
 | larp-amd [#134](https://github.com/iceboerg00/larp-amd/pull/134) | PR head · `ed302c0b1b93ae2aefbede1cd1b90759e4893f3c` | Imported independent read handles for DirectStorage workers. |
 | larp-amd [#218](https://github.com/iceboerg00/larp-amd/pull/218) | PR head · `da08edca9200b7bb1b65a0704b0fb38208c35d21` | Imported frame pacing, the plain-present relay, and DPI-aware swap-chain sizing. The port waits on the new queue before releasing or replacing the swap chain. |
+| larp-amd [#248](https://github.com/iceboerg00/larp-amd/pull/248) | PR head · `097d39fd277f47691262403d2b08abc91f74119c` | Imported the thread-priority portion for recording and frame threads (`LARP_RECORD_PRIORITY`). Excluded `RUST_FRAME_TIMES` (`LARP_FRAMETIMES` is already present), experimental `RUST_HEAP_DEDUP`, and external profiler scripts. |
 | larp-amd | `stable` · `257438a34edbef2b6a0c63a2598267046389c38b` | Primarily the older RX 6000 release line. |
 | larp-amd | `strides-keep` · `b5eeab8b3198706b25be1edc5fe3827eca0c4586` | The shared stride, indirect-draw, and one-time pipeline fixes are already here. Later shader experiments target RX 6000. |
 | [Wizardslop](https://github.com/wizard369op/wizardslop) | `main` · `d8a5718077af189fd22857708c038686944a33a5` | Version 0.3.5 restores a three-quarter CPU share by default after 0.3.4 slowed warmup on 16–24 GB systems. This fork already uses the three-quarter share. |
@@ -72,7 +75,8 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | [ReTerryDavis/ReVIctory](https://github.com/ReTerryDavis/ReVIctory) | `main` · `e19b15b866a476bb5b0eddb08628ed3f5afb4df3` | New RT and pipeline work uses a separate renderer. This fork already scopes the native pipeline cache by adapter and driver. |
 | ReTerryDavis/ReVIctory | `optimization-testing` · `30f351de58f5922bde62506d169b1ce16e09886e` | Older experimental branch ending in a DXGI VRAM reservation change. |
 | [VGLALALA/ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` · `26038e3e98452ad187ed9776e088323977159613` | Uses Larp after PR #89. The merge base is `84f8870567ffd35786fa5c2be8229faf91a6f771`. New changes include launcher fixes, save import, and empty-list skipping. |
-| ReVictory-RDNA3 | `perf-skip-empty-lists` · `5f4ccf7e5371e10a688b8889bb5c5d57ee3ccaf6` | Empty-list skipping improved average FPS by 6.5% in the donor's RX 7900 XTX route. A port needs to retain barrier-only lists from this fork's legacy resource-barrier path. [Donor measurements](https://github.com/VGLALALA/ReVictory-RDNA3/blob/f4643bdcb1ff6e88389c09ef003e5531eca26187/docs/bench-2026-12-06.md) |
+| ReVictory-RDNA3 | `perf-skip-empty-lists` · `5f4ccf7e5371e10a688b8889bb5c5d57ee3ccaf6` | Empty-list skipping (`f4643bd`) improved average FPS by 6.5% in the donor's RX 7900 XTX route; ported together with the legacy `ResourceBarrier` safeguard from #102 and a `LARP_GPU_TIMING` guard. [Donor measurements](https://github.com/VGLALALA/ReVictory-RDNA3/blob/f4643bdcb1ff6e88389c09ef003e5531eca26187/docs/bench-2026-12-06.md) |
+| ReVictory-RDNA3 [#102](https://github.com/VGLALALA/ReVictory-RDNA3/pull/102) | PR head · `b33294372806af9a65035d7d0fa01bd4f4f2a350` | Imported the legacy `ResourceBarrier` `must_run` safeguard for empty-command-list skipping; left out the donor's launcher, overlay, cheat, and bench changes. |
 | VGLALALA/ReVictory-RDNA3 | `launcher-settings` · `63bb1c938e1e38a1dcd301c47b654e82ea37cf1f` | Launcher and overlay changes are included in the checked main branch. |
 | [cool_fox GTA HUB](https://git.gtahub.st/mangfufu/cool_fox) | `main` · `f4b48ad766ddbec1a1867022cd42f7645b0dd55e` | The GitHub original was inaccessible. This copy contains the d16 shader source later adapted to Larp and earlier work on GPU residency under low commit. |
 | [larp-LessStutter](https://github.com/KingDemion/larp-LessStutter) | `main` · `f24cbfc9edcf2b7449b8505ca6f7c6582ac28b3d` | Shares CNF's snapshot pool cap. The synchronous present switch targets flicker. |
@@ -82,6 +86,13 @@ selected topics. Check deferred candidates and newly opened PRs separately.
 | XCL | Git checkpoint unavailable | Behavioral reference. Both the original and successor GitHub repositories were inaccessible. |
 
 ### Recent imports
+
+- Pipeline creation caches serialized D3D12 root signatures per `Host` and borrows translated DXIL
+  slices without copying. Heap-view passes defer byte summation into the debug log check.
+  Recording and frame threads default to highest priority (`LARP_RECORD_PRIORITY=off` disables),
+  and empty host command lists are skipped (`LARP_SKIP_EMPTY_LISTS=0` disables) while retaining
+  barrier-only and query lists.
+  [CNF #1686](https://github.com/gamingwithhomie/larp/pull/1686) · [CNF #1481](https://github.com/gamingwithhomie/larp/pull/1481) · [larp-amd #248](https://github.com/iceboerg00/larp-amd/pull/248) · [ReVictory-RDNA3 `f4643bd`](https://github.com/VGLALALA/ReVictory-RDNA3/commit/f4643bdcb1ff6e88389c09ef003e5531eca26187) · [Barrier fix #102](https://github.com/VGLALALA/ReVictory-RDNA3/pull/102)
 
 - The descriptor-slot queue skips previously stamped entries. Write-watch lookups use sorted
   ranges and view guards skip clean blocks without copying them.
@@ -196,7 +207,11 @@ The maintainer's Jason house test recorded **+8 FPS** on the reference RX 7800 X
 to [`b43ac65`](https://github.com/joojoooo/larp-slopsoup/commit/b43ac654ab32cb26ef37f595fb4fd463837837ec).
 
 - AMD shader register-pressure and BVH builder fixes, faster GPU copy scheduling, and D3D12 buffer synchronization.
-- Less CPU work for mip detiling, stencil copies, and depth-plane passes.
+- Less CPU work for mip detiling, stencil copies, and depth-plane passes, plus root-signature
+  caching, zero-copy DXIL borrowing, and skipping empty host command lists (`LARP_SKIP_EMPTY_LISTS=0`
+  disables).
+- Recording and layer frame threads run at highest priority by default (`LARP_RECORD_PRIORITY=off`
+  disables) to keep the render recording chain from stalling behind task workers.
 - Idle descriptor-table allocations are reclaimed. Native Windows pipeline caches are scoped to the adapter, driver, and PIX mode.
 - Warm starts retain graphics pipelines requested by earlier draws while Windows commit headroom
   permits. Startup decodes cached pipeline recipes one at a time.

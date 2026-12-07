@@ -29,6 +29,20 @@ credited in the [README](README.md#recent-imports).
 
 ### Changed
 
+- Pipeline creation caches serialized D3D12 root signatures per `Host` and borrows translated DXIL
+  slices without copying, keeping cache keys and COM lifetimes scoped to the device.
+  [CNF #1686](https://github.com/gamingwithhomie/larp/pull/1686)
+- Heap-view passes compute total span bytes only when emitting the growth debug log, skipping an
+  unconditional span scan. [CNF #1481](https://github.com/gamingwithhomie/larp/pull/1481)
+- Title recording threads (console processors 8–12) and layer frame threads run at
+  `THREAD_PRIORITY_HIGHEST` by default, even on homogeneous-core CPUs such as the Ryzen 7 7800X3D.
+  Set `LARP_RECORD_PRIORITY=off` to leave thread priorities unchanged.
+  [larp-amd #248](https://github.com/iceboerg00/larp-amd/pull/248)
+- Untouched host command lists with no ordering or counting commands (global barriers, legacy
+  `ResourceBarrier` calls, or occlusion queries) are omitted from `ExecuteCommandLists`
+  (`LARP_SKIP_EMPTY_LISTS=0` disables), while staying active under `LARP_CARD_TIMES`, Tracy
+  cardzones, and `LARP_GPU_TIMING`.
+  [ReVictory-RDNA3 `f4643bd`](https://github.com/VGLALALA/ReVictory-RDNA3/commit/f4643bdcb1ff6e88389c09ef003e5531eca26187) · [Barrier fix #102](https://github.com/VGLALALA/ReVictory-RDNA3/pull/102)
 - Descriptor-slot retirement advances a queue cursor as entries receive their GPU stamps,
   reducing repeated scans under the queue lock. [CNF #1576](https://github.com/gamingwithhomie/larp/pull/1576)
 - Write-watch lookups binary-search the merged page ranges. View guards allocate only for
@@ -139,6 +153,18 @@ credited in the [README](README.md#recent-imports).
 
 ### Notes
 
+- The 2026-12-07 performance import brings in CNF #1686 (`ecf0a4b`, `b9e23f8`), CNF #1481
+  (`a1b9178`), the thread-priority portion of larp-amd #248 (`097d39f`, excluding `RUST_FRAME_TIMES`
+  and `RUST_HEAP_DEDUP`), and ReVictory-RDNA3's empty-command-list skipping (`f4643bd`) with the
+  legacy `ResourceBarrier` `must_run` safeguard from #102 (`b332943`) and a `LARP_GPU_TIMING` guard.
+  The golden root-signature serialization test probes whether the host's `d3d12.dll` accepts SM 6.6
+  direct-heap flags in unconfigured test binaries, validating parameters, ranges, samplers, and IA
+  flags bit-for-bit on Windows 10 inbox `d3d12.dll` as well. The Windows x64 release build (Rust
+  1.98.1, DXC 1.10.2611.19), diagnostics check, 85 replacement `.dxil` outputs with 69 matching
+  sidecars, and 226 default workspace unit tests pass (with 26 ignored hardware, controller,
+  external-file, DXC, and benchmark tests skipped). Existing shader, pipeline, image, and
+  DirectStorage caches remain compatible and can be kept; gameplay FPS and frame-time verification
+  on the RX 7800 XT / 7800X3D remain pending.
 - The graphics and stability follow-up passed the Windows x64 release build and 102 default
   tests, including SDR and HDR10 plane selection. DXV accepted all 85 replacement shaders.
   Five shadow replacements changed, and all 69 sidecars matched source. Page-boundary
@@ -156,8 +182,9 @@ credited in the [README](README.md#recent-imports).
   source fingerprint changes, which can trigger fresh translation and pipeline compilation
   during the first launch.
 - The GFX10 port retains the existing instruction traversal and far-jump handling. ReVictory-RDNA3's
-  empty-list optimization remains deferred because the legacy buffer barrier can record a D3D12
-  synchronization command by itself. [Legacy barrier](crates/larp-gpu/src/list.rs#L974) · [Donor patch and benchmark](https://github.com/VGLALALA/ReVictory-RDNA3/commit/f4643bdcb1ff6e88389c09ef003e5531eca26187)
+  empty-list optimization was deferred in that earlier import because the legacy buffer barrier can
+  record a D3D12 synchronization command by itself; the 2026-12-07 performance import later added
+  it with the `must_run` safeguard. [Legacy barrier](crates/larp-gpu/src/list.rs#L976-L1001) · [Donor patch and benchmark](https://github.com/VGLALALA/ReVictory-RDNA3/commit/f4643bdcb1ff6e88389c09ef003e5531eca26187)
 - The Windows x64 release build passed with Rust 1.98.1 and Microsoft DXC 1.10.2611.19.
   Verified 85 compiled replacements and 69 matching sidecars. The GPU, HLE, and shader
   suites passed 88 default tests. The RX 7800 XT passed the four typed-buffer dispatch tests,
