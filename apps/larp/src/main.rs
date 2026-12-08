@@ -7,6 +7,7 @@ mod advisor;
 mod agility;
 mod census;
 mod copyback;
+mod dpi;
 mod heap_events;
 mod hooks;
 mod inspect;
@@ -190,6 +191,7 @@ enum Console {
 
 fn main() -> Result<()> {
     larp_core::logging::init();
+    dpi::declare();
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::parse();

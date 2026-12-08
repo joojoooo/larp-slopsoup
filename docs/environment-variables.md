@@ -37,6 +37,7 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 | Variable | Values | Default | Description |
 |---|---|---|---|
 | `LARP_DISPLAY_MODE` | `windowed`, `borderless`, `fullscreen` | `windowed` | Enters borderless fullscreen at startup for `borderless` or `fullscreen`. |
+| `LARP_DPI_SCALED` | any switch word | unset (off) | Leaves `larp` DPI-unaware, with windows stretched by Windows display scaling. By default `larp` declares per-monitor DPI awareness v2 at startup so window sizes and cursor coordinates are in physical pixels. |
 | `LARP_WINDOW_SIZED` | `0`, `1` | `1` | Sizes swap-chain buffers from the client area in physical pixels, up to the largest game plane. Set to `0` to always use the largest game plane. |
 | `LARP_PRESENT_QUEUE` | `0`, `1` | `1` | Uses a dedicated high-priority D3D12 queue for presentation when available. Set to `0` to present on the graphics queue. |
 | `LARP_DARK_TITLE` | `auto`, `1`, `0` | `auto` | Applies Windows 10/11 dark title bar (`auto` follows system theme). |
