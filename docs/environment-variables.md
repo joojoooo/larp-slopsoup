@@ -44,6 +44,8 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 | `LARP_HDR` | `0`, `1` | `0` | Enables native HDR10 (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`) when Windows HDR is on. |
 | `LARP_HDR_MAX_NITS` | `200..10000` | EDID | Overrides display peak luminance reported to the title in HDR10 mode. |
 | `LARP_HDR_PAPER_WHITE` | `80..500` | `150` | SDR HUD / UI brightness in nits when `LARP_HDR=1`. |
+| `LARP_FRAME_GENERATOR` | `dlss`, `fsr`, `mvfg` (or `1`, `2`, `3`) | DLSS where available, else FSR | Overrides the F10 generator choice. MVFG supports 2x through 4x using motion vectors at render resolution. |
+| `LARP_FRAME_GENERATION` | `off`, `2x`, `3x`, `4x` | off | Overrides the F10 frame generation multiplier. The selected generator caps the multiplier at what it can produce. |
 | `LARP_MFG_UNLOCKER` | `0`, `1` | `0` | Loads `winmm.dll` from `mfg\` before D3D12/NGX init to unlock DLSS Frame Gen on RTX 30-series GPUs. |
 | `LARP_MFG_UNLOCKER_DLL` | `<path>` | unset | Explicit path to MFGUnlocker `winmm.dll`. |
 

@@ -84,6 +84,9 @@ branch, compare from the merge base and check for equivalent patches already her
 
 ### Recent imports
 
+- **F10 → Picture → Frame generator → MVFG** enables Larp's motion-vector frame generator.
+  Keep FSR as the upscaler and set **Frame generation → 2x** to compare it with FSR frame
+  generation. MVFG supports up to 4x and the menu saves the generator choice.
 - Sousa's texture worker precreates host mip textures before submission with a bounded queue and
   retries on the submit thread if allocation fails. In the donor's trace, p99 mip recording fell
   from 4.26 ms to 3.27 ms. Loaded textures can also detile off the placing thread within a RAM and

@@ -8,6 +8,11 @@ credited in the [README](README.md#recent-imports).
 
 ### 2026-12-08 RDNA 3 update
 
+- Added opt-in MVFG in **F10 → Picture → Frame generator**. It uses depth and motion vectors at
+  render resolution and supports 2x through 4x. The port uses the existing HUD capture and restores
+  the HUD on generated frames where the output format supports it. An explicit selection takes
+  effect live and is saved with the title settings.
+  [Upstream implementation](https://github.com/larpcity/larp/pull/98)
 - Precreate host mip textures on a worker with a bounded queue and retry failed allocations when
   recording their uploads. Sousa's donor trace measured p99 mip recording at 3.27 ms, down from
   4.26 ms. [Sousa `906f87b`](https://github.com/SousaTrashBin/larp/commit/906f87b2c95aeb704d8a33ddf503c2cef9c2256e)
