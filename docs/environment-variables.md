@@ -41,6 +41,9 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 | `LARP_WINDOW_SIZED` | `0`, `1` | `1` | Sizes swap-chain buffers from the client area in physical pixels, up to the largest game plane. Set to `0` to always use the largest game plane. |
 | `LARP_PRESENT_QUEUE` | `0`, `1` | `1` | Uses a dedicated high-priority D3D12 queue for presentation when available. Set to `0` to present on the graphics queue. |
 | `LARP_DARK_TITLE` | `auto`, `1`, `0` | `auto` | Applies Windows 10/11 dark title bar (`auto` follows system theme). |
+| `LARP_SKIP_INTRO` | `0`, `1` | `0` | Skips the intro movie at start (the 3840x2160, 450-frame first movie), straight to the menu. No later movie is skipped. |
+| `LARP_SKIP_BINK` | `0`, `1`, `all` | `0` | Skips Bink movies: `1` those that play once (logos, intros), `all` the looping ones too (menu backgrounds, which then stay dark). Movies looked up by `GetProcAddress` are not wrapped. |
+| `LARP_SOUND_THREADS` | `0` to disable | on | Runs the XMA decoder (at `THREAD_PRIORITY_TIME_CRITICAL` unless `LARP_XMA_PRIORITY` is set), mixer, APU, and pacing threads in Windows' `Pro Audio` MMCSS class to prevent audio crackle under high CPU load. |
 | `LARP_EXPOSURE` | `-2.0` .. `+2.0` | `0.0` | Live brightness offset in EV (also adjustable live in the `F10` menu). |
 | `LARP_HDR` | `0`, `1` | `0` | Enables native HDR10 (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`) when Windows HDR is on. |
 | `LARP_HDR_MAX_NITS` | `200..10000` | EDID | Overrides display peak luminance reported to the title in HDR10 mode. |
