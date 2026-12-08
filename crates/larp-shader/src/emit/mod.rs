@@ -124,7 +124,10 @@ use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
-pub use lower::{bvh_fences_enabled, heap_first_lane_enabled, host_uses_wave32, set_host_amd, set_host_max_wave};
+pub use lower::{
+    bvh_fences_enabled, heap_first_lane_enabled, host_native16, host_uses_wave32, set_host_amd,
+    set_host_max_wave, set_host_native16,
+};
 pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
 pub use shader::{
@@ -253,6 +256,7 @@ pub fn join_edges() -> bool {
 ///   over the blocks above it.
 ///   128 loop-invariant code motion: work a loop cannot change is done
 ///   above it, once, instead of once per pass through it.
+///   1024 native SM 6.2 16-bit float ops where the host supports them.
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).

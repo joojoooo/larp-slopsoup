@@ -90,6 +90,7 @@ pub(crate) struct Ty(u32);
 enum TypeDef {
     Void,
     Int(u32),
+    Half,
     Float,
     Double,
     /// Pointee and address space.
@@ -123,6 +124,7 @@ struct Global {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Const {
     Int(i64),
+    Half(u16),
     Float(u32),
     Undef,
     Aggregate(Vec<u32>),
@@ -169,6 +171,8 @@ pub(crate) enum Cast {
     FpToSi = 4,
     UiToFp = 5,
     SiToFp = 6,
+    FpTrunc = 7,
+    FpExt = 8,
     Bitcast = 11,
 }
 
@@ -344,6 +348,9 @@ impl Module {
         }
         self.ty(TypeDef::Int(bits))
     }
+    pub fn half(&mut self) -> Ty {
+        self.ty(TypeDef::Half)
+    }
     pub fn float(&mut self) -> Ty {
         if let Some(t) = self.ty_f32 {
             return t;
@@ -391,6 +398,10 @@ impl Module {
         let t = self.int(32);
         self.int_const(t, i64::from(v as i32))
     }
+    pub fn i16(&mut self, v: u16) -> V {
+        let t = self.int(16);
+        self.int_const(t, i64::from(v as i16))
+    }
     pub fn i8(&mut self, v: u8) -> V {
         let t = self.int(8);
         self.int_const(t, i64::from(v as i8))
@@ -398,6 +409,10 @@ impl Module {
     pub fn bool(&mut self, v: bool) -> V {
         let t = self.int(1);
         self.int_const(t, -i64::from(v))
+    }
+    pub fn f16(&mut self, bits: u16) -> V {
+        let t = self.half();
+        self.constant(t, Const::Half(bits))
     }
     pub fn f32(&mut self, bits: u32) -> V {
         let t = self.float();
@@ -450,6 +465,41 @@ impl Module {
             let mask = if store { self.int_value(*args.last()?) } else { None };
             Some((name, props, mask))
         })
+    }
+
+    /// True if `v` is a constant `half` other than `+0.0` or `-0.0`.
+    pub fn half_nonzero_k(&self, v: V) -> bool {
+        match v {
+            V::Const(idx) => matches!(
+                self.consts.get(idx as usize),
+                Some((_, Const::Half(bits))) if bits & 0x7FFF != 0
+            ),
+            _ => false,
+        }
+    }
+
+    /// The value of `v` if it is an integer constant or a sum of them (32
+    /// bits, wrapping), looked through at most 8 adds deep.
+    pub fn int_sum(&self, v: V) -> Option<u32> {
+        fn sum(m: &Module, v: V, depth: u32) -> Option<u32> {
+            match m.add_operands(v) {
+                Some(_) if depth == 0 => None,
+                Some((a, b)) => Some(sum(m, a, depth - 1)?.wrapping_add(sum(m, b, depth - 1)?)),
+                None => m.int_value(v).map(|x| x as u32),
+            }
+        }
+        sum(self, v, 8)
+    }
+
+    /// The operands of `v` if it is an integer add (`a + b`).
+    pub fn add_operands(&self, v: V) -> Option<(V, V)> {
+        match v {
+            V::Inst(i) => match self.insts[i as usize].op {
+                Op::Bin(Bin::Add, a, b) => Some((a, b)),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// Gives constant `old` the content of `new` (both stay valid).
@@ -655,6 +705,22 @@ impl Module {
     /// How `block` ends, once it does.
     pub fn term(&self, block: usize) -> Option<Term> {
         self.blocks[block].term
+    }
+
+    #[cfg(test)]
+    pub(crate) fn block_calls(&self) -> Vec<Vec<String>> {
+        self.blocks
+            .iter()
+            .map(|b| {
+                b.body
+                    .iter()
+                    .filter_map(|&id| match &self.insts[id as usize].op {
+                        Op::Call(f, _) => Some(self.funcs[*f as usize].name.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     pub fn md_str(&mut self, s: &str) -> Md {
@@ -1007,6 +1073,7 @@ impl Module {
         for t in &self.types {
             match t {
                 TypeDef::Void => w.record(2, &[]),
+                TypeDef::Half => w.record(10, &[]),
                 TypeDef::Float => w.record(3, &[]),
                 TypeDef::Double => w.record(4, &[]),
                 TypeDef::Int(b) => w.record(7, &[u64::from(*b)]),
@@ -1100,6 +1167,7 @@ impl Module {
             match c {
                 Const::Undef => w.record(3, &[]),
                 Const::Int(v) => w.record(4, &[signed(*v)]),
+                Const::Half(bits) => w.record(6, &[u64::from(*bits)]),
                 Const::Float(bits) => w.record(6, &[u64::from(*bits)]),
                 Const::Aggregate(ids) => {
                     r.clear();
@@ -1645,5 +1713,43 @@ mod edge_tests {
         assert!(matches!(m.blocks[j].term, Some(Term::CondBr(_, t, f)) if t == e3 && f == k));
         assert!(matches!(m.blocks[e3].term, Some(Term::Br(t)) if t == k));
         let _ = m.write();
+    }
+}
+
+#[cfg(test)]
+impl Module {
+    /// Evaluates a straight-line SSA `i1` expression emitted in tests (covering constants,
+    /// bitcasts, bitwise `And`, `OLE`/`IULT` compares, and `dx.op.binary.f32` `FMax`).
+    pub(crate) fn eval_i1(&self, value: V) -> bool {
+        fn eval_u32(m: &Module, v: V) -> u32 {
+            match v {
+                V::Const(i) => match m.consts[i as usize].1 {
+                    Const::Int(x) => x as u32,
+                    Const::Float(bits) => bits,
+                    ref other => panic!("eval_i1: unexpected constant {other:?}"),
+                },
+                V::Inst(i) => match &m.insts[i as usize].op {
+                    Op::Cast(Cast::Bitcast, inner) => eval_u32(m, *inner),
+                    Op::Bin(Bin::And, a, b) => eval_u32(m, *a) & eval_u32(m, *b),
+                    Op::Cmp(p, a, b) => {
+                        let (lhs, rhs) = (eval_u32(m, *a), eval_u32(m, *b));
+                        let ok = match *p {
+                            pred::IULT => lhs < rhs,
+                            pred::OLE => f32::from_bits(lhs) <= f32::from_bits(rhs),
+                            other => panic!("eval_i1: unexpected predicate {other}"),
+                        };
+                        u32::from(ok)
+                    }
+                    Op::Call(f, args) if m.funcs[*f as usize].name == "dx.op.binary.f32" => {
+                        assert_eq!(m.int_value(args[0]), Some(35), "eval_i1: unexpected binary opcode");
+                        let (a, b) = (f32::from_bits(eval_u32(m, args[1])), f32::from_bits(eval_u32(m, args[2])));
+                        a.max(b).to_bits()
+                    }
+                    other => panic!("eval_i1: unexpected op {other:?}"),
+                },
+                other => panic!("eval_i1: unexpected value {other:?}"),
+            }
+        }
+        (eval_u32(self, value) & 1) != 0
     }
 }
