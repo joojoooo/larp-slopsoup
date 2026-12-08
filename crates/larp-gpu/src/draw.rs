@@ -1682,6 +1682,18 @@ struct Picked {
     entry: Option<u32>,
 }
 
+impl Picked {
+    fn same(&self, other: &Self) -> bool {
+        self.watch == other.watch && self.entry == other.entry && match (&self.copy, &other.copy) {
+            (None, None) => true,
+            (Some((a, a_from, a_to)), Some((b, b_from, b_to))) => {
+                std::sync::Arc::ptr_eq(a, b) && (a_from, a_to) == (b_from, b_to)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// The pass's slots of one host heap, with what names the ones to look at
 /// again: a release by the entry of the view it ends, a change of host
 /// copies by the memory it is told for.
@@ -1708,6 +1720,17 @@ struct Picks {
     spans: crate::host::FastMap<usize, Span>,
     /// The slots whose view reads a copy.
     views: u32,
+    /// The held and refreshed copies, rebuilt only when a span changes.
+    published: Option<PublishedSpans>,
+    spans_dirty: bool,
+}
+
+type CopySpan = (std::sync::Arc<crate::shadow::Shadow>, u64, u64);
+
+#[derive(Clone)]
+struct PublishedSpans {
+    owned: std::sync::Arc<crate::host::OwnedBatch>,
+    unowned: std::sync::Arc<[CopySpan]>,
 }
 
 /// The views of [`Picks`]' slots that read one host copy: where they begin
@@ -1717,6 +1740,12 @@ struct Span {
     shadow: std::sync::Arc<crate::shadow::Shadow>,
     from: std::collections::BTreeMap<u64, u32>,
     to: std::collections::BTreeMap<u64, u32>,
+}
+
+impl Span {
+    fn outer(&self) -> Option<(u64, u64)> {
+        Some((*self.from.keys().next()?, *self.to.keys().next_back()?))
+    }
 }
 
 /// Per host view heap: what each slot's buffer view reads, kept from pass to
@@ -1755,6 +1784,7 @@ impl Picks {
         if let Some((shadow, from, to)) = &was.copy {
             let key = std::sync::Arc::as_ptr(shadow) as usize;
             if let Some(span) = self.spans.get_mut(&key) {
+                let outer = span.outer();
                 for (ends, at) in [(&mut span.from, from), (&mut span.to, to)] {
                     if let Some(n) = ends.get_mut(at) {
                         *n -= 1;
@@ -1765,6 +1795,9 @@ impl Picks {
                 }
                 if span.from.is_empty() {
                     self.spans.remove(&key);
+                    self.spans_dirty = true;
+                } else if span.outer() != outer {
+                    self.spans_dirty = true;
                 }
                 self.views -= 1;
             }
@@ -1788,12 +1821,45 @@ impl Picks {
                 from: Default::default(),
                 to: Default::default(),
             });
+            let outer = span.outer();
             *span.from.entry(*from).or_default() += 1;
             *span.to.entry(*to).or_default() += 1;
+            if span.outer() != outer {
+                self.spans_dirty = true;
+            }
             self.views += 1;
         }
         self.by_watch.entry(picked.watch).or_default().insert(slot);
         self.slots.insert(slot, picked);
+    }
+
+    fn update(&mut self, slot: u32, now: Option<Picked>) {
+        match (self.slots.get(&slot), &now) {
+            (None, None) => return,
+            (Some(was), Some(now)) if was.same(now) => return,
+            _ => {}
+        }
+        self.take(slot);
+        if let Some(now) = now {
+            self.put(slot, now);
+        }
+    }
+
+    fn publish(&mut self) -> PublishedSpans {
+        if self.spans_dirty || self.published.is_none() {
+            let (owned, unowned): (Vec<_>, Vec<_>) = self.spans.values()
+                .filter_map(|span| {
+                    let (from, to) = span.outer()?;
+                    Some((span.shadow.clone(), from, to))
+                })
+                .partition(|(shadow, _, _)| shadow.only_held());
+            self.published = Some(PublishedSpans {
+                owned: crate::host::OwnedBatch::new(owned),
+                unowned: unowned.into(),
+            });
+            self.spans_dirty = false;
+        }
+        self.published.clone().expect("published above")
     }
 
     /// What a look at a slot no event named found changed, as an index of
@@ -1811,6 +1877,29 @@ impl Picks {
             (Some(a), Some(b)) if (a.1, a.2) != (b.1, b.2) => Some(4),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod published_spans_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn an_equivalent_slot_keeps_the_published_batch() {
+        let mut picks = Picks::default();
+        let picked = || Picked { copy: None, watch: (0x1000, 0x2000), entry: Some(3) };
+        picks.update(7, Some(picked()));
+        let first = picks.publish();
+        picks.update(7, Some(picked()));
+        let again = picks.publish();
+        assert!(Arc::ptr_eq(&first.owned, &again.owned));
+        assert!(Arc::ptr_eq(&first.unowned, &again.unowned));
+        assert!(picks.by_entry.contains(&(3, 7)));
+        assert!(picks.by_watch[&(0x1000, 0x2000)].contains(&7));
+
+        picks.update(7, None);
+        assert!(picks.slots.is_empty() && picks.by_entry.is_empty() && picks.by_watch.is_empty());
     }
 }
 
@@ -3828,7 +3917,6 @@ impl State {
         static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let mut alive = !GONE.load(Ordering::Relaxed) && crate::descriptor::host::device_removed().is_none();
         for (n, &index) in slots.iter().enumerate() {
-            let _before = picks.take(index);
             // For a slot of the sweep's share: whether the title wrote it
             // since the pass began, and the counts now. Taken before the
             // look, which may make a copy itself.
@@ -3871,20 +3959,20 @@ impl State {
             };
             #[cfg(feature = "diagnostics")]
             if let Some((written, seq_then, ended_then)) = swept
-                && let before = &_before
-                && let Some(what) = Picks::unheard(before.as_ref(), view.is_some(), now.as_ref())
+                && let before = picks.slots.get(&index)
+                && let Some(what) = Picks::unheard(before, view.is_some(), now.as_ref())
                 && !written
             {
                 // Named since the pass began, for the next pass: by a
                 // change of the copies of its memory, or by a release that
                 // ended its view. (A log that lost some counts as naming.)
-                let watches = [before.as_ref().map(|p| p.watch), now.as_ref().map(|p| p.watch)];
+                let watches = [before.map(|p| p.watch), now.as_ref().map(|p| p.watch)];
                 let changed = crate::descriptor::stage::changes_in(seq, seq_then).is_none_or(|told| {
                     let told = joined(told);
                     watches.iter().flatten().any(|watch| meets(&told, *watch))
                 });
                 let released = crate::descriptor::ended_in(ended, ended_then).is_none_or(|gone| {
-                    before.as_ref().and_then(|p| p.entry).is_some_and(|entry| gone.contains(&entry))
+                    before.and_then(|p| p.entry).is_some_and(|entry| gone.contains(&entry))
                 });
                 if !changed && !released {
                     HEAP_SWEEP_FOUND[what].fetch_add(1, Ordering::Relaxed);
@@ -3902,8 +3990,8 @@ impl State {
                         tracing::warn!(
                             slot = index,
                             found = WHAT[what],
-                            watched = ?before.as_ref().map(|p| format!("{:#x}..{:#x}", p.watch.0, p.watch.1)),
-                            entry = ?before.as_ref().and_then(|p| p.entry),
+                            watched = ?before.map(|p| format!("{:#x}..{:#x}", p.watch.0, p.watch.1)),
+                            entry = ?before.and_then(|p| p.entry),
                             view = %text,
                             "buffer views picked by index: the sweep found a slot changed that no event had named (the \
                              first 32 are said)"
@@ -3911,18 +3999,14 @@ impl State {
                     }
                 }
             }
-            if let Some(now) = now {
-                picks.put(index, now);
-            }
+            picks.update(index, now);
         }
         // Per host copy, the span its picked views cover ([`Picks`]' own).
         let views = picks.views;
-        let spans: Vec<(std::sync::Arc<crate::shadow::Shadow>, u64, u64)> = picks
-            .spans
-            .values()
-            .filter_map(|span| Some((span.shadow.clone(), *span.from.keys().next()?, *span.to.keys().next_back()?)))
-            .collect();
+        let published = picks.publish();
         drop(kept);
+        list.hold_owned_batch(&published.owned, Who::HeapViews);
+        let spans = &published.unowned;
         // Memory that is not write-watched is copied whole by every refresh.
         // It was once refreshed only every 120 frames (unmapped pages read
         // one by one cost 14 GB a frame in one run, before they were
@@ -3930,27 +4014,31 @@ impl State {
         // the garbage ended runs (the card stopped answering 14-90 frames
         // into the opening cutscene; with every frame it ran on). The pass
         // costs some 30 ms a frame this way.
-        static WHOLE: std::sync::Mutex<Option<crate::host::FastMap<usize, u64>>> = std::sync::Mutex::new(None);
-        let mut whole = WHOLE.lock().unwrap_or_else(|e| e.into_inner());
-        let whole = whole.get_or_insert_with(Default::default);
-        for (shadow, from, to) in &spans {
-            if shadow.unwatched() {
-                // By the copy's number: a copy made where one let go was
-                // (`shadow::let_go_idle`) has never been refreshed.
-                let key = shadow.id() as usize;
-                // At most one whole refresh of it a frame.
-                const EVERY: u64 = 1;
-                match whole.get(&key) {
-                    Some(&last) if frame < last + EVERY => continue,
-                    _ => {
-                        whole.insert(key, frame);
-                    }
-                }
+        if !spans.is_empty() {
+            static WHOLE: std::sync::Mutex<Option<crate::host::FastMap<usize, (u64, u64, u64)>>> =
+                std::sync::Mutex::new(None);
+            let mut whole = WHOLE.lock().unwrap_or_else(|e| e.into_inner());
+            let whole = whole.get_or_insert_with(Default::default);
+            if whole.len() > 8192 {
+                whole.retain(|_, (last_frame, _, _)| *last_frame >= frame.saturating_sub(1));
             }
-            shadow.refresh(list, *from, to - from, Ask::sized(Who::HeapViews, to - from));
+            for (shadow, from, to) in spans.iter() {
+                if shadow.unwatched() {
+                    let key = shadow.id() as usize;
+                    if whole.get(&key).is_some_and(|&(last_frame, last_from, last_to)| {
+                        last_frame == frame && *from >= last_from && *to <= last_to
+                    }) {
+                        let _ = list.hold_copy(shadow);
+                        continue;
+                    }
+                    whole.insert(key, (frame, *from, *to));
+                }
+                shadow.refresh(list, *from, to - from, Ask::sized(Who::HeapViews, to - from));
+            }
         }
         HEAP_PASS_VIEWS[0].fetch_add(slots.len() as u64, Ordering::Relaxed);
-        HEAP_PASS_VIEWS[1].fetch_add(spans.len() as u64, Ordering::Relaxed);
+        let copies = published.owned.len() + spans.len();
+        HEAP_PASS_VIEWS[1].fetch_add(copies as u64, Ordering::Relaxed);
         HEAP_BUFFER_PASSES.fetch_add(1, Ordering::Relaxed);
         HEAP_BUFFER_MICROS.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
         static LOGGED: AtomicU64 = AtomicU64::new(0);
@@ -3961,8 +4049,8 @@ impl State {
             tracing::debug!(
                 slots = slots.len(),
                 views,
-                copies = spans.len(),
-                mb = spans.iter().map(|s| s.2 - s.1).sum::<u64>() >> 20,
+                copies,
+                mb = (published.owned.span_bytes() + spans.iter().map(|s| s.2 - s.1).sum::<u64>()) >> 20,
                 ms = started.elapsed().as_millis(),
                 "buffer views picked by index: those of the heap made ready"
             );
