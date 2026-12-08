@@ -36,7 +36,7 @@ pub enum Target {
     /// AMD Radeon Anti-Lag 2 (`larp_gpu::antilag`): 0 off, 1 on.
     AntiLag2,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR.
+    /// title's own, 1 DLSS, 2 FSR, 3 XeSS.
     Upscaler,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
@@ -51,7 +51,7 @@ pub enum Target {
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
-    /// What generates them (`larp_gpu::dlssfg`): 1 DLSS, 2 FSR.
+    /// What generates them (`larp_gpu::dlssfg`): 1 DLSS, 2 FSR, 3 MVFG, 4 XeSS.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
@@ -331,9 +331,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), in place of the title's own, which renders at two thirds of the output size (off).",
+        about: "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), or Intel XeSS, in place of the title's own, which renders at two thirds of the output size (off).",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0)],
+        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Reset,
         env: Some("LARP_UPSCALER"),
     },
@@ -413,7 +413,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS or FSR upscaling.",
+        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS, FSR, or XeSS upscaling.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
@@ -423,9 +423,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "The frame generator for DLSS or FSR upscaling. Select MVFG to use Larp's motion-vector frame generator at up to 4x.",
+        about: "The frame generator for DLSS, FSR, or XeSS upscaling: DLSS, FSR, MVFG (up to 4x), or Intel XeSS (takes effect on next launch if started with another swap chain).",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0)],
+        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("xess", 4.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
     },

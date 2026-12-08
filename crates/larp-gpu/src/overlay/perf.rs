@@ -53,7 +53,11 @@ static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
 /// A swap chain present was made.
 pub(crate) fn presented() {
-    PRESENTS.fetch_add(1, Ordering::Relaxed);
+    presented_besides(1);
+}
+
+pub(crate) fn presented_besides(count: u32) {
+    PRESENTS.fetch_add(u64::from(count), Ordering::Relaxed);
 }
 
 /// The frame line's figures of its last second, as f32 bits (NaN before
@@ -322,8 +326,9 @@ mod sampler {
             // frame time; after the rate, in brackets, what the swap chain
             // was given while frame generation runs.
             let each = crate::dlssfg::generated_each();
+            let fg_active = each > 0 || (crate::xefg::on() && crate::xefg::shown_per_frame() > 1);
             let shown = match (self.presents.front(), self.presents.back()) {
-                (Some(&(t0, c0)), Some(&(t1, c1))) if each > 0 && t1 > t0 => {
+                (Some(&(t0, c0)), Some(&(t1, c1))) if fg_active && t1 > t0 => {
                     Some((c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64())
                 }
                 _ => None,

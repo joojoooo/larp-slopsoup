@@ -27,6 +27,7 @@
         "menu.choice.same_as_1p_fov": "same as 1P FOV",
         "menu.choice.ultra": "ultra",
         "menu.choice.ultra_performance": "ultra performance",
+        "menu.choice.xess": "XeSS",
         "menu.default.dlss_or_fsr": "DLSS where the card has it, else FSR",
         "menu.effect.env": "Fixed by {0}={1} in the environment; the file's value is not used.",
         "menu.effect.now": "Takes effect at once.",

@@ -90,7 +90,10 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 |---|---|---|---|
 | `LARP_MAP_MOUSE` | `wheel` | off | Enables wheel zoom through emulated triggers on the Xbox Series master map with the captured PC mouse mode. |
 | `LARP_MAP_WHEEL_INVERT` | `1` | off | Reverses the map wheel direction. |
-| `LARP_UPSCALER` | `off`, `dlss`, `fsr` | auto | Chooses the external upscaler. Set `off` to keep the title path. |
+| `LARP_UPSCALER` | `off`, `dlss`, `fsr`, `xess` | auto | Chooses the external upscaler. Set `off` to keep the title path. |
+| `LARP_XESS_PATH` | `<path>` | `<exe>\xess`, `<exe>` | Folder containing Intel XeSS SDK DLLs (`libxess.dll`, plus `libxess_fg.dll` and `libxell.dll` for XeSS Frame Generation). Defaults to `bin\xess\` beside `larp.exe`, then `bin\`. |
+| `LARP_XESS_FG` | `2`, `3`, `4` (or `off`/`0`) | unset (uses F10 `frame_generator = xess`) | Overrides Intel XeSS Frame Generation multiplier (`2x..4x`, capped by the GPU) at swap-chain creation. Also selectable in F10 via `frame_generator = xess` and `frame_generation = 2x..4x`. |
+| `LARP_XESS_JITTER` | `negate` | unset | Flips jitter sign passed to XeSS Super Resolution if the image shimmers. |
 | `LARP_UPSCALER_SCALE` | choice name or `0.33..1.0` | title default | Sets the render scale. `native` uses full resolution. |
 | `LARP_ANTILAG2` | `off`, `on`, `0`, `1` | off | Enables Radeon Anti-Lag 2 on a supported AMD driver. Also available in F10. |
 | `LARP_D3D12_GBV` | boolean | off | Enables GPU-based validation when the D3D12 debug layer is on. |

@@ -153,8 +153,9 @@ impl Generator {
 /// The count last given to [`ask`].
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
-/// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 MVFG, 0 the
+/// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 MVFG, 4 XeSS, 0 the
 /// default.
+pub(crate) const GENERATOR_XESS: u32 = 4;
 static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
 
 /// [`prepare`]'s findings by generator: the most frames it generates to one
@@ -227,25 +228,64 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG; `None`: the default, DLSS where it
+/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 XeSS; `None`: the default, DLSS where it
 /// can generate, else FSR), from any thread at any time; taken at the
-/// title's next present.
+/// title's next present (XeSS uses Intel's proxy swap chain configured at start).
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
         match which {
-            Some(n @ (1..=3)) => n,
+            Some(n @ (1..=4)) => n,
             _ => 0,
         },
         Relaxed,
     );
 }
 
+/// Multiplier (`2..=4`) asked for when the UI selects XeSS Frame Generation (`4`) and a
+/// multiplier (`2x..=4x`); `0` when off or another generator is selected.
+pub(crate) fn xess_fg_multiplier() -> u32 {
+    if ASKED_GENERATOR.load(Relaxed) == GENERATOR_XESS {
+        let count = ASKED.load(Relaxed);
+        if count > 0 { count + 1 } else { 0 }
+    } else {
+        0
+    }
+}
+
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
+    if crate::xefg::on() {
+        let asked_mult = crate::xefg::desired_multiplier();
+        if asked_mult < 2 {
+            return "XeSS Frame Generation off (paused).".to_owned();
+        }
+        let n = crate::xefg::shown_per_frame();
+        if n > 1 {
+            let max = crate::xefg::max_multiplier();
+            let mut said = format!("XeSS Frame Generation ({n}x)");
+            if max >= 2 && asked_mult > max {
+                said.push(' ');
+                said.push_str(&larp_core::i18n::format("status.fg_most", &[&max]));
+            }
+            return said;
+        }
+        return if !crate::dlss::on() {
+            larp_core::i18n::text("status.fg_needs_upscaler").to_owned()
+        } else {
+            "XeSS Frame Generation waiting for inputs".to_owned()
+        };
+    }
     let asked = asked();
     if asked == 0 {
         return String::new();
+    }
+    if ASKED_GENERATOR.load(Relaxed) == GENERATOR_XESS {
+        return if crate::xefg::dlls_present() {
+            "XeSS Frame Generation: takes effect at next start (Intel proxy swap chain).".to_owned()
+        } else {
+            "XeSS Frame Generation: SDK DLLs not found (libxess_fg.dll / libxell.dll in bin\\xess or LARP_XESS_PATH).".to_owned()
+        };
     }
     let (generator, most) = match offered() {
         Ok(found) => found,
@@ -289,6 +329,9 @@ fn asked() -> u32 {
 
 /// The generator asked for, and the count asked for within what it offers.
 fn wanted() -> (Generator, u32) {
+    if ASKED_GENERATOR.load(Relaxed) == GENERATOR_XESS || crate::xefg::on() {
+        return (Generator::Fsr, 0);
+    }
     let generator = chosen();
     match OFFERED[generator.index()].get() {
         Some(Ok(most)) if can(generator) => (generator, asked().min(*most)),
@@ -579,7 +622,7 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    if generated_each() == 0 {
+    if generated_each() == 0 && !crate::xefg::active_for_inputs() {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
@@ -653,6 +696,41 @@ pub(crate) fn submitted(lists: &[This]) {
         }
     }
     PENDING_ANY.store(!pending.is_empty(), Relaxed);
+}
+
+pub(crate) const XEFG_INPUT_STATE: D3D12_RESOURCE_STATES = INPUT_REST;
+
+pub(crate) struct XefgInputs {
+    pub depth: ID3D12Resource,
+    pub vectors: ID3D12Resource,
+    pub render: [u32; 2],
+    pub vectors_size: [u32; 2],
+    pub vectors_scale: [f32; 2],
+    pub jitter: [f32; 2],
+    pub reset: bool,
+    pub depth_inverted: bool,
+    pub vectors_jittered: bool,
+    pub vectors_at_output: bool,
+    pub camera: ([f32; 16], [f32; 16]),
+}
+
+pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
+    let input = held(&SUBMITTED).take()?;
+    let view = View::of(input.camera.as_ref()?, &input)?;
+    let flatten = |m: M4| std::array::from_fn(|i| m[i / 4][i % 4] as f32);
+    Some(XefgInputs {
+        depth: input.copies.depth.clone(),
+        vectors: input.copies.vectors.clone(),
+        render: input.render,
+        vectors_size: input.vectors_size,
+        vectors_scale: input.vectors_scale,
+        jitter: input.jitter,
+        reset: input.reset,
+        depth_inverted: input.depth_inverted,
+        vectors_jittered: input.vectors_jittered,
+        vectors_at_output: input.vectors_at_output,
+        camera: (flatten(view.from_world), flatten(view.to_clip)),
+    })
 }
 
 type M4 = [[f64; 4]; 4];
@@ -2042,6 +2120,15 @@ pub(crate) fn before_resize() -> bool {
     p.earlier = None;
     p.gate_done = None;
     p.wait()
+}
+
+/// Releases the old swap-chain reference before a replacement is made.
+pub(crate) fn release_swap_chain() {
+    let _ = before_resize();
+    let mut presenting = held(&PRESENTING);
+    *presenting = None;
+    GENERATED_EACH.store(0, Relaxed);
+    RUNNING.store(0, Relaxed);
 }
 
 /// The thread that shows the pictures that wait ([`Presenting::pace`]): a

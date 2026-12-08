@@ -87,6 +87,14 @@ branch, compare from the merge base and check for equivalent patches already her
 - **F10 → Picture → Frame generator → MVFG** enables Larp's motion-vector frame generator.
   Keep FSR as the upscaler and set **Frame generation → 2x** to compare it with FSR frame
   generation. MVFG supports up to 4x and the menu saves the generator choice.
+- **Intel XeSS Super Resolution & Frame Generation** (ported from Sousa/Thanos v5.5.1): place Intel's
+  signed `libxess.dll` (and `libxess_fg.dll` + `libxell.dll` for XeSS FG) in `bin\xess\` or `bin\`,
+  or point `LARP_XESS_PATH` to them. Select **F10 → Picture → Upscaler → xess** and **Frame
+  generator → xess** with **Frame generation → 2x/3x/4x** (or set `LARP_XESS_FG=2..4`).
+- Selected fixes & optimizations ported from `SousaTrashBin/larp` (`4ee9016`): fat LTO + AVX2/x86-64-v3
+  codegen, mimalloc allocator, RT/shader/descriptor/queue hot-path optimizations, FenceRef, TDR
+  checks, copy barriers, FSR 3.1 FG car/shadow/edge passes, TAA bypass, `LARP_MIP_BIAS`, `--hdr`/F10
+  HDR, 1P/vehicle FOV sliders, Pro Audio MMCSS class, and optional Bink intro/movie skip.
 - Sousa's texture worker precreates host mip textures before submission with a bounded queue and
   retries on the submit thread if allocation fails. In the donor's trace, p99 mip recording fell
   from 4.26 ms to 3.27 ms. Loaded textures can also detile off the placing thread within a RAM and

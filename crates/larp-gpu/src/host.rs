@@ -13638,7 +13638,9 @@ impl Relay {
 }
 
 struct Presenter {
+    // Drop the returned DXGI proxy before its XeSS context.
     swap_chain: IDXGISwapChain3,
+    xefg: Option<crate::xefg::Running>,
     /// With a present queue of its own: the plain present's way into the
     /// swap chain's buffers.
     relay: Option<Relay>,
@@ -14444,9 +14446,7 @@ impl Host {
             );
             // As before a resize: nothing of ours still holds a back buffer.
             settle_now(WHY_SYNC);
-            if !crate::dlssfg::before_resize() || !self.present_idle() {
-                return None;
-            }
+            crate::dlssfg::release_swap_chain();
             // Also retire windows whose destruction we did not observe.
             window_destroyed(p.hwnd.0);
             *presenter = None;
@@ -14495,10 +14495,18 @@ impl Host {
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
-        if crate::dlssfg::present(self, &p.swap_chain, shown, &laid, [own.0, own.1], [width, height], format, read_now) {
+        if p.xefg.is_none()
+            && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, [own.0, own.1], [width, height], format, read_now)
+        {
             p.meter.frame(p.hwnd);
             return Some(false);
         }
+        let xefg_active = p.xefg.is_some();
+        let captured_hudless = if xefg_active {
+            crate::hudless::presented(texture)
+        } else {
+            None
+        };
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
             let index = p.swap_chain.GetCurrentBackBufferIndex();
@@ -14560,10 +14568,21 @@ impl Host {
                 to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                 list.CopyResource(&target, texture);
             }
+            let mut plane_hudless = None;
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 if !whole {
                     crate::planes::record(self, list, &target, [width, height], format, texture, format, false);
+                }
+                if xefg_active && !over.is_empty()
+                    && let Some(bare) = crate::xefg::hudless_like(&back)
+                {
+                    to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    list.ResourceBarrier(&[transition(&bare, crate::xefg::HUDLESS_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                    list.CopyResource(&bare, &back);
+                    list.ResourceBarrier(&[transition(&bare, D3D12_RESOURCE_STATE_COPY_DEST, crate::xefg::HUDLESS_REST)]);
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    plane_hudless = Some(bare);
                 }
                 for plane in &over {
                     crate::planes::record(self, list, &target, [width, height], format, &plane.0.texture, plane.1, true);
@@ -14596,6 +14615,16 @@ impl Host {
             crate::barriers::record_textures(list, &unread);
             if state != D3D12_RESOURCE_STATE_PRESENT {
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
+            }
+            if let Some(xefg) = &mut p.xefg {
+                let single = captured_hudless.as_ref().filter(|bare| {
+                    let d = bare.GetDesc();
+                    over.is_empty() && whole && d.Format == format
+                        && d.Width == u64::from(width) && d.Height == height
+                });
+                let hudless = plane_hudless.as_ref().map(|bare| (bare, crate::xefg::HUDLESS_REST))
+                    .or_else(|| single.map(|bare| (bare, D3D12_RESOURCE_STATE_COPY_DEST)));
+                crate::xefg::tag(xefg, copy, hudless, [width, height]);
             }
             crate::cardzones::layer_close(list);
             copy.close();
@@ -14630,7 +14659,14 @@ impl Host {
                     tracing::warn!(error = %e, "swap chain: the present queue's copy did not run");
                     return None;
                 }
-                presented(p.swap_chain.Present(0, present_flags()));
+                if let Some(xefg) = &p.xefg {
+                    crate::xefg::before_present(xefg);
+                }
+                let result = p.swap_chain.Present(0, present_flags());
+                presented(result);
+                if let Some(xefg) = &mut p.xefg {
+                    crate::xefg::after_present(xefg, result.is_ok());
+                }
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
                 }
@@ -14682,9 +14718,21 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
-            let swap_chain = factory
-                .CreateSwapChainForHwnd(&self.present_queue, hwnd, &desc, None, None)?
-                .cast::<IDXGISwapChain3>()?;
+            let (swap_chain, xefg) = match crate::xefg::swap_chain(
+                &factory,
+                &self.device,
+                &self.queues[crate::queues::GRAPHICS],
+                hwnd,
+                &desc,
+            ) {
+                Some((chain, context)) => (chain, Some(context)),
+                None => (
+                    factory
+                        .CreateSwapChainForHwnd(&self.present_queue, hwnd, &desc, None, None)?
+                        .cast::<IDXGISwapChain3>()?,
+                    None,
+                ),
+            };
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
@@ -14740,9 +14788,14 @@ impl Host {
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
-            let relay = if self.present_own { Some(Relay::new(&self.device)?) } else { None };
+            let relay = if self.present_own && xefg.is_none() {
+                Some(Relay::new(&self.device)?)
+            } else {
+                None
+            };
             Ok(Presenter {
                 swap_chain,
+                xefg,
                 relay,
                 width,
                 height,
