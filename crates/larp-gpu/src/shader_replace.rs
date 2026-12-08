@@ -174,6 +174,58 @@ static UNTRANSLATED: AtomicU64 = AtomicU64::new(0);
 /// Programs replaced without a translation (an interface from the layout and the file).
 static WITHOUT: AtomicU64 = AtomicU64::new(0);
 
+/// What the folder [`open`] read holds, taken just before [`read`]: its path
+/// and every file in it, by name and bytes ([`folder_identity`]).
+static READ_IDENTITY: OnceLock<[u8; 32]> = OnceLock::new();
+
+/// What identifies the replacements this run uses, for the pipelines' warm
+/// manifest (`pipeline::manifest`): whether they are switched off, whether
+/// and why the folder was not read, and what it holds ([`READ_IDENTITY`]).
+pub(crate) fn identity() -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(&[u8::from(switched_off())]);
+    match FOLDER.get() {
+        None => {
+            hash.update(b"unopened");
+        }
+        Some(Err(why)) => {
+            hash.update(b"unread");
+            hash.update(why.as_bytes());
+        }
+        Some(Ok(_)) => {
+            hash.update(b"read");
+            hash.update(READ_IDENTITY.get().map_or(&[0u8; 32][..], |id| &id[..]));
+        }
+    }
+    *hash.finalize().as_bytes()
+}
+
+/// The folder's path and its files, each by its name and its bytes, in sorted
+/// order; a file that does not read counts by its error's kind.
+fn folder_identity(dir: &Path) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    let mut part = |bytes: &[u8]| {
+        hash.update(&(bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    part(dir.as_os_str().as_encoded_bytes());
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        part(b": none");
+        return *hash.finalize().as_bytes();
+    };
+    let mut names: Vec<_> = entries.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name()).collect();
+    names.sort();
+    part(format!(": {}", names.len()).as_bytes());
+    for name in names {
+        part(name.as_encoded_bytes());
+        match std::fs::read(dir.join(&name)) {
+            Ok(bytes) => part(&bytes),
+            Err(e) => part(format!("unreadable: {:?}", e.kind()).as_bytes()),
+        }
+    }
+    *hash.finalize().as_bytes()
+}
+
 /// The programs whose replacement in use picks structures from the view heap, by hash.
 static HEAP: std::sync::Mutex<Vec<ReplacementHash>> = std::sync::Mutex::new(Vec::new());
 
@@ -213,7 +265,11 @@ pub fn open() -> Result<(), String> {
                 );
                 return Ok(HashMap::new());
             }
-            folder().and_then(|dir| read(&dir).map(compact))
+            folder().and_then(|dir| {
+                // Before the files load: an edit while reading changes this, so it fails closed.
+                let _ = READ_IDENTITY.set(folder_identity(&dir));
+                read(&dir).map(compact)
+            })
         })
         .as_ref()
         .map(|_| ())

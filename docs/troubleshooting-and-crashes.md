@@ -107,6 +107,8 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **1440p Monitor Shows a White Picture When Pressing `Alt+Enter` on `series-x.cmd`:**
   - Known quirk when stretching a `3840x2160` Series X swapchain via `Alt+Enter` on certain `2560x1440` displays (opening the pause menu temporarily restores it).
   - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), use a third-party borderless window utility (e.g. Borderless Gaming), or run `series-s.cmd`.
+- **Pipelines That Were Compiled Before Hitch on First Use Again (Suspect Warm Manifest):**
+  - Startup skips pipelines whose compiled blob file is already on disk using `warm-manifest-v1.bin` inside `cache\pipelines\blobs-...\` (or under `LARP_PIPELINE_CACHE_DIR`). It rebuilds automatically for a new build, driver, D3D12 runtime, shader replacements, or translation settings, and missing blobs are compiled as usual. If you suspect a stale manifest, close Larp and delete just `warm-manifest-v1.bin`, or run once with `LARP_WARM_MANIFEST=verify` to check for mismatches in `logs\play.log`. `LARP_WARM_MANIFEST=0` disables it. Do not delete the rest of `cache\` for this.
 - **Missing Voices / Audio During Phone Calls:**
   - **Fixed in [`v2026.12.05-enhanced-v5`](https://github.com/gamingwithhomie/larp/releases/latest)+** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `larp-formats`). Replace `Larp\bin\larp.exe` with the latest release.
   - *(Note: if the caller icon or subtitles shimmer/flicker while FSR Frame Generation is enabled, try toggling **Frame Generation: Off** in `F10`.)*
