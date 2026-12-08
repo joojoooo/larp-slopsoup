@@ -136,6 +136,10 @@ pub(crate) struct Host {
     /// Cached host root signatures and serialized blobs scoped to `device`,
     /// so every `ID3D12RootSignature` COM reference releases when `Host` drops.
     pub(crate) root_signatures: crate::pipeline::host::RootSignatureCache,
+    /// Cached 1x1 mid-grey stand-in texture for plain 2D SRV slots waiting on
+    /// upload or unmade; created at startup in `NEUTRAL_SHADER_READ`.
+    neutral: OnceLock<ID3D12Resource>,
+    neutral_init: Mutex<()>,
 }
 
 // SAFETY: D3D12 devices, queues, fences and descriptor heaps are
@@ -1962,6 +1966,69 @@ pub(crate) fn host_if_initialized() -> Option<&'static Host> {
     initialized(&HOST)
 }
 
+/// Why `device` was removed; `None` while it works.
+fn removal_reason(device: &ID3D12Device) -> Option<windows::core::Error> {
+    // SAFETY: a plain query; a D3D12 device is free-threaded.
+    unsafe { device.GetDeviceRemovedReason() }.err()
+}
+
+/// Ends the run if the host device is gone, as the stall watcher looks
+/// while no frame begins ([`crate::stall`]); never makes the device. A GPU
+/// reset (a TDR) while nothing of ours is in flight (the line empty, the
+/// submitting thread between submissions) is found by no submission and
+/// no landing: the title then waits on a fence that never moves, and its
+/// own 30 s watchdog ends the run with a write to address 0 and nothing
+/// said. Here the removal is said with its reason, the line's flights and
+/// the device-removed data.
+pub(crate) fn end_if_removed(stalled: std::time::Duration) {
+    let Some(host) = host_if_initialized() else { return };
+    if removal_reason(&host.device).is_none() {
+        return;
+    }
+    // The device-removed data names the commands of the lists still in
+    // the line; the line is let go before `fail`, which says its flights.
+    let data = match LINE.try_lock() {
+        Ok(line) => {
+            let flights = flights_of(&line);
+            let runs: Vec<&HostList> = flights.iter().flat_map(|f| f.order.iter().map(|&i| f.lists[i].host())).collect();
+            host.removal_data(&runs)
+        }
+        Err(_) => host.removal_data(&[]),
+    };
+    fail(format_args!(
+        "host GPU device removed while no frame began for {:.1} s{data}",
+        stalled.as_secs_f64()
+    ));
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+
+    /// A device of its own on WARP (none shared with the run's host), so
+    /// removing it leaves every other test's device alone.
+    fn warp_device() -> ID3D12Device {
+        // SAFETY: plain creation calls; the out pointer is a local.
+        unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory1().expect("DXGI factory");
+            let adapter: IDXGIAdapter = factory.EnumWarpAdapter().expect("WARP adapter");
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device).expect("WARP device");
+            device.expect("WARP device")
+        }
+    }
+
+    #[test]
+    fn a_removed_device_is_seen_and_a_working_one_is_not() {
+        let device = warp_device();
+        assert!(removal_reason(&device).is_none(), "a fresh device reads as removed");
+        // SAFETY: the device is this test's own; removing it is the point.
+        unsafe { device.cast::<ID3D12Device5>().expect("ID3D12Device5").RemoveDevice() };
+        let reason = removal_reason(&device).expect("a removed device reads as working");
+        assert_eq!(reason.code(), DXGI_ERROR_DEVICE_REMOVED);
+    }
+}
+
 pub(crate) fn host() -> Option<&'static Host> {
 
     HOST.get_or_init(|| match create() {
@@ -2250,6 +2317,18 @@ fn create() -> windows::core::Result<Host> {
                 "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected)"
             );
         }
+        let neutral = OnceLock::new();
+        match make_neutral_texture(&device, &queue) {
+            Ok(tex) => {
+                let _ = neutral.set(tex);
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "neutral stand-in texture: startup creation failed; falling back to null views and will retry"
+                );
+            }
+        }
         tracing::info!("host device: D3D12 device made");
         Ok(Host {
             device,
@@ -2279,6 +2358,8 @@ fn create() -> windows::core::Result<Host> {
             adapter,
             copy_enhanced_barrier,
             root_signatures: crate::pipeline::host::RootSignatureCache::default(),
+            neutral,
+            neutral_init: Mutex::new(()),
         })
     }
 }
@@ -4903,8 +4984,8 @@ enum Late {
     /// bytes, and the value of the flight's host queue fence from which the
     /// card has run everything before the write ([`Sent`]'s `writes`).
     Write(usize, crate::queue::Written, usize, u64),
-    /// A fence (its address) signalled behind the flights before it.
-    Signal(usize, u64),
+    /// A fence signalled behind the flights before it.
+    Signal(crate::fence::FenceRef, u64),
 }
 
 struct Line {
@@ -5960,7 +6041,7 @@ fn stale_under_flights(runs: &[&HostList]) -> bool {
 /// A fence signal on a queue ([`late`]): goes behind the flights in the
 /// air, if there are any, and is set when they are settled. Whether it
 /// did; if not the caller sets the fence now.
-pub(crate) fn late_signal(fence: usize, value: u64) -> bool {
+pub(crate) fn late_signal(fence: crate::object::This, value: u64) -> bool {
     if !late() {
         return false;
     }
@@ -5968,7 +6049,7 @@ pub(crate) fn late_signal(fence: usize, value: u64) -> bool {
     if line.line.is_empty() && !line.settling {
         return false;
     }
-    line.line.push(Late::Signal(fence, value));
+    line.line.push(Late::Signal(crate::fence::FenceRef::retain(fence), value));
     LATE_STATS[14].fetch_add(1, Ordering::Relaxed);
     drop(line);
     // A signal alone (behind a settle under way) has no flight to wake
@@ -9017,7 +9098,7 @@ impl Host {
                     landed.push((flight.lists, flight.order));
                 }
                 Late::Write(at, what, bytes, _) => what.write(at as *mut u8, bytes),
-                Late::Signal(fence, value) => crate::fence::set(fence as crate::object::This, value),
+                Late::Signal(fence, value) => crate::fence::set(fence.as_this(), value),
             }
         }
         if last > 0 {
@@ -11145,13 +11226,24 @@ impl HostList {
         if copy.shape() != [1, 1, 1] {
             return None;
         }
-        let mut layout = copy.layouts().first()?.1;
-        for (held, _sub, stated) in self.entries.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-            if std::sync::Arc::ptr_eq(held, copy) {
-                layout = *stated;
-            }
-        }
-        Some(layout)
+        self.layout_of_now(copy, 0)
+    }
+
+    /// The host layout of flattened subresource `subresource` of `copy` at
+    /// this point of the list's recording: the submitted layout with this
+    /// list's own barrier entries covering `subresource` applied in order.
+    pub(crate) fn layout_of_now(
+        &self,
+        copy: &std::sync::Arc<crate::resource::HostTexture>,
+        subresource: u32,
+    ) -> Option<u32> {
+        let initial = copy.layout_of(subresource)?;
+        let shape = copy.shape();
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let relevant = entries.iter().filter_map(|(held, sub, stated)| {
+            std::sync::Arc::ptr_eq(held, copy).then_some((*sub, *stated))
+        });
+        crate::barriers::resolve_subresource_layout(shape, initial, relevant, subresource)
     }
 
     /// A texture of the layer's own (`crate::resource::HostTexture::rest`)
@@ -13305,6 +13397,31 @@ impl Host {
         }
     }
 
+    /// The 1x1 mid-grey stand-in texture for plain 2D SRV slots that are
+    /// unmade or waiting for upload. Created at startup on the direct queue
+    /// in `PIXEL_SHADER_RESOURCE | NON_PIXEL_SHADER_RESOURCE`; if startup
+    /// failed transiently, retries on demand rather than permanently caching
+    /// `None`.
+    pub(crate) fn neutral_texture(&self) -> Option<&ID3D12Resource> {
+        if let Some(tex) = self.neutral.get() {
+            return Some(tex);
+        }
+        let _guard = self.neutral_init.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tex) = self.neutral.get() {
+            return Some(tex);
+        }
+        match make_neutral_texture(&self.device, &self.queues[crate::queues::GRAPHICS]) {
+            Ok(tex) => {
+                let _ = self.neutral.set(tex);
+                self.neutral.get()
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "neutral stand-in texture: retry creation failed");
+                None
+            }
+        }
+    }
+
     /// A buffer in the upload heap, mapped for writing, counted in `pool`
     /// (`crate::hostmem`).
     #[track_caller]
@@ -15297,6 +15414,110 @@ fn in_flight(history: &[D3D12_AUTO_BREADCRUMB_OP], markers: &[(u32, String)], do
         text.push_str(&format!("; command {i} (op {}): {marker}", op.0));
     }
     text
+}
+
+/// Shader-read state in which [`make_neutral_texture`] leaves the 1x1 stand-in.
+pub(crate) const NEUTRAL_SHADER_READ: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
+    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
+);
+
+/// Creates the 1x1 `R8G8B8A8_UNORM` mid-grey (`0x80`) stand-in texture on
+/// `device`, uploads its single texel via a `DIRECT` command list on
+/// `direct_queue`, explicitly transitions it from `COPY_DEST` to
+/// [`NEUTRAL_SHADER_READ`], and waits for the fence before returning.
+pub(crate) fn make_neutral_texture(
+    device: &ID3D12Device,
+    direct_queue: &ID3D12CommandQueue,
+) -> windows::core::Result<ID3D12Resource> {
+    // SAFETY: plain D3D12 resource/upload creation and synchronous direct-queue
+    // copy + transition; `from` and `made` stay alive until the fence finishes.
+    unsafe {
+        let mut made: Option<ID3D12Resource> = None;
+        device.CreateCommittedResource(
+            &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            D3D12_HEAP_FLAG_NONE,
+            &D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: 1,
+                Height: 1,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                ..Default::default()
+            },
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            None,
+            &mut made,
+        )?;
+        let made = made.ok_or_else(windows::core::Error::empty)?;
+
+        let mut from: Option<ID3D12Resource> = None;
+        device.CreateCommittedResource(
+            &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
+            D3D12_HEAP_FLAG_NONE,
+            &D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                Width: 256,
+                Height: 1,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_UNKNOWN,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                ..Default::default()
+            },
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            None,
+            &mut from,
+        )?;
+        let from = from.ok_or_else(windows::core::Error::empty)?;
+        let mut data = std::ptr::null_mut();
+        from.Map(0, None, Some(&mut data))?;
+        std::ptr::write_bytes(data.cast::<u8>(), 0x80, 256);
+        from.Unmap(0, None);
+
+        let allocator: ID3D12CommandAllocator =
+            device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+        let list: ID3D12GraphicsCommandList =
+            device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+
+        let to = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(made.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+        };
+        let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: 0,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                Width: 1,
+                Height: 1,
+                Depth: 1,
+                RowPitch: 256,
+            },
+        };
+        let source = D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(from.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
+        };
+        list.CopyTextureRegion(&to, 0, 0, 0, &source, None);
+        let _ = std::mem::ManuallyDrop::into_inner(to.pResource);
+        let _ = std::mem::ManuallyDrop::into_inner(source.pResource);
+        list.ResourceBarrier(&[transition(
+            &made,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            NEUTRAL_SHADER_READ,
+        )]);
+        list.Close()?;
+
+        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+        direct_queue.ExecuteCommandLists(&[Some(Interface::cast(&list)?)]);
+        direct_queue.Signal(&fence, 1)?;
+        fence.SetEventOnCompletion(1, HANDLE::default())?;
+        Ok(made)
+    }
 }
 
 pub(crate) fn transition(
