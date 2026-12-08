@@ -24,6 +24,7 @@ This is an independent community project. You supply your own copy of the game a
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming, input support, and GPU fixes carried through the upstream ports. |
 | [DropItLikeItsHot](https://github.com/RicerBoy/DropItLikeItsHot) | The depth-of-field shader edits, carried from Darner. |
 | [Mythical Larp](https://radicle.network/nodes/oak.radicle.garden/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | A Radicle source fork for shared compatibility fixes. |
+| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | Background mip texture creation and loaded-texture detiling, plus batched GPU-owned shadow copies. |
 | [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | Opt-in frame timing, empty-command-list skipping, and RX 7900 XTX benchmarks that informed the pipeline warmup work. |
 | [ReVictory](https://github.com/ReTerryDavis/ReVIctory) | A separate renderer and title-function implementations used as references when comparing fixes. |
 | GIMZZY 2.0.0 source snapshot | Reclaiming idle persistent descriptor tables. The snapshot also helped identify shader, copy scheduling, and allocator fixes. |
@@ -52,7 +53,7 @@ branch, compare from the merge base and check for equivalent patches already her
 | [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `6b5c936a56d376f6b3d24225be9cd855eae73b5a` | Imported atomic VRAM placement reservations. The tested FSR flicker fix requires AMD's proxy swap-chain path. Merge base `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. |
 | larp-amd | `stable` · `257438a34edbef2b6a0c63a2598267046389c38b` | Older RX 6000 release line. |
 | larp-amd | `strides-keep` · `b5eeab8b3198706b25be1edc5fe3827eca0c4586` | Same tip as December 7. |
-| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | `v1.2.4-amd-full` · `4ee9016d7abf4a0b0de7db3a2f5901231c84d3cc` | The texture precreation patch reduced the donor's p99 mip-recording time from 4.26 ms to 3.27 ms. It needs the bounded queue and retry fixes. Sparse unmap ordering and packed index sizing are already here. Merge base with CNF's AMD release `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. |
+| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | `v1.2.4-amd-full` · `4ee9016d7abf4a0b0de7db3a2f5901231c84d3cc` | Ported mip texture precreation with its queue fixes, deferred loaded-texture detiling, and batched GPU-owned shadow copies. Merge base with CNF's AMD release `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. |
 | [DropItLikeItsHot](https://github.com/RicerBoy/DropItLikeItsHot) | `main` · `a8ddda47707643681334b024e603f76aee079c4f` | Snapshot history. Adapted the depth-of-field shader edits from `48e671e`. |
 | DropItLikeItsHot | `release/main-1.2.1` · `4ad708a051728b8726b4c1a7049b2ba2f0a653a7` | Same source tree as main. |
 | [Mythical Larp](https://radicle.network/nodes/oak.radicle.garden/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | `main` · `d32e38fc4046ddccf0fc43196f1c7f43db8517b3` | Snapshot history. The latest workaround targets RDNA 2 RADV. This fork already indexes replay shaders and guards the view-finish hang. [Git endpoint](https://oak.radicle.garden/z2tadPKSM3uTodtWFW6Fxwco7aksS.git) |
@@ -83,6 +84,10 @@ branch, compare from the merge base and check for equivalent patches already her
 
 ### Recent imports
 
+- Sousa's texture worker precreates host mip textures before submission with a bounded queue and
+  retries on the submit thread if allocation fails. In the donor's trace, p99 mip recording fell
+  from 4.26 ms to 3.27 ms. Loaded textures can also detile off the placing thread within a RAM and
+  commit budget, and indexed view-heap passes batch GPU-owned shadow copy references.
 - **F10 → Picture → Depth of field** defaults to Off. Restart after changing it. The translator
   keeps separate cached output for the affected shaders in each mode.
 - CNF reduced cold shader translation work by reusing lowering analysis and speeding up its

@@ -8,6 +8,16 @@ credited in the [README](README.md#recent-imports).
 
 ### 2026-12-08 RDNA 3 update
 
+- Precreate host mip textures on a worker with a bounded queue and retry failed allocations when
+  recording their uploads. Sousa's donor trace measured p99 mip recording at 3.27 ms, down from
+  4.26 ms. [Sousa `906f87b`](https://github.com/SousaTrashBin/larp/commit/906f87b2c95aeb704d8a33ddf503c2cef9c2256e)
+- Detile loaded textures on a worker by default. Snapshot memory is capped at one eighth of the
+  lower of available physical RAM and commit headroom, up to 256 MiB. Under pressure, detiling
+  stays inline. Set `LARP_DETILE_DEFER=0` for inline detiling.
+  [Sousa `0cc0035`](https://github.com/SousaTrashBin/larp/commit/0cc0035293bb3b1762b0846a35d8772628bb2f65)
+- Batch GPU-owned shadow copy references in the indexed view-heap pass while preserving the
+  copy dependencies and resource lifetimes through GPU completion.
+  [Sousa `061c3a6`](https://github.com/SousaTrashBin/larp/commit/061c3a6b674a16f3843fb22c1996dfbd8f7314fa)
 - **F10 → Picture → Depth of field** defaults to Off and takes effect at startup. The setting is
   saved in the title's `settings.ini`. Off zeros the circle of confusion in the matching shaders
   while preserving the passes that produce their render targets. [Darner `4da8932`](https://git.gtahub.st/trustno1/Darner/commit/4da8932cd5638fd6c6d0205cfbd52c772c9fa4ad) · [DropItLikeItsHot `48e671e`](https://github.com/RicerBoy/DropItLikeItsHot/commit/48e671eecb16a3a145dd4d89cd32e7bcff9a16bb)
