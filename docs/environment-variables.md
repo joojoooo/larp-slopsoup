@@ -109,3 +109,4 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 | `LARP_PIPELINE_COMMIT_BRAKE` | `0` to disable | on | Pauses background compile dequeue below 6 GiB of estimated commit headroom. It resumes at 10 GiB or after 60 seconds. Draw-requested work can proceed. |
 | `LARP_USED_PIPELINES_KEEP_RUNS` | integer, `0` keeps all | `10` | Ages out graphics warmup history by run in `drawn-pipelines.txt`. |
 | `LARP_WAIT_SPIN_US` | `0..200` | `0` | Polls non-alertable single-object waits for the specified microseconds before blocking. |
+| `LARP_OVERBUDGET_RECLAIM` | `0`, `off`, `false`, `no` to disable | on | Drains idle kept mips, empty buffer-pool heaps, scratch chunks, and snapshot buffers when DXGI card memory usage exceeds its budget, and requests DLSS-G feature recreation after 3 consecutive >=100 ms over-budget seconds. |

@@ -17,8 +17,8 @@
 //! A system call writing into a guarded block fails (none is known to).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, RwLock};
 
 /// The unit tracked and copied: 64 KiB, the console's page (the kernel's
 /// 4 KiB pages fold into it). Finer units made the checks of the world's
@@ -60,7 +60,7 @@ struct Journal {
     kept: bool,
 }
 
-static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
+static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
     asked: 0,
     written: BTreeMap::new(),
     written_prune_at: WRITTEN_CAP,
@@ -70,6 +70,15 @@ static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
     ahead_asked: 0,
     kept: false,
 });
+
+/// Mirrors `Journal::kept` so callers can skip redundant `ask_ahead` /
+/// `ask_ahead_done` work without acquiring `GUARDS` or `JOURNAL`.
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+/// Whether a submission-wide `ask_once` is currently active.
+pub(crate) fn kept() -> bool {
+    KEPT.load(Ordering::Acquire)
+}
 
 /// Ranges of one submission closer than this are asked about together:
 /// walking the pages between them costs less than another kernel call (a
@@ -86,6 +95,9 @@ const AHEAD_MAX: usize = (1 << 30) / PAGE;
 /// 456 ms, in one run). Ranges that are not write-watched, or lie alone, are
 /// left to `writes`.
 pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
+    if kept() {
+        return;
+    }
     let _zone = larp_tracy::zone!("write watch: ask ahead");
     let mut pieces: Vec<(usize, usize)> = ranges
         .iter()
@@ -106,7 +118,7 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
         return;
     }
     pieces.sort_unstable();
-    let mut j = journal();
+    let mut j = journal_write();
     // The submission's one asking stands ([`ask_once`]): what it does not
     // hold is left to `writes`.
     if j.kept {
@@ -250,7 +262,10 @@ pub(crate) fn slow_asks() -> [u64; 3] {
 
 /// The submission's refreshes are done: `writes` asks the kernel again.
 pub(crate) fn ask_ahead_done() {
-    let mut j = journal();
+    if kept() {
+        return;
+    }
+    let mut j = journal_write();
     if !j.kept {
         j.ahead.clear();
     }
@@ -277,7 +292,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     let _zone = larp_tracy::zone!("write watch: one asking");
     ask_once_end();
     ask_ahead(ranges);
-    let mut j = journal();
+    let mut j = journal_write();
     let j = &mut *j;
     if j.ahead.is_empty() {
         // `ask_ahead` asked nothing (fewer than two ranges).
@@ -311,14 +326,19 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     #[cfg(not(feature = "diagnostics"))]
     let _ = added;
     j.kept = !j.ahead.is_empty();
+    KEPT.store(j.kept, Ordering::Release);
 }
 
 /// The submission's one asking stands no longer: its refreshes are done,
 /// or title memory was written in a way the journal was not told.
 pub(crate) fn ask_once_end() {
-    let mut j = journal();
+    if !kept() {
+        return;
+    }
+    let mut j = journal_write();
     if j.kept {
         j.kept = false;
+        KEPT.store(false, Ordering::Release);
         j.ahead.clear();
     }
 }
@@ -327,8 +347,11 @@ pub(crate) fn ask_once_end() {
 /// stands (the title's buffer copies, done at submission): its pages count
 /// as written after that asking, so the refreshes that follow copy them.
 pub(crate) fn wrote(at: usize, len: usize) {
-    let mut j = journal();
-    if !j.kept || len == 0 {
+    if !kept() || len == 0 {
+        return;
+    }
+    let mut j = journal_write();
+    if !j.kept {
         return;
     }
     j.asked += 1;
@@ -513,7 +536,7 @@ fn ask_kernel(j: &mut Journal, first: usize, last: usize) -> bool {
 /// it). `None` if the kernel would have to be asked.
 pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-    let j = journal();
+    let j = journal_read();
     ahead_covers(&j.ahead, first, last)
         .then(|| (j.ahead_asked, j.written.range(first..last).map(|(&p, &w)| (p, w)).collect()))
 }
@@ -528,9 +551,23 @@ pub(crate) fn writes(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-    let mut j = journal();
+    // Fast read-only path: when asked ahead for the submission, parallel
+    // refresh threads share the journal without serializing on a mutex.
+    {
+        let j = journal_read();
+        if ahead_covers(&j.ahead, first, last) {
+            return Some((
+                j.ahead_asked,
+                j.written
+                    .range(first..last)
+                    .map(|(&p, &w)| (p, w))
+                    .collect(),
+            ));
+        }
+    }
+    let mut j = journal_write();
     let j = &mut *j;
-    // Asked ahead with the submission's other ranges: the journal has it.
+    // Re-check after acquiring the write lock.
     if ahead_covers(&j.ahead, first, last) {
         return Some((
             j.ahead_asked,
@@ -700,9 +737,46 @@ fn guards() -> std::sync::MutexGuard<'static, Guards> {
     locked(&GUARDS, 0)
 }
 
-/// The write-watch journal, its lock taken.
-fn journal() -> std::sync::MutexGuard<'static, Journal> {
-    locked(&JOURNAL, 1)
+/// The write-watch journal, shared read lock taken.
+fn journal_read() -> std::sync::RwLockReadGuard<'static, Journal> {
+    let g = match JOURNAL.try_read() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let started = std::time::Instant::now();
+            let _noted = crate::stall::doing(crate::stall::Doing::JournalLock, 0);
+            let g = JOURNAL.read().unwrap_or_else(|e| e.into_inner());
+            let us = started.elapsed().as_micros() as u64;
+            LOCK_WAITS[1].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+            if us >= 100 {
+                LOCK_WAITS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            g
+        }
+    };
+    crate::stall::took(1);
+    g
+}
+
+/// The write-watch journal, exclusive write lock taken.
+fn journal_write() -> std::sync::RwLockWriteGuard<'static, Journal> {
+    let g = match JOURNAL.try_write() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let started = std::time::Instant::now();
+            let _noted = crate::stall::doing(crate::stall::Doing::JournalLock, 0);
+            let g = JOURNAL.write().unwrap_or_else(|e| e.into_inner());
+            let us = started.elapsed().as_micros() as u64;
+            LOCK_WAITS[1].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+            if us >= 100 {
+                LOCK_WAITS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            g
+        }
+    };
+    crate::stall::took(1);
+    g
 }
 
 /// Diagnostics, since the last frame-rate line: the time threads waited
@@ -739,7 +813,7 @@ fn locked<T>(lock: &'static Mutex<T>, which: usize) -> std::sync::MutexGuard<'st
 pub(crate) fn locks_state() -> (bool, bool, String) {
     let mut text = String::new();
     let guards_held = matches!(GUARDS.try_lock(), Err(std::sync::TryLockError::WouldBlock));
-    let journal_held = matches!(JOURNAL.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+    let journal_held = matches!(JOURNAL.try_write(), Err(std::sync::TryLockError::WouldBlock));
     match SPANS.try_lock() {
         Ok(s) => {
             text += &format!(
@@ -1694,7 +1768,7 @@ fn unguarded(at: usize, len: usize) {
     if crate::writers::observing() {
         OBSERVED.lock().unwrap_or_else(|e| e.into_inner()).retain(|block, _| !range.contains(block));
     }
-    let mut j = journal();
+    let mut j = journal_write();
     if first + 1 == last {
         j.written.remove(&first);
     } else {

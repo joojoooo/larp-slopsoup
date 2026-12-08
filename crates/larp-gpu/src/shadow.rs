@@ -516,8 +516,8 @@ pub(crate) fn relay_fetched(number: u64) {
 #[derive(Default)]
 struct Pending {
     list: Vec<(usize, usize)>,
-    set: std::collections::HashSet<(usize, usize)>,
-    closed: std::collections::HashSet<(usize, usize)>,
+    set: crate::host::FastSet<(usize, usize)>,
+    closed: crate::host::FastSet<(usize, usize)>,
 }
 
 impl Pending {
@@ -557,7 +557,7 @@ impl std::ops::Deref for Pending {
 }
 
 #[derive(Default)]
-struct Flights(std::collections::HashMap<(usize, usize), (u32, u64)>);
+struct Flights(crate::host::FastMap<(usize, usize), (u32, u64)>);
 
 impl Flights {
     /// Submission `number` declares `range`: counted once for it, however
@@ -743,6 +743,17 @@ fn give_back(v: Vec<u8>) {
         dropped
     };
     drop(dropped);
+}
+
+/// Releases all cached snapshot buffers retained in [`POOL`] under memory pressure.
+pub(crate) fn trim_snapshot_pool() -> usize {
+    let drained = {
+        let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *pool)
+    };
+    let bytes: usize = drained.iter().map(Vec::capacity).sum();
+    drop(drained);
+    bytes
 }
 
 const NOT_WATCHED: u8 = 2;
@@ -2428,8 +2439,14 @@ impl Shadow {
     pub(crate) fn copy_back_done(&self, ranges: &[(usize, usize)]) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let free = self.flights.lock().unwrap_or_else(|e| e.into_inner()).done(ranges);
-        let free: std::collections::HashSet<(usize, usize)> = free.into_iter().collect();
-        pending.retain(|r| !free.contains(r));
+        if !free.is_empty() {
+            if free.len() <= 8 {
+                pending.retain(|r| !free.contains(r));
+            } else {
+                let free: crate::host::FastSet<(usize, usize)> = free.into_iter().collect();
+                pending.retain(|r| !free.contains(r));
+            }
+        }
         if !pending.is_empty() || self.card.is_some() {
             return;
         }
@@ -4970,5 +4987,21 @@ mod window_reach_tests {
         assert!(reaches_taken(taken - 0x40, taken - 0x3f, window_end, true));
         assert!(!reaches_taken(view, view + 1, window_end, true));
         assert!(untake(taken as usize));
+    }
+}
+
+#[cfg(test)]
+mod snapshot_pool_tests {
+    use super::{POOL, give_back, trim_snapshot_pool};
+
+    #[test]
+    fn trim_snapshot_pool_frees_retained_buffers() {
+        let buf = Vec::<u8>::with_capacity(64 * 1024);
+        let cap = buf.capacity();
+        give_back(buf);
+        let freed = trim_snapshot_pool();
+        assert!(freed >= cap);
+        assert!(POOL.lock().unwrap().is_empty());
+        assert_eq!(trim_snapshot_pool(), 0);
     }
 }
