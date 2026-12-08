@@ -54,6 +54,7 @@ pub mod dlss;
 pub mod dlssfg;
 pub mod ffx;
 pub mod fsr;
+mod fgcar;
 mod fsrfg;
 mod mvfg;
 pub mod capture;

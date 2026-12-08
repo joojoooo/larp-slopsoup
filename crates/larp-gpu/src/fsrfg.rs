@@ -46,7 +46,79 @@ const NO_SWAP_CHAIN: u32 = 1 << 3;
 
 /// `FFX_FRAMEGENERATION_VERSION`: the headers these descriptions are from
 /// (4.0.2).
-const HEADERS_VERSION: u32 = (4 << 22) | 2;
+const HEADERS_VERSION: u32 = make_version(4, 0, 2);
+
+/// `FFX_FRAMEGENERATION_MAKE_VERSION`.
+const fn make_version(major: u32, minor: u32, patch: u32) -> u32 {
+    (major << 22) | (minor << 12) | patch
+}
+
+/// The version to name in `ffxCreateContextDescFrameGenerationVersion`
+/// ([`negotiate`] of the versions the runtime offers), or why there is none.
+fn header_version() -> Result<u32, String> {
+    let offered = ffx::versions(ffx::CREATE_FRAMEGENERATION);
+    negotiate(offered.iter().map(|(_, name)| name.as_str()))
+}
+
+/// Of the runtime's offered versions (named like `4.0.1 *`; in any order),
+/// the newest not newer than our headers: never a version it does not offer.
+fn negotiate<'a>(offered: impl IntoIterator<Item = &'a str>) -> Result<u32, String> {
+    let parsed: Vec<u32> = offered.into_iter().filter_map(parse_version).collect();
+    if parsed.is_empty() {
+        return Ok(HEADERS_VERSION);
+    }
+    parsed.iter().copied().filter(|&v| v <= HEADERS_VERSION).max().ok_or_else(|| {
+        let list: Vec<String> = parsed.iter().map(|&v| version_name(v)).collect();
+        format!(
+            "the runtime offers frame generation {} only, all newer than our headers' {}; no version it supports can be named",
+            list.join(", "),
+            version_name(HEADERS_VERSION)
+        )
+    })
+}
+
+/// `major.minor.patch` of a [`make_version`] value.
+fn version_name(v: u32) -> String {
+    format!("{}.{}.{}", v >> 22, (v >> 12) & 0x3ff, v & 0xfff)
+}
+
+/// `"4.0.1 *"` (or `"4.0.1"`) as [`make_version`] packs it: exactly three
+/// numbers.
+fn parse_version(name: &str) -> Option<u32> {
+    let mut parts = name.split_whitespace().next()?.split('.').map(|p| p.parse::<u32>().ok());
+    let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() {
+        return None;
+    }
+    (major < 1024 && minor < 1024 && patch < 4096).then(|| make_version(major, minor, patch))
+}
+
+#[test]
+fn versions_are_named_as_the_runtime_names_them() {
+    assert_eq!(HEADERS_VERSION, (4 << 22) | 2);
+    assert_eq!(parse_version("4.0.1 *"), Some(make_version(4, 0, 1)));
+    assert_eq!(parse_version("3.1.6"), Some(make_version(3, 1, 6)));
+    assert_eq!(parse_version("?"), None);
+    for odd in ["4.0", "4", "4.0.2-rc", "4.0.1-beta *", "4.0.1*", "4.0.x", "4.0.1.7", ""] {
+        assert_eq!(parse_version(odd), None, "{odd:?}");
+    }
+    assert!(parse_version("4.0.1 *").unwrap() < HEADERS_VERSION);
+}
+
+#[test]
+fn the_newest_offered_version_not_newer_than_our_headers_is_named() {
+    let v = make_version;
+    assert_eq!(negotiate(["4.0.1 *"]), Ok(v(4, 0, 1)));
+    assert_eq!(negotiate(["4.0.2 *", "4.0.1"]), Ok(HEADERS_VERSION));
+    assert_eq!(negotiate(["5.0.0 *", "4.0.2", "4.0.1"]), Ok(HEADERS_VERSION));
+    assert_eq!(negotiate(["4.0.1", "4.0.2"]), Ok(HEADERS_VERSION));
+    assert_eq!(negotiate(["4.0.1", "5.0.0", "4.0.0"]), Ok(v(4, 0, 1)));
+    assert_eq!(negotiate(["5.0.0 *", "4.0.1"]), Ok(v(4, 0, 1)));
+    assert_eq!(negotiate(["5.0.0 *", "?", "3.1.6"]), Ok(v(3, 1, 6)));
+    assert_eq!(negotiate([] as [&str; 0]), Ok(HEADERS_VERSION));
+    assert_eq!(negotiate(["?", ""]), Ok(HEADERS_VERSION));
+    assert!(negotiate(["5.0.0 *"]).is_err());
+}
 
 /// `FfxApiBackbufferTransferFunction`.
 const TRANSFER_SRGB: u32 = 0;
@@ -120,6 +192,15 @@ struct Configure {
     frame: u64,
 }
 
+/// `ffxConfigureDescFrameGenerationRegisterDistortionFieldResource`.
+#[repr(C)]
+struct RegisterDistortion {
+    header: Header,
+    resource: Resource,
+}
+
+const REGISTER_DISTORTION: u64 = 0x0002_0008;
+
 /// `ffxDispatchDescFrameGenerationPrepareV2`.
 #[repr(C)]
 struct Prepare {
@@ -178,6 +259,8 @@ const _: () = {
     assert!(std::mem::size_of::<Resource>() == 48);
     assert!(std::mem::size_of::<CreateDesc>() == 40);
     assert!(std::mem::size_of::<Configure>() == 144);
+    assert!(std::mem::size_of::<RegisterDistortion>() == 64);
+    assert!(std::mem::offset_of!(RegisterDistortion, resource) == 16);
     assert!(std::mem::size_of::<Prepare>() == 232);
     assert!(std::mem::size_of::<Generate>() == 312);
 };
@@ -215,6 +298,8 @@ pub(crate) struct Context {
     pub(crate) provider: String,
     /// The card memory it took, in bytes (0: not said).
     pub(crate) memory: u64,
+    /// Its passes that are ours ([`crate::fgcar`]).
+    pub(crate) patched: crate::fgcar::swap::Passes,
 }
 
 // SAFETY: the runtime's handle, used under [`crate::dlssfg`]'s lock.
@@ -269,6 +354,8 @@ pub(crate) struct Frame<'a> {
     /// The colour without the interface (`crate::hudless`), read by the
     /// configuration; none: the input stays empty.
     pub hudless: Option<&'a ID3D12Resource>,
+    /// The car's marks ([`crate::fgcar`]), in a non-pixel shader read state.
+    pub distortion: Option<&'a ID3D12Resource>,
 }
 
 impl Context {
@@ -276,13 +363,21 @@ impl Context {
     /// `render` at most, with creation `flags` ([`flags`]).
     pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
+        let named = header_version()?;
+        if named != HEADERS_VERSION {
+            tracing::info!(
+                named = version_name(named),
+                headers = version_name(HEADERS_VERSION),
+                "FSR frame generation: the runtime's version is older than our headers; the context names the runtime's"
+            );
+        }
         // One creation, with the chain made anew for it: the version of the headers, the
         // pinned version if any (`LARP_FSR_FG_VERSION`), the backend.
         let create = |pin: Option<u64>| -> Result<(u32, ffx::Context), String> {
             let mut backend = ffx::backend().ok_or("no host device")?;
             let mut over = OverrideVersion { header: Header { kind: ffx::OVERRIDE_VERSION, next: &mut backend.header }, id: pin.unwrap_or(0) };
             let after: *mut Header = if pin.is_some() { &mut over.header } else { &mut backend.header };
-            let mut version = CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: after }, version: HEADERS_VERSION };
+            let mut version = CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: after }, version: named };
             let mut desc = CreateDesc {
                 header: Header { kind: ffx::CREATE_FRAMEGENERATION, next: &mut version.header },
                 flags,
@@ -297,12 +392,19 @@ impl Context {
             Ok((result, handle))
         };
         let pinned = pinned_version();
-        let (mut result, mut handle) = create(pinned.as_ref().map(|(id, _)| *id))?;
-        if pinned.is_some() && (result != OK || handle.is_null()) {
+        let wanted = crate::fgcar::wanted();
+        let host = crate::host::host().filter(|_| wanted.any());
+        let creating = |pin: Option<u64>| match host {
+            Some(host) => crate::fgcar::swap::creating(&host.device, flags & DEPTH_INVERTED != 0, wanted, || create(pin)),
+            None => (create(pin), Default::default()),
+        };
+        let (mut made, mut swapped) = creating(pinned.as_ref().map(|(id, _)| *id));
+        if pinned.is_some() && !matches!(&made, Ok((OK, h)) if !h.is_null()) {
             // The pin refused: the runtime's own pick, as without the switch.
-            tracing::warn!(result, "FSR frame generation: the pinned version was refused; made with the newest instead");
-            (result, handle) = create(None)?;
+            tracing::warn!("FSR frame generation: the pinned version was refused; made with the newest instead");
+            (made, swapped) = creating(None);
         }
+        let (result, mut handle) = made?;
         if result != OK || handle.is_null() {
             return Err(format!("the context could not be made (FidelityFX {result})"));
         }
@@ -311,7 +413,15 @@ impl Context {
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
         // SAFETY: a context the runtime made; it writes the usage.
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, next: AtomicU64::new(0), provider, memory })
+        if host.is_some() {
+            let shadow = crate::fgcar::shadow_on();
+            if swapped.interpolation && (swapped.disocclusion || !wanted.car) {
+                tracing::info!(provider, ?wanted, shadow, "FSR frame generation fixes: AMD's passes swapped for ours");
+            } else {
+                tracing::warn!(provider, ?wanted, ?swapped, "FSR frame generation fixes: AMD's passes not found; off");
+            }
+        }
+        Ok(Context { handle, next: AtomicU64::new(0), provider, memory, patched: swapped })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
@@ -321,7 +431,11 @@ impl Context {
         let frame = self.next.fetch_add(1, Relaxed);
         let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
         let mut handle = self.handle;
-        let configure = Configure {
+        let mut distortion = f.distortion.map(|field| RegisterDistortion {
+            header: Header::new(REGISTER_DISTORTION),
+            resource: ffx::resource(field, ffx::STATE_COMPUTE_READ),
+        });
+        let mut configure = Configure {
             header: Header::new(ffx::CONFIGURE_FRAMEGENERATION),
             swap_chain: f.swap_chain,
             present_callback: std::ptr::null(),
@@ -336,8 +450,11 @@ impl Context {
             rect,
             frame,
         };
-        // SAFETY: a context the runtime made and a description that lives
-        // until the call returns.
+        if let Some(d) = &mut distortion {
+            configure.header.next = &mut d.header;
+        }
+        // SAFETY: a context the runtime made and a chain of descriptions that
+        // live until the call returns.
         let result = unsafe { (api.configure)(&mut handle, &configure.header) };
         if result != OK {
             return Err(format!("configuring returned FidelityFX {result}"));

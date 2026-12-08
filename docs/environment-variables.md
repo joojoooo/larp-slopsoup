@@ -77,6 +77,9 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 | `LARP_SKIP_EMPTY_LISTS` | `0` to disable | on | Omits untouched host command lists with no ordering or counting commands (global/legacy barriers or occlusion queries) from `ExecuteCommandLists`. Automatically inactive when `LARP_CARD_TIMES`, Tracy cardzones, or `LARP_GPU_TIMING` is active. |
 | `LARP_FSR_AUTO_EXPOSURE` | `0`, `off`, `false`, `no` to disable | title / FSR default | Experimental AMD FSR-only override: clears `FFX_UPSCALE_ENABLE_AUTO_EXPOSURE` when creating the FSR context. Unset preserves the title's flags. Ignored by DLSS and DittoSR. |
 | `LARP_FSR_PRE_EXPOSURE` | positive finite float (e.g. `0.25`) | title default | Experimental AMD FSR-only override for `DispatchUpscale::pre_exposure`. Invalid, zero, negative, NaN and infinite values are ignored. Ignored by DLSS and DittoSR. |
+| `LARP_FG_CAR_FIX` | `0`, `off`, `false`, `no` to disable | on | FSR 3.1 frame generation only (not FSR 4's ML generator): keeps the player's car from smearing across the road behind it, by swapping AMD's disocclusion pass for a patched build (`patches/fsr3-car-disocclusion.patch`). Needs the shipped `amd_fidelityfx_framegeneration_dx12.dll` 4.0.2.4555; `play.log` says which passes were swapped. |
+| `LARP_FG_CAR_SHADOW` | `0`, `off`, `false`, `no` to disable | on | With `LARP_FG_CAR_FIX`. Stops the car's shadow edge from flickering at speed (`patches/fsr3-car-shadow.patch`). |
+| `LARP_FG_EDGE_FIX` | `0`, `off`, `false`, `no` to disable | on | FSR 3.1 frame generation only: removes the smeared band along the screen's edges while the camera moves, by fading to the current frame near the edges (`patches/fsr3-edge-fade.patch`). Same DLL requirement as `LARP_FG_CAR_FIX`, independent of it. |
 
 ### Additional GPU and input controls
 
