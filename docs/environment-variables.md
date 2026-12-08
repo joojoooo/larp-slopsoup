@@ -98,6 +98,10 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 | `LARP_SHADER_REPLACE` | folder, `0`, `off`, `false`, `no` | shipped folder | Overrides the shader replacement directory or disables replacements. |
 | `LARP_CORES` | `fast`, `ccd`, `title`, `free` | `fast` | `ccd` can select one fitting L3 domain on a symmetric multi-CCD CPU. The 7800X3D has one V-Cache CCD. |
 | `LARP_OPT_COPY_BATCH` | `0` or `off` to disable | on | Batches and coalesces GPU uploads. |
+| `LARP_COPY_ENHANCED_BARRIER` | `0`/`off`, `1`/`on` (restart required) | `off` on AMD, `on` elsewhere | Temporary override for single-list `COPY`-queue `D3D12_BARRIER_TYPE_GLOBAL` batching; disabled on AMD (`0x1002`) by default to avoid SDMA hangs. |
+| `LARP_SCOPED_COPY_BARRIER` | `0`/`off`/`false`/`no` to disable | on | Narrows buffer-only copy waits (`copy_owned`, `owned_footprint_source`, `passrec`) to buffer/shader/copy/RT stages without draining `RENDER_TARGET`/`DEPTH_STENCIL`. |
+| `LARP_OPT_RELEASE_HELD` | `0` or `off` to disable | on | Makes speculative `queue::release_held` non-blocking, coalesces adjacent ready `Held::Run` batches, and moves completed upload/shadow `Release()` drops to `larp-reaper` (up to 64 MiB). |
+| `LARP_VANISH_LOG` | `1` to enable | off | Logs every report line when texture slots become null after release, views resolve to no texture, or detiled textures have missing pages. |
 | `LARP_DESCRIPTOR_STRIPES` | `0`, `1`, `2` | `0` | Uses 64 low-bit locks by default. Modes 1 and 2 hash indices into up to 1,024 or 16,384 locks per heap. |
 | `LARP_KEEP_WORLD_LOAD` | `1` | off | Keeps up to 256 graphics pipelines made during the initial world load while commit headroom permits. |
 | `LARP_QUAD_VARIANT_WAIT` | `1` | off | Allows waiting for non-lasting quad-mask variants. |

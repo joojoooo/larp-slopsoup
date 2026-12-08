@@ -129,6 +129,10 @@ pub(crate) struct Host {
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
     adapter: Option<IDXGIAdapter3>,
+    /// Whether `copy_send_refs` batches overlapping runs into one list with a
+    /// `D3D12_BARRIER_TYPE_GLOBAL` enhanced barrier, resolved per adapter/Host
+    /// (`false` on AMD `0x1002` by default, overrideable via `LARP_COPY_ENHANCED_BARRIER`).
+    copy_enhanced_barrier: bool,
     /// Cached host root signatures and serialized blobs scoped to `device`,
     /// so every `ID3D12RootSignature` COM reference releases when `Host` drops.
     pub(crate) root_signatures: crate::pipeline::host::RootSignatureCache,
@@ -1128,20 +1132,142 @@ pub(crate) fn retire<T: 'static>(object: T) {
         .push((started, Retired(Box::new(object))));
 }
 
+/// Bounded background reaper for release-only GPU objects (upload buffers,
+/// shadow Arcs) whose `Drop` performs only COM `Release()` / memory free —
+/// never completion side effects such as `rt::Remake`.
+type ReleaseEntry = (u64, usize, Box<dyn std::any::Any + Send>);
+static RETIRED_RELEASE: Mutex<Vec<ReleaseEntry>> = Mutex::new(Vec::new());
+/// Approximate upload bytes currently queued in `larp-reaper`; batches that
+/// would push retained memory over `REAPER_BYTE_BUDGET` drop inline instead.
+static REAPER_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const REAPER_BYTE_BUDGET: usize = 64 * 1024 * 1024;
+
+pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
+    let started = STARTED.load(Ordering::Acquire);
+    if started <= FINISHED.load(Ordering::Acquire) {
+        RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
+        drop(object);
+        return;
+    }
+    RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
+    RETIRED_RELEASE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((started, bytes, Box::new(object)));
+}
+
+fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<ReleaseEntry>)>> {
+    static TX: OnceLock<Option<std::sync::mpsc::SyncSender<(usize, Vec<ReleaseEntry>)>>> =
+        OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(usize, Vec<ReleaseEntry>)>(64);
+        std::thread::Builder::new()
+            .name("larp-reaper".into())
+            .spawn(move || {
+                #[cfg(windows)]
+                unsafe {
+                    use windows::Win32::System::Threading::{
+                        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+                    };
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                }
+                while let Ok((bytes, batch)) = rx.recv() {
+                    drop(batch);
+                    if bytes != 0 {
+                        REAPER_BYTES.fetch_sub(bytes, Ordering::Relaxed);
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    })
+    .as_ref()
+}
+
+/// Immediately offloads an already-settled release-only object to `larp-reaper`
+/// when `LARP_OPT_RELEASE_HELD` is active and within budget; else drops inline.
+pub(crate) fn reap_now<T: Send + 'static>(bytes: usize, object: T) {
+    if crate::perf_flags::opt_release_held()
+        && bytes <= REAPER_BYTE_BUDGET
+        && let Some(tx) = reaper_tx()
+    {
+        let prev = REAPER_BYTES.fetch_add(bytes, Ordering::Relaxed);
+        if prev.saturating_add(bytes) <= REAPER_BYTE_BUDGET {
+            let entry: ReleaseEntry = (0, bytes, Box::new(object));
+            if let Err(
+                std::sync::mpsc::TrySendError::Full((b, batch))
+                | std::sync::mpsc::TrySendError::Disconnected((b, batch)),
+            ) = tx.try_send((bytes, vec![entry]))
+            {
+                if b != 0 {
+                    REAPER_BYTES.fetch_sub(b, Ordering::Relaxed);
+                }
+                drop(batch);
+            }
+            return;
+        }
+        REAPER_BYTES.fetch_sub(bytes, Ordering::Relaxed);
+    }
+    drop(object);
+}
+
 /// Drops what waited for submissions up to `finished`.
+/// `RETIRED` (which may hold completion actions like `rt::Remake`) is always
+/// dropped synchronously before returning; `RETIRED_RELEASE` (release-only COM
+/// uploads/shadows) is handed to the bounded `larp-reaper` worker when enabled
+/// and within `REAPER_BYTE_BUDGET`, falling back to inline drop otherwise.
 fn bury(finished: u64) {
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+        if !retired.is_empty() {
+            let (done, keep) = std::mem::take(&mut *retired)
+                .into_iter()
+                .partition(|(at, _)| *at <= finished);
+            *retired = keep;
+            done
+        } else {
+            Vec::new()
+        }
+    };
+    drop(done);
+    let release_done: Vec<ReleaseEntry> = {
+        let mut retired = RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner());
         if retired.is_empty() {
             return;
         }
         let (done, keep) = std::mem::take(&mut *retired)
             .into_iter()
-            .partition(|(at, _)| *at <= finished);
+            .partition(|(at, ..)| *at <= finished);
         *retired = keep;
         done
     };
-    drop(done);
+    if release_done.is_empty() {
+        return;
+    }
+    let batch_bytes = release_done
+        .iter()
+        .fold(0usize, |acc, (_, b, _)| acc.saturating_add(*b));
+    if crate::perf_flags::opt_release_held()
+        && batch_bytes <= REAPER_BYTE_BUDGET
+        && let Some(tx) = reaper_tx()
+    {
+        let prev = REAPER_BYTES.fetch_add(batch_bytes, Ordering::Relaxed);
+        if prev.saturating_add(batch_bytes) <= REAPER_BYTE_BUDGET {
+            if let Err(
+                std::sync::mpsc::TrySendError::Full((bytes, batch))
+                | std::sync::mpsc::TrySendError::Disconnected((bytes, batch)),
+            ) = tx.try_send((batch_bytes, release_done))
+            {
+                if bytes != 0 {
+                    REAPER_BYTES.fetch_sub(bytes, Ordering::Relaxed);
+                }
+                drop(batch);
+            }
+            return;
+        }
+        REAPER_BYTES.fetch_sub(batch_bytes, Ordering::Relaxed);
+    }
+    drop(release_done);
 }
 
 /// Objects [`retire`] dropped at once (no submission was running) and
@@ -1301,6 +1427,12 @@ static COPY_BACK: [std::sync::atomic::AtomicU64; 2] =
 /// card reached it with nothing newer sent; the next send to that queue
 /// ends that queue's idle stretch.
 static CARD_CLOCK_US: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// Set while [`Host::card_sent`] runs during the current meter second.
+static CARD_CLOCK_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn card_clock_needed() -> bool {
+    cfg!(feature = "diagnostics") || crate::overlay::shown()
+}
 
 /// Of the thread that holds the submission lock: the microseconds it has
 /// worked so far (preparing, copying back; not its waits for the card), and
@@ -1310,6 +1442,10 @@ static WORKING: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::
 /// The thread that holds the submission lock starts (`on`) or stops
 /// working; whether it worked until now.
 fn working(on: bool) -> bool {
+    if !card_clock_needed() {
+        WORKING[1].store(0, Ordering::Relaxed);
+        return false;
+    }
     let now = now_us() + 1;
     let since = WORKING[1].swap(if on { now } else { 0 }, Ordering::Relaxed);
     if since != 0 {
@@ -1328,7 +1464,9 @@ fn worked() -> u64 {
 /// The thread that holds the submission lock stood waiting for the card
 /// from `since` until now ([`CARD_CLOCK_US`]).
 fn stood(since: std::time::Instant) {
-    CARD_CLOCK_US[2].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+    if card_clock_needed() {
+        CARD_CLOCK_US[2].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
 }
 
 /// What [`CARD_CLOCK_US`] is measured with.
@@ -1343,6 +1481,8 @@ struct CardClock {
     sent: [std::sync::Condvar; 2],
     /// Per queue: a wait for the other queue was put on it.
     waits: [std::sync::Condvar; 2],
+    /// Paused while neither overlay nor diagnostics needed the clock.
+    paused: std::sync::atomic::AtomicBool,
 }
 
 /// [`CardClock`]'s state.
@@ -1548,8 +1688,12 @@ fn presents_ahead_line() {
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
 /// frame's time. Returns the card's busy share by this count, in percent.
 fn card_clock_line(frames: f64, ms: f64) -> f64 {
+    let active = CARD_CLOCK_ACTIVE.swap(false, Ordering::Relaxed);
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
+    if !active {
+        return f64::NAN;
+    }
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
     tracing::debug!(
         "the card's clock per frame: nothing of ours queued {idle:.1} ms (the card about {:.0}% busy by this count), \
@@ -1917,8 +2061,30 @@ fn create() -> windows::core::Result<Host> {
         let native = !on_wine();
         // PIX can also launch this process with the GPU capturer already loaded.
         let pix = native && (crate::pix::capturing() || GetModuleHandleW(w!("WinPixGpuCapturer.dll")).is_ok());
+        let preferred = match CreateDXGIFactory1::<IDXGIFactory6>() {
+            Ok(factory) => factory
+                .EnumAdapterByGpuPreference::<IDXGIAdapter1>(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
+                .ok(),
+            Err(_) => None,
+        };
         let mut device: Option<ID3D12Device> = None;
-        D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+        if let Some(ref adapter) = preferred {
+            if let Ok(desc) = adapter.GetDesc1() {
+                let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+                tracing::info!(
+                    adapter = %String::from_utf16_lossy(&desc.Description[..len]),
+                    vendor = format_args!("{:#06x}", desc.VendorId),
+                    "host device: selected high-performance adapter"
+                );
+            }
+            if let Err(e) = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device) {
+                tracing::warn!(error = %e, "host device: high-performance adapter failed D3D12CreateDevice; falling back to default");
+                device = None;
+                D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+            }
+        } else {
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+        }
         let device = device.ok_or_else(windows::core::Error::empty)?;
         #[cfg(feature = "aftermath")]
         crate::aftermath::initialize(&device);
@@ -1948,6 +2114,24 @@ fn create() -> windows::core::Result<Host> {
                 .unwrap_or(o1.WaveLaneCountMax);
             tracing::info!(lanes = max, "host device: shaders translated for waves of this many lanes");
             larp_shader::emit::set_host_max_wave(max);
+        }
+        let mut o4 = D3D12_FEATURE_DATA_D3D12_OPTIONS4::default();
+        if device
+            .CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS4,
+                (&raw mut o4).cast(),
+                size_of_val(&o4) as u32,
+            )
+            .is_ok()
+        {
+            let supported = o4.Native16BitShaderOpsSupported.as_bool();
+            // `LARP_NATIVE_F16=0` keeps the f32 emulation on hardware that has
+            // native 16-bit ops (a switch for comparing pictures; the shader
+            // cache keys follow the flag, so each setting keeps its own).
+            let asked_off = std::env::var("LARP_NATIVE_F16").is_ok_and(|v| v.trim() == "0");
+            let native_16bit = supported && !asked_off;
+            tracing::info!(supported, native_16bit, "host device: native 16-bit shader ops (LARP_NATIVE_F16=0: off)");
+            larp_shader::emit::set_host_native16(native_16bit);
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -1998,13 +2182,23 @@ fn create() -> windows::core::Result<Host> {
             .ok();
         // AMD (VendorId 0x1002): the AMD-only translation workarounds (BVH builder
         // atomic UAV fences, `larp_shader::emit::bvh_fences_enabled`); NVIDIA unaffected.
-        let is_amd = adapter
+        let vendor_id = adapter
             .as_ref()
             .and_then(|a| a.GetDesc1().ok())
-            .is_some_and(|d| d.VendorId == 0x1002);
+            .map_or(0, |d| d.VendorId);
+        let is_amd = vendor_id == AMD_VENDOR_ID;
         if native {
             set_windows_identity(adapter.as_ref().and_then(|adapter| windows_pipeline_identity(adapter, pix)));
         }
+        let copy_enhanced_barrier = copy_enhanced_barrier_for_vendor(
+            vendor_id,
+            std::env::var("LARP_COPY_ENHANCED_BARRIER").ok().as_deref(),
+        );
+        tracing::info!(
+            enabled = copy_enhanced_barrier,
+            amd = is_amd,
+            "copy queue: single-list enhanced barrier batching"
+        );
         larp_shader::emit::set_host_amd(is_amd);
         if is_amd {
             tracing::info!(
@@ -2040,6 +2234,7 @@ fn create() -> windows::core::Result<Host> {
             messages,
             presenter: Mutex::new(None),
             adapter,
+            copy_enhanced_barrier,
             root_signatures: crate::pipeline::host::RootSignatureCache::default(),
         })
     }
@@ -2156,6 +2351,7 @@ pub(crate) struct HostList {
     /// list's is `None` once given back: it holds nothing to run then.
     leases: Mutex<[Option<crate::allocators::Lease>; 3]>,
     /// The pipelines the list binds, for reports of slow submissions.
+    #[cfg(feature = "diagnostics")]
     pipelines: Mutex<std::collections::BTreeSet<String>>,
     /// The work its indirect executions may still do (`indirect`): a
     /// shader-writable word, zeroed when the list is submitted, and after
@@ -6652,6 +6848,7 @@ impl Host {
                 prelude,
                 behind: OnceLock::new(),
                 leases: Mutex::new([lease, None, None]),
+                #[cfg(feature = "diagnostics")]
                 pipelines: Mutex::default(),
                 budget: OnceLock::new(),
                 card_budget: OnceLock::new(),
@@ -6677,10 +6874,17 @@ impl Host {
         }
     }
 
-    /// The card's clock ([`CARD_CLOCK_US`]), made at the first send.
+    /// The card's clock ([`CARD_CLOCK_US`]), made at the first send when
+    /// needed (overlay shown or diagnostics).
     fn card_clock(&self) -> Option<&'static CardClock> {
         static CLOCK: OnceLock<Option<CardClock>> = OnceLock::new();
         static WATCH: std::sync::Once = std::sync::Once::new();
+        if !card_clock_needed() {
+            if let Some(Some(clock)) = CLOCK.get() {
+                clock.paused.store(true, Ordering::Relaxed);
+            }
+            return None;
+        }
         let clock = CLOCK
             .get_or_init(|| {
                 // SAFETY: plain fences on our device.
@@ -6699,6 +6903,7 @@ impl Host {
                     }),
                     sent: [std::sync::Condvar::new(), std::sync::Condvar::new()],
                     waits: [std::sync::Condvar::new(), std::sync::Condvar::new()],
+                    paused: std::sync::atomic::AtomicBool::new(false),
                 })
             })
             .as_ref()?;
@@ -6714,6 +6919,16 @@ impl Host {
                 }
             }
         });
+        if clock.paused.swap(false, Ordering::AcqRel) {
+            let mut state = clock.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.idle = [None; 2];
+            state.none = None;
+            state.held = [None; 2];
+            state.both = None;
+            for q in &mut state.waits {
+                q.clear();
+            }
+        }
         Some(clock)
     }
 
@@ -6856,11 +7071,15 @@ impl Host {
             if !pieces.is_empty() {
                 crate::pieces::sent(&pieces);
             }
+            let mut retired_bytes: usize = pieces
+                .iter()
+                .fold(0usize, |acc, c| acc.saturating_add(c.len as usize));
             let mut retired_up: Vec<ID3D12Resource> = Vec::new();
             let mut retired_shadows: Vec<std::sync::Arc<crate::shadow::Shadow>> =
                 Vec::with_capacity(up.len());
             for send in up {
                 if send.own_buffer() {
+                    retired_bytes = retired_bytes.saturating_add(send.len as usize);
                     retired_up.push(send.upload);
                 }
                 retired_shadows.push(send.copy);
@@ -6868,12 +7087,13 @@ impl Host {
             if let Some((queued, _buffer)) = heap {
                 for q in queued {
                     if q.arena.is_none() {
+                        retired_bytes = retired_bytes.saturating_add(q.len as usize);
                         retired_up.push(q.buffer);
                     }
                 }
             }
             if !pieces.is_empty() || !retired_up.is_empty() || !retired_shadows.is_empty() {
-                retire((pieces, retired_up, retired_shadows));
+                retire_release(retired_bytes, (pieces, retired_up, retired_shadows));
             }
         }
         if owned.is_empty() {
@@ -6914,14 +7134,16 @@ impl Host {
         self.card_sent(crate::queues::GRAPHICS);
         let mut held: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::with_capacity(owned.len());
         let mut retired_up: Vec<ID3D12Resource> = Vec::new();
+        let mut retired_bytes: usize = 0;
         for send in owned {
             if send.own_buffer() {
+                retired_bytes = retired_bytes.saturating_add(send.len as usize);
                 retired_up.push(send.upload);
             }
             held.push(send.copy);
         }
         if !retired_up.is_empty() {
-            retire(retired_up);
+            retire_release(retired_bytes, retired_up);
         }
         keep_small(number, (lease, list), held);
     }
@@ -6950,12 +7172,17 @@ impl Host {
             // whose queue runs behind the copies: the copies they go into,
             // and the upload buffers of their own (an arena's piece is kept
             // by its arena until then).
+            let mut retired_bytes: usize = 0;
+            let mut retired_up: Vec<ID3D12Resource> = Vec::new();
+            let mut retired_shadows: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::with_capacity(up.len());
             for send in up {
                 if send.own_buffer() {
-                    retire(send.upload);
+                    retired_bytes = retired_bytes.saturating_add(send.len as usize);
+                    retired_up.push(send.upload);
                 }
-                retire(send.copy);
+                retired_shadows.push(send.copy);
             }
+            retire_release(retired_bytes, (retired_up, retired_shadows));
         }
         if owned.is_empty() {
             return;
@@ -6988,14 +7215,20 @@ impl Host {
             fail(format_args!("readback objects' bytes could not be sent up ({e})"));
         }
         self.card_sent(crate::queues::GRAPHICS);
-        let mut held: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::new();
+        let mut held: Vec<std::sync::Arc<crate::shadow::Shadow>> = Vec::with_capacity(owned.len());
+        let mut retired_up: Vec<ID3D12Resource> = Vec::new();
+        let mut retired_bytes: usize = 0;
         for send in owned {
             // Until this submission has finished (it is counted started);
             // an arena's piece is kept by its arena until then.
             if send.own_buffer() {
-                retire(send.upload);
+                retired_bytes = retired_bytes.saturating_add(send.len as usize);
+                retired_up.push(send.upload);
             }
             held.push(send.copy);
+        }
+        if !retired_up.is_empty() {
+            retire_release(retired_bytes, retired_up);
         }
         keep_small(number, (lease, list), held);
     }
@@ -7088,7 +7321,13 @@ impl Host {
             });
         };
         let mut first_list: Option<Small> = None;
-        if opt && count > 1 {
+        // Enhanced GLOBAL barriers on D3D12_COMMAND_LIST_TYPE_COPY (AMD SDMA)
+        // can trigger 0x887A0006 device hangs on AMD Windows drivers; order
+        // overlapping runs via separate ExecuteCommandLists submissions per Host
+        // when `copy_enhanced_barrier` is false (default on AMD).
+        if copy_submission_path(opt, count, self.copy_enhanced_barrier)
+            == CopySubmissionPath::SingleListGlobalBarrier
+        {
             let Some((lease, list)) = self.copy_list() else {
                 fail(format_args!("no list for the copy queue"));
             };
@@ -7628,6 +7867,7 @@ impl Host {
         let Some(clock) = self.card_clock() else {
             return;
         };
+        CARD_CLOCK_ACTIVE.store(true, Ordering::Relaxed);
         let _host = crate::submitzones::within(crate::submitzones::Kind::Host);
         let mut state = clock.state.lock().unwrap_or_else(|e| e.into_inner());
         state.sent[queue] += 1;
@@ -9628,16 +9868,9 @@ impl Host {
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
         } else if now_ms() > SWEPT.load(Ordering::Relaxed) + SWEEP_SETTLE_MS {
-            // With the present sent ahead nothing else brings a moment
-            // with nothing in the air: one is made for the sweep.
-            #[cfg(feature = "diagnostics")]
-            let waiting = std::time::Instant::now();
-            self.settle(&mut submitted, WHY_SYNC);
-            #[cfg(feature = "diagnostics")]
-            {
-                READ_SETTLES[6].fetch_add(1, Ordering::Relaxed);
-                READ_SETTLES[7].fetch_add(waiting.elapsed().as_micros() as u64, Ordering::Relaxed);
-            }
+            // Run sweep without draining the GPU pipeline: stage::sweep and
+            // shadow::let_go_idle guard in-flight resources via IDLE_FRAMES,
+            // refcounts, and deferred retirement (`retire_release`).
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
@@ -10175,16 +10408,22 @@ impl Host {
         });
         // The host resets a device whose submission runs for about 2 s.
         if gpu > std::time::Duration::from_millis(250) {
-            let pipelines: std::collections::BTreeSet<String> = runs
-                .iter()
-                .flat_map(|l| l.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone())
-                .collect();
-            tracing::warn!(ms = gpu.as_millis(), lists = runs.len(), ?pipelines, "host submission: slow, over 250 ms");
+            #[cfg(feature = "diagnostics")]
+            {
+                let pipelines: std::collections::BTreeSet<String> = runs
+                    .iter()
+                    .flat_map(|l| l.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone())
+                    .collect();
+                tracing::warn!(ms = gpu.as_millis(), lists = runs.len(), ?pipelines, "host submission: slow, over 250 ms");
+            }
+            #[cfg(not(feature = "diagnostics"))]
+            tracing::warn!(ms = gpu.as_millis(), lists = runs.len(), "host submission: slow, over 250 ms");
         }
         // SAFETY: a plain query.
         if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
             // Flights sent ahead were settled before this submission was
             // sent: the card stood in one of these lists.
+            #[cfg(feature = "diagnostics")]
             for (n, run) in runs.iter().enumerate() {
                 let pipelines = run.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 tracing::error!("the submission at the removal, list {n} of {}: pipelines {pipelines:?}", runs.len());
@@ -10348,9 +10587,12 @@ impl Host {
                     });
                     if done > 0 {
                         text.push_str(&in_flight(history, &markers, done as usize));
-                    } else if let Some(r) = run {
-                        let pipelines = r.pipelines.lock().unwrap_or_else(|e| e.into_inner());
-                        text.push_str(&format!(", its pipelines {pipelines:?}"));
+                    } else {
+                        #[cfg(feature = "diagnostics")]
+                        if let Some(r) = run {
+                            let pipelines = r.pipelines.lock().unwrap_or_else(|e| e.into_inner());
+                            text.push_str(&format!(", its pipelines {pipelines:?}"));
+                        }
                     }
                 }
                 plain = p.pNext;
@@ -10674,6 +10916,7 @@ impl HostList {
         self.must_run.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
+        #[cfg(feature = "diagnostics")]
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.repeat.store(0, Ordering::Relaxed);
@@ -11169,10 +11412,15 @@ impl HostList {
 
     /// Notes a pipeline the list binds.
     pub(crate) fn used_pipeline(&self, name: &str) {
-        let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
-        if !pipelines.contains(name) {
-            pipelines.insert(name.to_owned());
+        #[cfg(feature = "diagnostics")]
+        {
+            let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
+            if !pipelines.contains(name) {
+                pipelines.insert(name.to_owned());
+            }
         }
+        #[cfg(not(feature = "diagnostics"))]
+        let _ = name;
     }
 
     fn deferred(&self) -> std::sync::MutexGuard<'_, Deferred> {
@@ -12668,27 +12916,39 @@ fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
         #[cfg(not(feature = "diagnostics"))]
         let _ = (i, noted);
         for (k, &n) in f.order.iter().enumerate() {
-            let Some(list) = f.lists.get(n).map(crate::list::Detached::host) else { continue };
-            let pipelines = list.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone();
             #[cfg(feature = "diagnostics")]
-            let notes = list.notes.lock().unwrap_or_else(|e| e.into_inner());
-            #[cfg(feature = "diagnostics")]
-            let count = format!("{} commands noted, ", notes.len());
-            #[cfg(not(feature = "diagnostics"))]
-            let count = "";
-            say!(
-                "{what}, submission {} ({} queue, fence {}), list {n} ({} of {} as they run): {count}pipelines {pipelines:?}",
-                f.number,
-                crate::queues::name(f.queue),
-                f.fence,
-                k + 1,
-                f.order.len()
-            );
-            #[cfg(feature = "diagnostics")]
-            if i < noted {
-                for note in notes.iter().take(400) {
-                    say!("{what}, submission {}, list {n} command: {}", f.number, note.0.chars().take(6000).collect::<String>());
+            {
+                let Some(list) = f.lists.get(n).map(crate::list::Detached::host) else { continue };
+                let pipelines = list.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let notes = list.notes.lock().unwrap_or_else(|e| e.into_inner());
+                let count = format!("{} commands noted, ", notes.len());
+                say!(
+                    "{what}, submission {} ({} queue, fence {}), list {n} ({} of {} as they run): {count}pipelines {pipelines:?}",
+                    f.number,
+                    crate::queues::name(f.queue),
+                    f.fence,
+                    k + 1,
+                    f.order.len()
+                );
+                if i < noted {
+                    for note in notes.iter().take(400) {
+                        say!("{what}, submission {}, list {n} command: {}", f.number, note.0.chars().take(6000).collect::<String>());
+                    }
                 }
+            }
+            #[cfg(not(feature = "diagnostics"))]
+            {
+                if f.lists.get(n).is_none() {
+                    continue;
+                }
+                say!(
+                    "{what}, submission {} ({} queue, fence {}), list {n} ({} of {} as they run)",
+                    f.number,
+                    crate::queues::name(f.queue),
+                    f.fence,
+                    k + 1,
+                    f.order.len()
+                );
             }
         }
     }
@@ -13646,10 +13906,11 @@ impl Meter {
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
-                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
+                 {dropped:.2} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
                 making = crate::pipeline::making(),
             );
             crate::cardzones::report();
+            crate::texevents::vanish_report(); // `LARP_VANISH_LOG`
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
             }
@@ -14101,19 +14362,24 @@ impl Host {
                     }
                 })
                 .flatten();
-            if state != D3D12_RESOURCE_STATE_COPY_DEST {
-                to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
-            }
             // The layer's panel over the frame, if one shows.
-            let overlay =
-                if crate::overlay::shown() { crate::overlay::record(self, list, &target, format, width, height) } else { None };
+            let overlay = if crate::overlay::shown() {
+                if state != D3D12_RESOURCE_STATE_COPY_DEST {
+                    to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                }
+                crate::overlay::record(self, list, &target, format, width, height)
+            } else {
+                None
+            };
             #[cfg(feature = "diagnostics")]
             let probe = if slot.is_some() { None } else { crate::capture::probe(&self.device, list, texture) };
             // Diagnostics: rows for the pass recorder's flash detector.
             #[cfg(feature = "diagnostics")]
             let rows = crate::passrec::rows(list, texture, frame);
             crate::barriers::record_textures(list, &unread);
-            list.ResourceBarrier(&[transition(&target, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)]);
+            if state != D3D12_RESOURCE_STATE_PRESENT {
+                to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
+            }
             crate::cardzones::layer_close(list);
             copy.close();
             let flown = match slot {
@@ -15495,6 +15761,144 @@ mod switch_tests {
     }
 }
 
+
+const AMD_VENDOR_ID: u32 = 0x1002;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopySubmissionPath {
+    SingleListGlobalBarrier,
+    SeparateExecutePerRun,
+}
+
+/// Temporary diagnostic escape hatch (`LARP_COPY_ENHANCED_BARRIER`) controlling
+/// whether single-list `D3D12_BARRIER_TYPE_GLOBAL` batching on the COPY queue
+/// is allowed for an adapter. Defaults to `false` on AMD (`0x1002`) where SDMA
+/// `GLOBAL` barriers trigger `0x887A0006`, and `true` on other vendors.
+///
+/// Removal criterion: remove this temporary diagnostic override once AMD
+/// Windows drivers no longer hang (`0x887A0006`) on COPY-queue
+/// `D3D12_BARRIER_TYPE_GLOBAL` or once copy-queue barrier handling is unified.
+fn copy_enhanced_barrier_for_vendor(vendor_id: u32, env_val: Option<&str>) -> bool {
+    let is_amd = vendor_id == AMD_VENDOR_ID;
+    match env_val.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "on" | "true" | "yes") => true,
+        Some("0" | "off" | "false" | "no") => false,
+        _ => !is_amd,
+    }
+}
+
+fn copy_submission_path(
+    opt: bool,
+    run_count: usize,
+    allow_enhanced_barrier: bool,
+) -> CopySubmissionPath {
+    if opt && allow_enhanced_barrier && run_count > 1 {
+        CopySubmissionPath::SingleListGlobalBarrier
+    } else {
+        CopySubmissionPath::SeparateExecutePerRun
+    }
+}
+
+#[cfg(test)]
+mod copy_enhanced_barrier_tests {
+    use super::{AMD_VENDOR_ID, CopySubmissionPath, copy_enhanced_barrier_for_vendor, copy_submission_path};
+
+    const NVIDIA_VENDOR_ID: u32 = 0x10de;
+    const INTEL_VENDOR_ID: u32 = 0x8086;
+
+    #[test]
+    fn multi_adapter_decisions_stay_independent_and_pick_expected_submission_paths() {
+        let nv_allow = copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, None);
+        let amd_allow = copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, None);
+        let intel_allow = copy_enhanced_barrier_for_vendor(INTEL_VENDOR_ID, None);
+        assert!(nv_allow);
+        assert!(!amd_allow);
+        assert!(intel_allow);
+
+        assert_eq!(
+            copy_submission_path(true, 3, amd_allow),
+            CopySubmissionPath::SeparateExecutePerRun
+        );
+        assert_eq!(
+            copy_submission_path(true, 3, nv_allow),
+            CopySubmissionPath::SingleListGlobalBarrier
+        );
+        assert_eq!(
+            copy_submission_path(true, 3, intel_allow),
+            CopySubmissionPath::SingleListGlobalBarrier
+        );
+        assert_eq!(
+            copy_submission_path(true, 2, copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, None)),
+            CopySubmissionPath::SeparateExecutePerRun
+        );
+        assert_eq!(
+            copy_submission_path(true, 2, copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, None)),
+            CopySubmissionPath::SingleListGlobalBarrier
+        );
+    }
+
+    #[test]
+    fn single_run_or_disabled_batching_always_uses_separate_submissions() {
+        for allow in [false, true] {
+            assert_eq!(
+                copy_submission_path(true, 0, allow),
+                CopySubmissionPath::SeparateExecutePerRun
+            );
+            assert_eq!(
+                copy_submission_path(true, 1, allow),
+                CopySubmissionPath::SeparateExecutePerRun
+            );
+            assert_eq!(
+                copy_submission_path(false, 4, allow),
+                CopySubmissionPath::SeparateExecutePerRun
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_enable_overrides_amd_default_and_selects_barrier_path() {
+        for raw in ["1", "on", " TRUE ", "Yes"] {
+            let amd = copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, Some(raw));
+            let nv = copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, Some(raw));
+            assert_eq!(
+                copy_submission_path(true, 2, amd),
+                CopySubmissionPath::SingleListGlobalBarrier,
+                "failed for {raw:?}"
+            );
+            assert_eq!(
+                copy_submission_path(true, 2, nv),
+                CopySubmissionPath::SingleListGlobalBarrier,
+                "failed for {raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_disable_overrides_non_amd_default_and_forces_separate_path() {
+        for raw in ["0", "off", " False ", "NO"] {
+            let amd = copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, Some(raw));
+            let nv = copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, Some(raw));
+            assert_eq!(
+                copy_submission_path(true, 2, amd),
+                CopySubmissionPath::SeparateExecutePerRun,
+                "failed for {raw:?}"
+            );
+            assert_eq!(
+                copy_submission_path(true, 2, nv),
+                CopySubmissionPath::SeparateExecutePerRun,
+                "failed for {raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_or_unknown_values_fall_back_to_vendor_default() {
+        for raw in ["", "   ", "maybe", "2"] {
+            assert!(!copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, Some(raw)), "failed for {raw:?}");
+            assert!(copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, Some(raw)), "failed for {raw:?}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod initialized_host_tests {

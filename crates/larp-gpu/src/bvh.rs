@@ -17,7 +17,7 @@
 
 #[cfg(feature = "diagnostics")]
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// Set once the four are in place (see [`hooked`]).
 static HOOKED: AtomicBool = AtomicBool::new(false);
@@ -56,18 +56,27 @@ pub(crate) fn packed_indices(ib: u64) -> u64 {
     // A piece's address is not memory: its system copy is read
     // (`crate::pieces`).
     let ib = crate::pieces::readable(ib, 12, crate::pieces::Reader::PackedIndices);
-    let (Some(d0), Some(d1)) = (read::<u32>(ib), read::<u32>(ib + 4)) else {
+    let Some([d0, d1]) = read::<[u32; 2]>(ib) else {
         return 0;
     };
     let blocks = u64::from(d0 & 0x1FFFF);
-    let mut records = vec![0u8; (blocks * 16) as usize];
-    if records.is_empty() || crate::host::read_into((ib + 12) as *const u8, &mut records) {
-        packed_indices_len(d0, d1, &records)
-    } else {
-        // The records could not be read: the furthest placement falls back
-        // to the format's maximum.
-        packed_indices_len(d0, d1, &[])
+    let need = (blocks * 16) as usize;
+    if need == 0 {
+        return packed_indices_len(d0, d1, &[]);
     }
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    SCRATCH.with_borrow_mut(|records| {
+        records.resize(need, 0);
+        if crate::host::read_into((ib + 12) as *const u8, &mut records[..need]) {
+            packed_indices_len(d0, d1, &records[..need])
+        } else {
+            // The records could not be read: the furthest placement falls back
+            // to the format's maximum.
+            packed_indices_len(d0, d1, &[])
+        }
+    })
 }
 
 /// The header and block-record arithmetic of [`packed_indices`], pure: the
@@ -198,34 +207,48 @@ pub fn arena_at(global: usize, failures: Option<usize>) {
     FAILURES.store(failures.unwrap_or(0), Ordering::Release);
 }
 
-/// The title's arena object and its vtable entry at `slot`; `None` without one (not known for
-/// this build, none made yet, or after the device's end).
-fn arena_entry(slot: u64) -> Option<(u64, u64)> {
+/// Cached vtable entries (`+0x48` size, `+0xC0` owns) for the current
+/// `g_mem_bvh_arena_q` object: avoids 2 extra `ReadProcessMemory` syscalls per
+/// arena query when the arena pointer has not changed.
+static CACHED_ARENA: AtomicU64 = AtomicU64::new(0);
+static CACHED_SIZE_FN: AtomicU64 = AtomicU64::new(0);
+static CACHED_OWNS_FN: AtomicU64 = AtomicU64::new(0);
+
+/// The title's arena object and its cached `(size_fn +0x48, owns_fn +0xC0)`
+/// vtable entries; `None` without one.
+fn arena_entries() -> Option<(u64, u64, u64)> {
     let global = ARENA.load(Ordering::Acquire) as u64;
     let arena = read::<u64>(global).filter(|&a| a != 0)?;
-    let entry = read::<u64>(read::<u64>(arena)? + slot).filter(|&f| f != 0)?;
-    Some((arena, entry))
+    if CACHED_ARENA.load(Ordering::Acquire) == arena {
+        let size_fn = CACHED_SIZE_FN.load(Ordering::Relaxed);
+        let owns_fn = CACHED_OWNS_FN.load(Ordering::Relaxed);
+        if size_fn != 0 && owns_fn != 0 {
+            return Some((arena, size_fn, owns_fn));
+        }
+    }
+    let vtable = read::<u64>(arena)?;
+    let size_fn = read::<u64>(vtable + 0x48).filter(|&f| f != 0)?;
+    let owns_fn = read::<u64>(vtable + 0xC0).filter(|&f| f != 0)?;
+    CACHED_SIZE_FN.store(size_fn, Ordering::Relaxed);
+    CACHED_OWNS_FN.store(owns_fn, Ordering::Relaxed);
+    CACHED_ARENA.store(arena, Ordering::Release);
+    Some((arena, size_fn, owns_fn))
 }
 
-/// The size of the range the title's structure arena handed out at `at` (on its 256 bytes), 0
-/// for an address it did not hand out or without an arena. By the allocator's own size entry
-/// (its vtable's +0x48, (this, address)), which takes a lock of the title's: call it with no
-/// lock of the layer held.
-pub(crate) fn handed_out(at: u64) -> u64 {
-    let Some((arena, entry)) = arena_entry(0x48) else { return 0 };
-    // SAFETY: the title's allocator's size entry, called as the title calls it.
-    let size: extern "system" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(entry as usize) };
-    size(arena, at)
-}
-
-/// Whether `at` lies in the title's structure arena's block (its vtable's +0xC0, (this,
-/// address), what `xmem_free_bvh` asks); false without an arena. A title lock, as
-/// [`handed_out`].
-pub(crate) fn in_arena(at: u64) -> bool {
-    let Some((arena, entry)) = arena_entry(0xC0) else { return false };
+/// Whether `at` lies in the title's structure arena's block (vtable +0xC0) and, if so, the
+/// size of the range the arena handed out there (vtable +0x48, on its 256 bytes, 0 if not
+/// handed out), in a single arena pointer lookup: `Some(size)` in the arena, `None` outside
+/// or without an arena. Takes a lock of the title's: call with no lock of the layer held.
+pub(crate) fn arena_range(at: u64) -> Option<u64> {
+    let (arena, size_fn, owns_fn) = arena_entries()?;
     // SAFETY: the title's allocator's owns entry, called as `xmem_free_bvh` calls it.
-    let owns: extern "system" fn(u64, u64) -> u8 = unsafe { std::mem::transmute(entry as usize) };
-    owns(arena, at) != 0
+    let owns: extern "system" fn(u64, u64) -> u8 = unsafe { std::mem::transmute(owns_fn as usize) };
+    if owns(arena, at) == 0 {
+        return None;
+    }
+    // SAFETY: the title's allocator's size entry, called as the title calls it.
+    let size: extern "system" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(size_fn as usize) };
+    Some(size(arena, at))
 }
 
 /// The title's count of failed allocations of structure memory since its start (the larger of

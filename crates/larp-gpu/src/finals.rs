@@ -442,6 +442,19 @@ fn has_overlapping(map: &BTreeMap<usize, Arc<Final>>, from: usize, to: usize) ->
     map.range(..to).next_back().is_some_and(|(_, f)| f.end > from)
 }
 
+/// Start address of the first final range in `map` sharing a byte with
+/// `[from, to)`, if any. Because final ranges never overlap, iterating
+/// `map.range(first..to)` yields every overlapping range in ascending order
+/// without allocating.
+#[inline]
+fn first_overlap(map: &BTreeMap<usize, Arc<Final>>, from: usize, to: usize) -> Option<usize> {
+    map.range(..from)
+        .next_back()
+        .filter(|(_, f)| f.end > from)
+        .map(|(&s, _)| s)
+        .or_else(|| map.range(from..to).next().map(|(&s, _)| s))
+}
+
 /// The final ranges sharing a byte with `[from, to)`, in address order.
 fn overlapping(map: &BTreeMap<usize, Arc<Final>>, from: usize, to: usize) -> Vec<Arc<Final>> {
     // Ranges do not overlap, so their ends rise with their starts.
@@ -621,11 +634,17 @@ impl Held {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `[a, b)` of `f` is in the copy now, at `f`'s generation.
-    fn mark(&self, f: &Final, a: usize, b: usize) {
-        let mut held = self.lock();
-        let entry = held.entry(f.start).or_insert_with(|| (f.generation, Vec::new()));
-        if entry.0 != f.generation {
+    /// Inserts `[a, b)` into `held` for `(start, generation)`, coalescing
+    /// `parts` in place without allocating a temporary `Vec`.
+    fn mark_in(
+        held: &mut BTreeMap<usize, (u64, Vec<(usize, usize)>)>,
+        start: usize,
+        generation: u64,
+        a: usize,
+        b: usize,
+    ) {
+        let entry = held.entry(start).or_insert_with(|| (generation, Vec::new()));
+        if entry.0 != generation {
             // Another generation took the entry meanwhile: what was copied
             // here is not its bytes.
             return;
@@ -640,10 +659,37 @@ impl Held {
         let held = self.lock();
         match held.get(&f.start) {
             Some((generation, parts)) if *generation == f.generation => {
-                (b - a) - missing(parts, a, b).iter().map(|r| r.1 - r.0).sum::<usize>()
+                let mut miss = 0usize;
+                for_each_missing(parts, a, b, |x, y| miss += y - x);
+                (b - a) - miss
             }
             _ => 0,
         }
+    }
+}
+
+/// Calls `emit(x, y)` for each subrange of `[a, b)` not covered by `parts`
+/// (which are sorted and disjoint). Zero allocations.
+#[inline]
+fn for_each_missing(parts: &[(usize, usize)], a: usize, b: usize, mut emit: impl FnMut(usize, usize)) {
+    let mut at = a;
+    for &(x, y) in parts {
+        if y <= at {
+            continue;
+        }
+        if x >= b {
+            break;
+        }
+        if x > at {
+            emit(at, x);
+        }
+        at = at.max(y);
+        if at >= b {
+            break;
+        }
+    }
+    if at < b {
+        emit(at, b);
     }
 }
 
@@ -680,31 +726,6 @@ fn merge_interval(parts: &mut Vec<(usize, usize)>, a: usize, b: usize) {
     parts.truncate(write + 1);
 }
 
-/// `[a, b)` without `parts` (in order, apart).
-fn missing(parts: &[(usize, usize)], a: usize, b: usize) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut at = a;
-    for &(x, y) in parts {
-        if y <= at {
-            continue;
-        }
-        if x >= b {
-            break;
-        }
-        if x > at {
-            out.push((at, x));
-        }
-        at = at.max(y);
-        if at >= b {
-            break;
-        }
-    }
-    if at < b {
-        out.push((at, b));
-    }
-    out
-}
-
 /// Which reader brings a host copy up to date ([`refresh`]).
 #[derive(Clone, Copy)]
 pub(crate) enum Path {
@@ -734,25 +755,41 @@ pub(crate) fn refresh(
     if !touches(from, to) {
         return None;
     }
-    let finals = overlapping(&finals().map, from, to);
-    if finals.is_empty() {
-        return None;
-    }
     let mut plain = Vec::new();
-    let mut upload: Vec<(usize, usize, &Arc<Final>)> = Vec::new();
     #[cfg(feature = "diagnostics")]
-    let mut passed: Vec<&Arc<Final>> = Vec::new();
+    let mut upload: Vec<(usize, usize, Arc<Final>)> = Vec::new();
+    #[cfg(not(feature = "diagnostics"))]
+    let mut upload: Vec<(usize, usize, usize, u64)> = Vec::new();
+    #[cfg(feature = "diagnostics")]
+    let mut passed: Vec<Arc<Final>> = Vec::new();
     #[cfg(feature = "diagnostics")]
     let mut skipped = [0usize; CLASSES];
+    #[cfg(feature = "diagnostics")]
+    let mut met = [false; CLASSES];
     {
+        let table = finals();
+        let map = &table.map;
+        let Some(first) = first_overlap(map, from, to) else {
+            return None;
+        };
         let mut h = held.lock();
         // Entries of ranges no longer final, inside what is asked: gone.
-        h.retain(|&start, (generation, _)| {
-            !(from <= start && start < to)
-                || finals.iter().any(|f| f.start == start && f.generation == *generation)
-        });
+        // Bounded to `from..to` in O(log |h| + k) instead of scanning all of `h`.
+        let mut stale: Vec<usize> = Vec::new();
+        for (&start, &(generation, _)) in h.range(from..to) {
+            if !map.get(&start).is_some_and(|f| f.generation == generation) {
+                stale.push(start);
+            }
+        }
+        for start in stale {
+            h.remove(&start);
+        }
         let mut at = from;
-        for f in &finals {
+        for (_, f) in map.range(first..to) {
+            #[cfg(feature = "diagnostics")]
+            {
+                met[f.class as usize] = true;
+            }
             let (a, b) = (f.start.max(from), f.end.min(to));
             if at < a {
                 plain.push((at, a));
@@ -761,16 +798,24 @@ pub(crate) fn refresh(
             if entry.0 != f.generation {
                 *entry = (f.generation, Vec::new());
             }
-            let wanted = missing(&entry.1, a, b);
             #[cfg(feature = "diagnostics")]
-            {
-                let taking: usize = wanted.iter().map(|r| r.1 - r.0).sum();
-                if taking < b - a {
-                    skipped[f.class as usize] += b - a - taking;
-                    passed.push(f);
+            let mut taking = 0usize;
+            for_each_missing(&entry.1, a, b, |x, y| {
+                #[cfg(feature = "diagnostics")]
+                {
+                    taking += y - x;
+                    upload.push((x, y, f.clone()));
+                }
+                #[cfg(not(feature = "diagnostics"))]
+                upload.push((x, y, f.start, f.generation));
+            });
+            #[cfg(feature = "diagnostics")]
+            if taking < b - a {
+                skipped[f.class as usize] += b - a - taking;
+                if check::on(f.class) {
+                    passed.push(f.clone());
                 }
             }
-            upload.extend(wanted.into_iter().map(|(x, y)| (x, y, f)));
             at = b;
         }
         if at < to {
@@ -778,29 +823,40 @@ pub(crate) fn refresh(
         }
     }
     let mut copied = 0;
-    for &(a, b, f) in &upload {
-        copied += copy(a, b);
-        held.mark(f, a, b);
+    if !upload.is_empty() {
         #[cfg(feature = "diagnostics")]
         {
-            counts::uploaded(f.class, path, b - a);
-            check::taken(f);
+            for (a, b, f) in &upload {
+                copied += copy(*a, *b);
+                counts::uploaded(f.class, path, *b - *a);
+                check::taken(f);
+            }
+            let mut h = held.lock();
+            for (a, b, f) in &upload {
+                Held::mark_in(&mut h, f.start, f.generation, *a, *b);
+            }
+        }
+        #[cfg(not(feature = "diagnostics"))]
+        {
+            for &(a, b, _, _) in &upload {
+                copied += copy(a, b);
+            }
+            let mut h = held.lock();
+            for &(a, b, start, generation) in &upload {
+                Held::mark_in(&mut h, start, generation, a, b);
+            }
         }
     }
     #[cfg(feature = "diagnostics")]
     {
         let nothing_else = upload.is_empty() && plain.is_empty();
-        let mut met = [false; CLASSES];
-        for f in &finals {
-            met[f.class as usize] = true;
-        }
         for class in [Class::Streamed, Class::WcHeap] {
             if met[class as usize] {
                 counts::skipped(class, path, skipped[class as usize], nothing_else);
             }
         }
         for f in passed {
-            check::passed(f);
+            check::passed(&f);
         }
     }
     #[cfg(not(feature = "diagnostics"))]

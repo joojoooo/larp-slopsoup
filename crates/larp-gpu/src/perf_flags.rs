@@ -27,6 +27,16 @@ pub(crate) fn opt_copy_batch() -> bool {
     env_bool(&ON, "LARP_OPT_COPY_BATCH", "copy-upload batching & coalescing")
 }
 
+#[inline]
+pub(crate) fn opt_release_held() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(
+        &ON,
+        "LARP_OPT_RELEASE_HELD",
+        "non-blocking release_held + run coalescing + COM reaper",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
