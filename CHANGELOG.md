@@ -6,6 +6,26 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-08 Sousa RDNA 3, FSR 3.1 FG & Intel XeSS merge
+
+Merged selected performance, stability, visual, audio, and upscaling/frame-generation improvements from `SousaTrashBin/larp` (`v1.2.4-amd-full` at `4ee9016`), filtered strictly for AMD RDNA 3 (`RX 7800 XT` + `7800X3D`), plus F10 UI integration for Intel XeSS SR and XeSS Frame Generation.
+
+#### Added
+- **Intel XeSS Super Resolution & XeSS Frame Generation**: ported `xess.rs` and `xefg.rs` from Sousa/Thanos Larp v5.5.1 (`45313e1`, `cae6156`). Auto-discovers `libxess.dll`, `libxess_fg.dll`, and `libxell.dll` in `bin\xess\`, `bin\`, or `LARP_XESS_PATH`. Selectable directly in **F10 → Picture → Upscaler (`xess`)** and **Frame generator (`xess`)** with **Frame generation (`2x`–`4x`)** or `LARP_XESS_FG=2..4`.
+- **FSR 3.1 frame-generation car, shadow & edge passes** (`fgcar/`, `patches/fsr3-*.patch`, `crates/larp-gpu/ffx/`): swaps AMD's FSR 3.1 disocclusion and interpolation passes (`LARP_FG_CAR_FIX`, `LARP_FG_CAR_SHADOW`, `LARP_FG_EDGE_FIX`, on by default) to remove car smearing, shadow edge double-vision, and screen-edge smearing.
+- **TAA bypass & sampler mip bias**: automatically bypasses title TAA (`taa = 0`) when an external upscaler is active (`LARP_KEEP_GAME_TAA=1` keeps title TAA) and adds opt-in `LARP_MIP_BIAS` (`auto`, `auto-soft`, or explicit offset).
+- **HDR CLI & F10 control**: added `--hdr` CLI flag and **F10 → Picture → HDR output** (`hdr`) without unsafe runtime environment mutation.
+- **First-person & vehicle FOV overrides**: added 16:9 Hor+ FOV controls (`70`–`120` in steps of `5`, `LARP_FIRST_PERSON_FOV` / `LARP_FIRST_PERSON_VEHICLE_FOV`) preserving ADS zoom and sprint FOV scaling on build `1.0.2.1`.
+- **Pro Audio MMCSS & Bink skip**: places XMA decoder, APU, mixer, and short-sleep audio pacer threads in Windows' `Pro Audio` class (`LARP_SOUND_THREADS=0` disables), and adds opt-in Bink intro/movie skipping (`LARP_SKIP_INTRO=1`, `LARP_SKIP_BINK=1|all`).
+- **Build & allocator tuning**: enabled fat LTO (`lto = "fat"`), single codegen unit, `x86-64-v3` (AVX2), and `mimalloc` global allocator.
+
+#### Changed & Fixed
+- **Shader & GPU hot paths**: optimized RDNA 3 / GFX10 lowering, FP16/perm emission, replacement shader patterns, ray-tracing/descriptor/barrier/queue paths, over-budget VRAM pool reclamation, warm pipeline manifests, seeded catalog indexes, and `Device2` cache reuse.
+- **HLE, memory & saves**: reused `xmem` freed pages when smaller, fixed `xasync` timer/cancellation races, made `xgamesave` migration async, and improved lock-free audio slot handling.
+- **GPU stability & presentation**: added `FenceRef` wait elision, DXGI TDR checks (`end_if_removed`), `COPY_SOURCE` copy barriers, typed buffer format checks, startup neutral grey texture (`Host::neutral_texture`), worker `catch_make` panic recovery, and `SaveGate` pipeline flushing on exit.
+- **Window & display fixes**: added per-monitor DPI awareness (`LARP_DPI_SCALED`), display keep-awake (`SetThreadExecutionState`), black class brush background erase, `WM_CLOSE` title-window filtering, `WM_PAINT` handling, and FSR FG header version negotiation with older FidelityFX runtimes.
+- **Runtime update notes**: Replace `Larp\bin\larp.exe` and `Larp\bin\shader-replace\` together, stage Intel XeSS SDK DLLs into `Larp\bin\xess\`, keep saves/storage/`settings.ini`, and clear `Larp\cache\shaders\` and `Larp\cache\pipelines\` before first launch.
+
 ### 2026-12-08 RDNA 3 update
 
 - Added opt-in MVFG in **F10 → Picture → Frame generator**. It uses depth and motion vectors at

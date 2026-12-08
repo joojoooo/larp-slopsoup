@@ -24,7 +24,7 @@ This is an independent community project. You supply your own copy of the game a
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming, input support, and GPU fixes carried through the upstream ports. |
 | [DropItLikeItsHot](https://github.com/RicerBoy/DropItLikeItsHot) | The depth-of-field shader edits, carried from Darner. |
 | [Mythical Larp](https://radicle.network/nodes/oak.radicle.garden/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | A Radicle source fork for shared compatibility fixes. |
-| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | Background mip texture creation and loaded-texture detiling, plus batched GPU-owned shadow copies. |
+| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | Fat LTO/AVX2/`mimalloc` build tuning, RDNA 3 shader/GPU/pipeline/HLE hot paths, `FenceRef`/`SaveGate`/copy barriers, window/DPI fixes, FSR 3.1 car/shadow/edge passes, TAA bypass, `LARP_MIP_BIAS`, HDR CLI/F10 toggle, 1P/vehicle FOV, Pro Audio MMCSS, Bink movie skip, and Intel XeSS SR + XeFG (from Thanos Larp v5.5.1). |
 | [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | Opt-in frame timing, empty-command-list skipping, and RX 7900 XTX benchmarks that informed the pipeline warmup work. |
 | [ReVictory](https://github.com/ReTerryDavis/ReVIctory) | A separate renderer and title-function implementations used as references when comparing fixes. |
 | GIMZZY 2.0.0 source snapshot | Reclaiming idle persistent descriptor tables. The snapshot also helped identify shader, copy scheduling, and allocator fixes. |
@@ -36,7 +36,7 @@ See the [changelog](CHANGELOG.md) for what landed. The commit history records th
 
 ### Source review checkpoints
 
-Checked on 2026-12-08 from `6b748b26`. The table records the tips used to compare landed source
+Checked on 2026-12-08 (ports landed through `23cedfc5`). The table records the tips used to compare landed source
 commits. The changelog and commit history identify the changes reviewed in full and imported.
 For the next check, compare `<saved-tip>..<new-tip>` after verifying ancestry. For a rewritten
 branch, compare from the merge base and check for equivalent patches already here.
@@ -53,7 +53,7 @@ branch, compare from the merge base and check for equivalent patches already her
 | [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `6b5c936a56d376f6b3d24225be9cd855eae73b5a` | Imported atomic VRAM placement reservations. The tested FSR flicker fix requires AMD's proxy swap-chain path. Merge base `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. |
 | larp-amd | `stable` · `257438a34edbef2b6a0c63a2598267046389c38b` | Older RX 6000 release line. |
 | larp-amd | `strides-keep` · `b5eeab8b3198706b25be1edc5fe3827eca0c4586` | Same tip as December 7. |
-| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | `v1.2.4-amd-full` · `4ee9016d7abf4a0b0de7db3a2f5901231c84d3cc` | Ported mip texture precreation with its queue fixes, deferred loaded-texture detiling, and batched GPU-owned shadow copies. Merge base with CNF's AMD release `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. |
+| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | `v1.2.4-amd-full` · `4ee9016d7abf4a0b0de7db3a2f5901231c84d3cc` (checked `main` · `e6b7aa707b7c6179905e78b67e95f19f9b6a1e7a`) | Ported RDNA 3/shared fixes (`897f249b`..`23cedfc5`): LTO/AVX2/`mimalloc`, shader/GPU/pipeline/HLE hot-path ports, `FenceRef`/`TDR`/`SaveGate`/barriers, DPI/display/window fixes, FSR 3.1 car/shadow/edge passes, TAA bypass, `LARP_MIP_BIAS`, `--hdr`/F10 HDR, 1P/vehicle FOV, Pro Audio MMCSS, Bink skip, and Intel XeSS SR + XeFG (from `45313e1` + `cae6156`, wired into F10 UI). Skipped `<10 GiB` pager loans, RDNA 4-only `6ec20d4`, experimental ultrawide HUD, and cheats/bloat. Merge base with CNF's AMD release `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. |
 | [DropItLikeItsHot](https://github.com/RicerBoy/DropItLikeItsHot) | `main` · `a8ddda47707643681334b024e603f76aee079c4f` | Snapshot history. Adapted the depth-of-field shader edits from `48e671e`. |
 | DropItLikeItsHot | `release/main-1.2.1` · `4ad708a051728b8726b4c1a7049b2ba2f0a653a7` | Same source tree as main. |
 | [Mythical Larp](https://radicle.network/nodes/oak.radicle.garden/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | `main` · `d32e38fc4046ddccf0fc43196f1c7f43db8517b3` | Snapshot history. The latest workaround targets RDNA 2 RADV. This fork already indexes replay shaders and guards the view-finish hang. [Git endpoint](https://oak.radicle.garden/z2tadPKSM3uTodtWFW6Fxwco7aksS.git) |
@@ -283,6 +283,7 @@ Stage `target\release\larp.exe` and `target\shader-replace\` together in the run
 
 - **[VIctory](https://git.gtahub.st/github/Marvisak--VIctory)** by Marvisak and contributors (`GPL-3.0-or-later`).
 - **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, and Z-ROX controller hold.
+- **[SousaTrashBin/larp](https://github.com/SousaTrashBin/larp)** (`GPL-3.0`) and contributors (plus **Thanos Larp v5.5.1**, `GPL-3.0`) for performance/stability ports, FSR 3.1 car/shadow/edge passes, Pro Audio/Bink work, and the Intel XeSS / XeSS Frame Generation integrations.
 - **Gimzzy build** for the DSP gain and convolution controls credited in `strides-keep`.
 - **[XCL](https://github.com/ivall/xcl)** by ivall and contributors (`GPL-2.0-only`) as behavioral reference.
 
