@@ -6,6 +6,26 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-08 RDNA 3 update
+
+- **F10 → Picture → Depth of field** defaults to Off and takes effect at startup. The setting is
+  saved in the title's `settings.ini`. Off zeros the circle of confusion in the matching shaders
+  while preserving the passes that produce their render targets. [Darner `4da8932`](https://git.gtahub.st/trustno1/Darner/commit/4da8932cd5638fd6c6d0205cfbd52c772c9fa4ad) · [DropItLikeItsHot `48e671e`](https://github.com/RicerBoy/DropItLikeItsHot/commit/48e671eecb16a3a145dd4d89cd32e7bcff9a16bb)
+- Reduced cold shader translation work by reusing lowering analysis, indexing descriptor readers,
+  and reducing control-flow table overhead. CNF measured 78.9 seconds less wall time on wave32
+  and 91.2 seconds less on wave64 in its 19,077-shader benchmark. [CNF `dc8fb7b`](https://github.com/gamingwithhomie/larp/commit/dc8fb7bd8181ce2e423822327d975658b69e911e)
+- Reused scratch space when replacing or removing overlapping GPU buffer records.
+  [CNF `fdb35be`](https://github.com/gamingwithhomie/larp/commit/fdb35be7c1f42c9f47eaa3ba692e26111404b129)
+- Ordered sparse tile unmaps after pending copy-queue writes and added submission order coverage.
+  [CNF `0cf2a35`](https://github.com/gamingwithhomie/larp/commit/0cf2a35fb573cf9fec587e3827f52be911403a97) · [CNF `f9fca02`](https://github.com/gamingwithhomie/larp/commit/f9fca02bf5d405ba402f23ea88319caf29f418f5)
+- Sized packed ray-tracing index copies from every block record, and reserved the local VRAM
+  placement budget atomically when streaming workers race.
+  [CNF `e94d3ce`](https://github.com/gamingwithhomie/larp/commit/e94d3ce225ec4f49c756bb160a4a725690b8263e) · [larp-amd `b53f699`](https://github.com/iceboerg00/larp-amd/commit/b53f699e00b9fe15c2f90522a6b7359d0f9950d2)
+- Added DropItLikeItsHot and Mythical Larp to the source review list. Retired larp-native and the
+  older GTA HUB CNF mirror.
+- The new translator uses new cache keys. Existing entries are safe to keep. Expect new shader
+  translations and pipeline warmup on the first launch.
+
 ### 2026-12-07 RDNA 3 imports
 
 - Improved RDNA 3 descriptor joins, integer texture loads and atomics, wave32 rules, and the DXIL
