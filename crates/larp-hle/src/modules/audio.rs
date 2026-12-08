@@ -393,6 +393,7 @@ pub extern "system" fn AcpHalAllocateShapeContexts(contexts: *mut ShapeContexts)
     let mut xma = XMA.write().unwrap_or_else(|e| e.into_inner());
     xma.array = arrays[4] as usize;
     xma.voices = (0..counts[4]).map(|_| Mutex::new(None)).collect();
+    xma.slot_states = (0..counts[4]).map(|_| std::sync::atomic::AtomicU8::new(SLOT_INACTIVE)).collect();
     S_OK
 }
 
@@ -543,6 +544,10 @@ struct Voice {
     trace: Trace,
 }
 
+const SLOT_INACTIVE: u8 = 0;
+const SLOT_ACTIVE: u8 = 1;
+const SLOT_DRAINED: u8 = 2;
+
 /// What a voice did, for the debug log when it is disabled.
 struct Trace {
     since: Instant,
@@ -568,12 +573,16 @@ struct Xma {
     /// so a command for one voice never waits for others to decode (the
     /// title sends them from its time-critical mixer thread).
     voices: Vec<Mutex<Option<Voice>>>,
+    /// Lock-free slot state (`SLOT_INACTIVE` / `SLOT_ACTIVE` / `SLOT_DRAINED`)
+    /// so `pump` skips disabled and drained slots without taking locks.
+    slot_states: Vec<std::sync::atomic::AtomicU8>,
 }
 
 impl Xma {
     const EMPTY: Xma = Xma {
         array: 0,
         voices: Vec::new(),
+        slot_states: Vec::new(),
     };
 }
 
@@ -657,6 +666,7 @@ impl Xma {
                 ended_ms: None,
             },
         });
+        self.slot_states[index as usize].store(SLOT_ACTIVE, std::sync::atomic::Ordering::Release);
         drop(slot);
         wake_decoder();
     }
@@ -665,9 +675,12 @@ impl Xma {
         let Some(context) = self.context(index) else {
             return;
         };
-        let Some(voice) = lock(&self.voices[index as usize]).take() else {
+        let mut slot = lock(&self.voices[index as usize]);
+        let Some(voice) = slot.take() else {
             return;
         };
+        self.slot_states[index as usize].store(SLOT_INACTIVE, std::sync::atomic::Ordering::Release);
+        drop(slot);
         let t = &voice.trace;
         tracing::debug!(
             index,
@@ -712,13 +725,34 @@ impl Xma {
 
     /// Fills every enabled context's output as far as it has room.
     fn pump(&self) {
+        use std::sync::atomic::Ordering;
+        if self.array == 0 {
+            return;
+        }
         let start = Instant::now();
         let mut active = 0;
         for index in 0..self.voices.len() as u32 {
-            if let (Some(context), Some(voice)) =
-                (self.context(index), &mut *lock(&self.voices[index as usize]))
-            {
+            let state = self.slot_states[index as usize].load(Ordering::Acquire);
+            if state == SLOT_INACTIVE {
+                continue;
+            }
+            let Some(context) = self.context(index) else {
+                continue;
+            };
+            if context.field(0, 22, 5) == 0 || context.field(1, 31, 1) == 0 {
+                continue;
+            }
+            if state == SLOT_DRAINED && context.field(0, 20, 2) == 0 {
+                continue;
+            }
+            if let Some(voice) = &mut *lock(&self.voices[index as usize]) {
                 pump(context, voice);
+                let next_state = if voice.ended && voice.pcm.is_empty() {
+                    SLOT_DRAINED
+                } else {
+                    SLOT_ACTIVE
+                };
+                self.slot_states[index as usize].store(next_state, Ordering::Release);
                 active += 1;
             }
         }
@@ -931,6 +965,9 @@ fn voice_log(xma: &Xma) {
     *last = Some(Instant::now());
     drop(last);
     for (index, slot) in xma.voices.iter().enumerate() {
+        if xma.slot_states[index].load(std::sync::atomic::Ordering::Acquire) == SLOT_INACTIVE {
+            continue;
+        }
         let Some(context) = xma.context(index as u32) else {
             continue;
         };

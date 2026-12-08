@@ -5,7 +5,11 @@
 //! until everything is let go after it closes, the title is given no pad
 //! or keyboard input. Drawn by `larp_gpu::overlay`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+static SWALLOW: AtomicBool = AtomicBool::new(false);
+static TRIGGER_HELD: AtomicBool = AtomicBool::new(false);
 
 use larp_game::settings::{Page, Target, When};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
@@ -104,6 +108,13 @@ pub fn is_open() -> bool {
 /// and whether anything at all is pressed. True if the title is to get no
 /// input from this poll.
 pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
+    if !super::menu_open()
+        && !SWALLOW.load(Ordering::Acquire)
+        && (held & (TOGGLE | FIRST_PERSON)) == 0
+        && !TRIGGER_HELD.load(Ordering::Acquire)
+    {
+        return false;
+    }
     let current = ClosingInput { actions: held, buttons, keys };
     let now = Instant::now();
     let mut guard = state();
@@ -112,6 +123,7 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
     };
     let pressed = held & !s.menu.held;
     s.menu.held = held;
+    TRIGGER_HELD.store((held & (TOGGLE | FIRST_PERSON)) != 0, Ordering::Release);
     if pressed & FIRST_PERSON != 0
         && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
     {
@@ -128,6 +140,7 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
             s.menu.open = true;
             super::set_menu_open(true);
             s.menu.swallow = None;
+            SWALLOW.store(false, Ordering::Release);
             show(s);
         }
         return true;
@@ -137,6 +150,7 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
             return true;
         }
         s.menu.swallow = None;
+        SWALLOW.store(false, Ordering::Release);
         return false;
     }
     let mut act = pressed;
@@ -168,6 +182,7 @@ fn close(s: &mut State, current: ClosingInput, now: Instant) {
     s.menu.repeat = None;
     s.menu.note = None;
     s.menu.swallow = Some((current, now + SWALLOW_MAX));
+    SWALLOW.store(true, Ordering::Release);
     overlay::hide();
 }
 
