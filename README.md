@@ -42,7 +42,7 @@ branch, compare from the merge base and check for equivalent patches already her
 
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
-| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `06c7b8573e2062678a3f8ee3e463ee9abffc2d48` | Imported translator and buffer-tracking optimizations, sparse queue ordering, and packed BVH index sizing. Merge base `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `06c7b8573e2062678a3f8ee3e463ee9abffc2d48` | Imported translator, texture and buffer-tracking optimizations, sparse queue ordering, and packed BVH index sizing. Merge base `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
 | CNF | `release/amd-v1.2.4` · `1c9c236d3119fd7aef3443554e457739243f0692` | The AMD release also orders pending copies before sparse tile unmaps. |
 | CNF | `release/amd-v1.2.3` · `dfb857461bb539e645abc4ef4e2f17bf2c0bb257` | Adds frame-generation telemetry. |
 | CNF | `amd-test` · `0b5e87d5934daf5894eece85d96cf49dcaa04abd` | AMD test fixes include the driver-compiler guard and shader switches. |
@@ -86,6 +86,9 @@ branch, compare from the merge base and check for equivalent patches already her
   keeps separate cached output for the affected shaders in each mode.
 - CNF reduced cold shader translation work by reusing lowering analysis and speeding up its
   control-flow tables. CNF also removed allocations from GPU buffer tracking.
+- CNF's texture conversion groups copies by macro-tile. On the 7800X3D, the median CPU time
+  to detile a 4K BC7 mip chain fell from 1.26 ms to 0.54 ms in the isolated benchmark.
+  [CNF `bc0ba8d`](https://github.com/gamingwithhomie/larp/commit/bc0ba8de6e0ee5f3995b715de5ebd3d7afca0a3b)
 - Sparse unmaps wait for copy work, packed ray-tracing index copies cover all records, and
   concurrent placements respect the local VRAM budget.
 

@@ -14,6 +14,10 @@ credited in the [README](README.md#recent-imports).
 - Reduced cold shader translation work by reusing lowering analysis, indexing descriptor readers,
   and reducing control-flow table overhead. CNF measured 78.9 seconds less wall time on wave32
   and 91.2 seconds less on wave64 in its 19,077-shader benchmark. [CNF `dc8fb7b`](https://github.com/gamingwithhomie/larp/commit/dc8fb7bd8181ce2e423822327d975658b69e911e)
+- Texture tiling and detiling now copy whole macro-tile strips and reuse swizzle tables. On the
+  7800X3D, the median detile time for a 4K BC7 mip chain fell from 1.26 ms to 0.54 ms, and a 2K
+  RGBA8 mip chain fell from 1.09 ms to 0.54 ms. The byte-for-byte reference tests passed.
+  [CNF `bc0ba8d`](https://github.com/gamingwithhomie/larp/commit/bc0ba8de6e0ee5f3995b715de5ebd3d7afca0a3b)
 - Reused scratch space when replacing or removing overlapping GPU buffer records.
   [CNF `fdb35be`](https://github.com/gamingwithhomie/larp/commit/fdb35be7c1f42c9f47eaa3ba692e26111404b129)
 - Ordered sparse tile unmaps after pending copy-queue writes and added submission order coverage.
