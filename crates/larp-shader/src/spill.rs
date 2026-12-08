@@ -27,8 +27,17 @@ const FIRST: u32 = 16;
 /// [`ir::build`] of `native`'s code as the hardware runs it, with the loads
 /// of a spilled user-data table rewritten ([`user_data`]).
 pub fn build(native: &NativeProgram) -> Result<Program, ShaderError> {
+    build_with_patches(native, &[])
+}
+
+/// Builds the IR with additional replacements at the decoded instruction offsets.
+pub(crate) fn build_with_patches(native: &NativeProgram, patches: &[(usize, u32)]) -> Result<Program, ShaderError> {
     let _zone = larp_tracy::zone!("shader: build IR");
-    let mut p = ir::build(&native.patched_code(), native.wave64, native.vgprs)?;
+    let mut code = native.patched_code();
+    for &(at, word) in patches {
+        code[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    let mut p = ir::build(&code, native.wave64, native.vgprs)?;
     user_data(&mut p, native);
     Ok(p)
 }

@@ -23,6 +23,9 @@ On an Xbox controller, press **View + Menu** (Back + Start on older pads) or
 **LB + RB + View** to open or close the menu. On PlayStation, use **Create/Share + Options**
 or **L1 + R1 + Create/Share**. With native PlayStation HID input, a touchpad click can also serve as View.
 
+**Picture → Depth of field** defaults to Off. Larp saves the choice in the title's
+`settings.ini`. Restart the game after changing it.
+
 | Action | Keyboard | Controller |
 |---|---|---|
 | Move between settings | `Up` / `Down` | D-pad or left stick up/down |

@@ -155,6 +155,7 @@ fn localize_start_reason(why: &str) -> &str {
         "the title makes its window and back buffers at this size once, at start" => "setting.start_reason.resolution",
         "no hook of the condition of the settings manager's update" => "setting.start_reason.no_update_hook",
         "neither DLSS nor FSR is there, or no hook of the title's frame reset" => "setting.start_reason.no_upscaler_or_reset",
+        "depth of field is set when the shaders are translated" => "setting.start_reason.depth_of_field",
         _ => return why,
     };
     larp_core::i18n::text(key)
@@ -167,8 +168,8 @@ pub(super) fn default_text() -> String {
         "; The compatibility layer's settings for this title: the title's graphics settings, which the
 ; console build has no menu for, and the layer's own options.
 ;
-; `default` leaves the title's own value (the layer's, for one of the layer's options): with every key at
-; default this file changes nothing. The menu over the game (F10) shows the same options and writes
+; `default` uses the title's value for its options and the layer's value for its own options.
+; The menu over the game (F10) shows the same options and writes
 ; each change here at once, keeping these comments. An environment variable that sets the same thing
 ; (each option's comment names it) wins over this file. Unknown keys and values not listed are
 ; reported in the log and ignored.

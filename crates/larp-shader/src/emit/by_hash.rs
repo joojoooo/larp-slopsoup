@@ -535,6 +535,17 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     }
     // (tag 7)
     any |= super::sites::feed(h, &mut f);
+    if let Some(program) = &program {
+        let patches = super::dof::patches_for(container, program);
+        if !patches.is_empty() {
+            f.u64(9);
+            f.list(&patches, |f, &(at, word)| {
+                f.usize(at);
+                f.u32(word);
+            });
+            any = true;
+        }
+    }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
 }
 

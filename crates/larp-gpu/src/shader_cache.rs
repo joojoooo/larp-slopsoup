@@ -21,6 +21,7 @@ use larp_pipeline::{Cache, Converter};
 use larp_shader::emit::{HostShader, StaticSampler, UserData};
 use larp_shader::resource::RootIndexedView;
 use larp_shader::{HwStage, RootType};
+pub use larp_shader::emit::set_depth_of_field;
 
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);

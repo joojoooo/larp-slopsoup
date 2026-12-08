@@ -43,6 +43,8 @@ pub enum Target {
     Sharpening,
     /// Live exposure brightness offset in EV (`larp_gpu::planes`): -2.0 to +2.0.
     Exposure,
+    /// The title's depth-of-field blur: 0 off, 1 on.
+    DepthOfField,
     /// The window as a borderless one over its monitor (`larp_gpu::host::ask_borderless`):
     /// 0 off, 1 on.
     Borderless,
@@ -82,6 +84,7 @@ impl Target {
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
             Target::Exposure => Some("0.0 EV"),
+            Target::DepthOfField => Some("off"),
             Target::Borderless => Some("as the window is (Alt+Enter switches)"),
             Target::Reflex => Some("on"),
             Target::AntiLag2 => Some("off"),
@@ -107,6 +110,7 @@ impl Target {
             | Target::Upscaler
             | Target::Sharpening
             | Target::Exposure
+            | Target::DepthOfField
             | Target::Borderless
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -439,6 +443,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
         env: Some("LARP_TEXTURE_DETAIL"),
+    },
+    Setting {
+        key: "depth_of_field",
+        page: Page::Picture,
+        label: "Depth of field",
+        about: "Blurs parts of the scene outside the camera's focus.",
+        target: Target::DepthOfField,
+        choices: SWITCH,
+        when: When::Start("depth of field is set when the shaders are translated"),
+        env: None,
     },
     Setting {
         key: "first_person",

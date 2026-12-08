@@ -105,6 +105,8 @@ pub(crate) mod by_hash;
 pub use by_hash::{code_key, rules_for};
 mod container;
 mod counted;
+mod dof;
+pub use dof::set_depth_of_field;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
 mod lower;
@@ -408,7 +410,7 @@ fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: translate");
     let c = Container::parse(container)?;
     let native = translated_program(&c)?;
-    let p = crate::spill::build(&native)?;
+    let p = build_shader_ir(&c, &native)?;
     // Host ray queries in place of listed structure walks ([`sites`]); as before if that
     // form does not translate.
     if let Some(q) = sites::substituted(&c, &native, &p) {
@@ -509,6 +511,11 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
         })
 }
 
+fn build_shader_ir(c: &Container, native: &NativeProgram) -> Result<ir::Program, ShaderError> {
+    let patches = dof::patches_for(c.raw, native);
+    crate::spill::build_with_patches(native, &patches)
+}
+
 /// Whether [`translate`] of `container` can differ between builds with and without the
 /// `diagnostics` feature: in a diagnostics build, for a program with a site with a candidate body
 /// in [`sites`]' table, which such a build counts ([`sites::counted`], for no other program).
@@ -573,7 +580,7 @@ pub fn live_quad_kills(container: &[u8]) -> usize {
     if native.stage != HwStage::Ps {
         return 0;
     }
-    let Ok(p) = crate::spill::build(&native) else {
+    let Ok(p) = build_shader_ir(&c, &native) else {
         return 0;
     };
     let sources = structure::live_quad_sources(&p);
@@ -606,7 +613,7 @@ pub fn lane_reads(container: &[u8]) -> [usize; 3] {
     let Ok(native) = translated_program(&c) else {
         return [0; 3];
     };
-    let Ok(p) = crate::spill::build(&native) else {
+    let Ok(p) = build_shader_ir(&c, &native) else {
         return [0; 3];
     };
     lower::lane_reads(&p, native.stage, native.wave64)
