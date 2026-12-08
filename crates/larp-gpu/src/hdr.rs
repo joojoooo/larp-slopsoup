@@ -17,14 +17,21 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::Interface;
 
 static HDR_ACTIVE: AtomicBool = AtomicBool::new(false);
+static HDR_REQUESTED: AtomicBool = AtomicBool::new(false);
 
-/// Whether HDR10 output was opted in via `LARP_HDR=1`.
+/// Enables HDR10 output for the current run (equivalent to `LARP_HDR=1`).
+pub fn enable() {
+    HDR_REQUESTED.store(true, Ordering::Release);
+}
+
+/// Whether HDR10 output was opted in via `LARP_HDR=1`, `--hdr`, or `hdr = on`.
 pub fn hdr_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("LARP_HDR").is_ok_and(|v| asked_on(&v))
-            || std::env::var("DARNER_HDR").is_ok_and(|v| asked_on(&v))
-    })
+    HDR_REQUESTED.load(Ordering::Acquire)
+        || *ON.get_or_init(|| {
+            std::env::var("LARP_HDR").is_ok_and(|v| asked_on(&v))
+                || std::env::var("DARNER_HDR").is_ok_and(|v| asked_on(&v))
+        })
 }
 
 /// Whether a `LARP_HDR` value asks for HDR10: `1`, the spaces around it
@@ -82,11 +89,9 @@ fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
 /// Host display HDR luminance `[min, max, max_full_frame]` in nits when
 /// `LARP_HDR=1` and the Windows display is in HDR mode.
 pub fn display_info() -> Option<[f32; 3]> {
-    static INFO: OnceLock<Option<[f32; 3]>> = OnceLock::new();
-    *INFO.get_or_init(|| {
-        if !hdr_enabled() {
-            return None;
-        }
+    if hdr_enabled() {
+        static INFO: OnceLock<Option<[f32; 3]>> = OnceLock::new();
+        *INFO.get_or_init(|| {
         let Some(d) = output_desc() else {
             tracing::warn!("HDR: could not query DXGI output; falling back to SDR");
             return None;
@@ -130,7 +135,10 @@ pub fn display_info() -> Option<[f32; 3]> {
             max_full = max_full.min(m);
         }
         Some([min, max, max_full])
-    })
+        })
+    } else {
+        None
+    }
 }
 
 /// Configures the swap chain color space for HDR10 when `LARP_HDR=1` is active

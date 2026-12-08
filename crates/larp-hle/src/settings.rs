@@ -22,7 +22,7 @@ mod file;
 mod menu;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use larp_game::hooks::SettingsManager;
@@ -82,6 +82,9 @@ impl Opt {
         match pick {
             Some(i) => self.def.choices[i].text.to_owned(),
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
+            None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
+                "default (0)".to_owned()
+            }
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -102,6 +105,9 @@ impl Opt {
                     _ => display_choice(self.def.target, ours),
                 };
                 format!("{default_word} ({ours_label})")
+            }
+            None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
+                format!("{} (0)", larp_core::i18n::text("menu.value.default"))
             }
             None => {
                 let title_word = larp_core::i18n::text("menu.value.title");
@@ -149,6 +155,34 @@ static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
+}
+
+fn keep_game_taa() -> bool {
+    static KEEP: OnceLock<bool> = OnceLock::new();
+    *KEEP.get_or_init(|| {
+        std::env::var("LARP_KEEP_GAME_TAA").is_ok_and(|v| {
+            let trimmed = v.trim();
+            trimmed == "1"
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("on")
+                || trimmed.eq_ignore_ascii_case("yes")
+        })
+    })
+}
+
+fn effective_block_value(
+    key: &str,
+    explicit: Option<f64>,
+    external_upscaler_active: bool,
+    keep_taa: bool,
+) -> Option<f64> {
+    if explicit.is_some() {
+        return explicit;
+    }
+    if key == "taa" && external_upscaler_active && !keep_taa {
+        return Some(0.0);
+    }
+    None
 }
 
 pub(super) fn set_menu_open(open: bool) {
@@ -246,12 +280,46 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
-        Target::TextureDetail | Target::DepthOfField | Target::FirstPerson | Target::WorldSmith | Target::DarnerMouse => match text.trim() {
+        Target::TextureDetail | Target::DepthOfField | Target::FirstPerson | Target::WorldSmith | Target::DarnerMouse | Target::Hdr => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        Target::FirstPersonFov => {
+            let trimmed = text.trim();
+            if trimmed.eq_ignore_ascii_case("title")
+                || trimmed.eq_ignore_ascii_case("default")
+                || trimmed.eq_ignore_ascii_case("off")
+                || trimmed == "0"
+            {
+                Some(0.0)
+            } else {
+                trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && (70.0..=120.0).contains(v))
+            }
+        }
+        Target::FirstPersonVehicleFov => {
+            let trimmed = text.trim();
+            if trimmed.eq_ignore_ascii_case("default")
+                || trimmed.eq_ignore_ascii_case("same")
+                || trimmed.eq_ignore_ascii_case("follow")
+            {
+                Some(-1.0)
+            } else if trimmed.eq_ignore_ascii_case("title")
+                || trimmed.eq_ignore_ascii_case("off")
+                || trimmed == "0"
+            {
+                Some(0.0)
+            } else {
+                trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && (70.0..=120.0).contains(v))
+            }
+        }
         Target::RightStickKey(_) => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::Language => {
             let trimmed = text.trim();
@@ -296,6 +364,18 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::FirstPersonFov => crate::firstperson::set_fov(value.filter(|v| *v >= 70.0).map(|v| v as f32)),
+        Target::FirstPersonVehicleFov => crate::firstperson::set_vehicle_fov(match value {
+            None => crate::firstperson::VehicleFov::Follow,
+            Some(v) if v < 0.0 => crate::firstperson::VehicleFov::Follow,
+            Some(v) if v < 70.0 => crate::firstperson::VehicleFov::Title,
+            Some(v) => crate::firstperson::VehicleFov::Fixed(v as f32),
+        }),
+        Target::Hdr => {
+            if value == Some(1.0) {
+                larp_gpu::hdr::enable();
+            }
+        }
         Target::DarnerMouse => crate::modules::gameinput::mnk::set_enabled(value == Some(1.0)),
         Target::RightStickKey(direction) => crate::modules::gameinput::set_stick_key(direction, value.map(|v| v as u8)),
         Target::Language => {
@@ -332,6 +412,8 @@ fn display_choice(target: Target, text: &str) -> String {
         "2 levels down" => Some("menu.choice.2_levels_down"),
         "auto" => Some("menu.choice.auto"),
         "mvfg" => Some("menu.choice.mvfg"),
+        "title" => Some("menu.value.title"),
+        "same as 1P FOV" => Some("menu.choice.same_as_1p_fov"),
         _ => None,
     };
     key.map_or_else(|| text.to_owned(), |k| larp_core::i18n::text(k).to_owned())
@@ -350,7 +432,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Language | Target::DepthOfField | Target::FirstPerson | Target::WorldSmith | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::DepthOfField | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::WorldSmith | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -703,6 +785,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonFov
+            | Target::FirstPersonVehicleFov
+            | Target::Hdr
             | Target::WorldSmith
             | Target::DarnerMouse
             | Target::RightStickKey(_)
@@ -746,6 +831,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonFov
+            | Target::FirstPersonVehicleFov
+            | Target::Hdr
             | Target::WorldSmith
             | Target::DarnerMouse
             | Target::RightStickKey(_)
@@ -766,13 +854,15 @@ pub unsafe fn applying(block: *mut u8) {
     let Some(s) = guard.as_mut() else { return };
     let first = !s.applied;
     s.applied = true;
+    let external_upscaler = larp_gpu::dlss::external_active();
+    let keep_taa = keep_game_taa();
     let mut ours = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match o.written() {
+        match effective_block_value(o.def.key, o.written(), external_upscaler, keep_taa) {
             None => o.title = Some(was),
             Some(v) => {
                 if first {
@@ -868,13 +958,21 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
+    let external_upscaler = larp_gpu::dlss::external_active();
+    let keep_taa = keep_game_taa();
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
         };
         o.running = pick;
         if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = effective_block_value(
+                o.def.key,
+                pick.map(|i| o.def.choices[i].value),
+                external_upscaler,
+                keep_taa,
+            )
+            .or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -1023,5 +1121,15 @@ mod tests {
         assert_eq!(scale_from_env("0.75"), Some(("0.75".to_owned(), 0.75)));
         assert_eq!(scale_from_env("0.2"), None);
         assert_eq!(scale_from_env("junk"), None);
+    }
+
+    #[test]
+    fn taa_bypass_follows_external_upscaler_and_explicit_overrides() {
+        assert_eq!(super::effective_block_value("taa", None, true, false), Some(0.0));
+        assert_eq!(super::effective_block_value("taa", None, false, false), None);
+        assert_eq!(super::effective_block_value("taa", Some(1.0), true, false), Some(1.0));
+        assert_eq!(super::effective_block_value("taa", Some(2.0), true, false), Some(2.0));
+        assert_eq!(super::effective_block_value("taa", None, true, true), None);
+        assert_eq!(super::effective_block_value("sharpen", None, true, false), None);
     }
 }

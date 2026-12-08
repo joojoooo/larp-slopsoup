@@ -59,6 +59,15 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
+    /// Horizontal first-person FOV override in 16:9-equivalent degrees
+    /// (`larp_hle::firstperson::set_fov`): 70..=120, or 0 for title default.
+    FirstPersonFov,
+    /// Horizontal first-person FOV override inside vehicles
+    /// (`larp_hle::firstperson::set_vehicle_fov`): negative follows `FirstPersonFov`,
+    /// 0 for title default, or 70..=120.
+    FirstPersonVehicleFov,
+    /// HDR10 output (`larp_gpu::hdr`): 0 off, 1 on (restart required).
+    Hdr,
     /// Optional WorldSmith story-mode trainer, loaded once at startup.
     WorldSmith,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
@@ -93,6 +102,9 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
+            Target::FirstPersonFov => Some("title"),
+            Target::FirstPersonVehicleFov => Some("same as 1P FOV"),
+            Target::Hdr => Some("off"),
             Target::WorldSmith => Some("off"),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),
@@ -116,6 +128,9 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonFov
+            | Target::FirstPersonVehicleFov
+            | Target::Hdr
             | Target::WorldSmith
             | Target::DarnerMouse
             | Target::RightStickKey(_)
@@ -463,6 +478,61 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "first_person_fov",
+        page: Page::Picture,
+        label: "First-person FOV",
+        about: "Horizontal first-person field of view (16:9 equivalent, 70 to 120 in steps of 5). Preserves ADS zoom ratios proportionally. Game build 1.0.2.1 only.",
+        target: Target::FirstPersonFov,
+        choices: &[
+            c("70", 70.0),
+            c("75", 75.0),
+            c("80", 80.0),
+            c("85", 85.0),
+            c("90", 90.0),
+            c("95", 95.0),
+            c("100", 100.0),
+            c("105", 105.0),
+            c("110", 110.0),
+            c("115", 115.0),
+            c("120", 120.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_FOV"),
+    },
+    Setting {
+        key: "first_person_vehicle_fov",
+        page: Page::Picture,
+        label: "First-person vehicle FOV",
+        about: "Horizontal first-person field of view inside vehicles (16:9 equivalent, 70 to 120 in steps of 5, or title default). Follows First-person FOV when left at default. Game build 1.0.2.1 only.",
+        target: Target::FirstPersonVehicleFov,
+        choices: &[
+            c("title", 0.0),
+            c("70", 70.0),
+            c("75", 75.0),
+            c("80", 80.0),
+            c("85", 85.0),
+            c("90", 90.0),
+            c("95", 95.0),
+            c("100", 100.0),
+            c("105", 105.0),
+            c("110", 110.0),
+            c("115", 115.0),
+            c("120", 120.0),
+        ],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_VEHICLE_FOV"),
+    },
+    Setting {
+        key: "hdr",
+        page: Page::Picture,
+        label: "HDR output",
+        about: "Enables native HDR10 output. Requires an HDR-capable display and HDR enabled in Windows; takes effect after restarting the game.",
+        target: Target::Hdr,
+        choices: SWITCH,
+        when: When::Start("the swap chain's color space is chosen once, at start"),
+        env: Some("LARP_HDR"),
     },
     Setting {
         key: "worldsmith",

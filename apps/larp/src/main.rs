@@ -136,6 +136,9 @@ enum Command {
         /// Actually start the title. Without it, stop after binding.
         #[arg(long)]
         execute: bool,
+        /// Ask for HDR10 output for this run (equivalent to `LARP_HDR=1`).
+        #[arg(long)]
+        hdr: bool,
         /// The console model the title sees (device type, memory).
         #[arg(long, value_enum, default_value_t = Console::SeriesX)]
         console: Console,
@@ -232,11 +235,15 @@ fn main() -> Result<()> {
             unimplemented,
             strict,
             execute,
+            hdr,
             console,
             stream_budget,
             card_budget,
             title_args,
         } => {
+            if hdr {
+                larp_gpu::hdr::enable();
+            }
             if execute {
                 advisor::check();
                 mods::load_mfg();
@@ -325,4 +332,16 @@ fn scans_report_a_missing_root_even_when_another_exists() {
     assert!(default_paths(vec![file.clone()]).is_ok());
     let err = default_paths(vec![file, missing.clone()]).unwrap_err();
     assert!(err.to_string().contains(&*missing.to_string_lossy()));
+}
+
+#[cfg(test)]
+#[test]
+fn run_hdr_flag_is_opt_in() {
+    let enabled = Cli::try_parse_from(["larp", "run", "game_scarlett_master.exe", "--hdr"])
+        .expect("--hdr should parse");
+    assert!(matches!(enabled.command, Command::Run { hdr: true, .. }));
+
+    let default = Cli::try_parse_from(["larp", "run", "game_scarlett_master.exe"])
+        .expect("run without --hdr should parse");
+    assert!(matches!(default.command, Command::Run { hdr: false, .. }));
 }

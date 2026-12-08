@@ -87,6 +87,7 @@ pub(crate) mod hudless;
 mod display_awake;
 mod host;
 mod indirect;
+mod mip_bias;
 mod perf_flags;
 pub mod list;
 #[cfg(feature = "diagnostics")]
