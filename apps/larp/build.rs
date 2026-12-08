@@ -93,8 +93,12 @@ fn dxc() -> PathBuf {
 /// never sees half a file, and on failure the old output stays.
 fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
-    let run = Command::new(dxc)
-        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug"])
+    let mut command = Command::new(dxc);
+    command.args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect", "-Qstrip_debug"]);
+    if std::env::var_os("CARGO_FEATURE_DIAGNOSTICS").is_some() {
+        command.arg("-DLARP_RT_COUNTS");
+    }
+    let run = command
         .arg(from)
         .arg("-Fo")
         .arg(&part)
