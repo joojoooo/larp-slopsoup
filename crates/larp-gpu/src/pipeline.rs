@@ -925,9 +925,9 @@ pub(crate) extern "system" fn create_stream(
             return E_INVALIDARG;
         };
         if let Some(stage) = stage {
-            // SAFETY: a shader subobject has its bytecode at +8.
-            let code = unsafe { &*desc.stream.add(at + 8).cast::<Bytecode>() };
-            shaders.extend(copy(stage, code));
+            // SAFETY: subobject_end checked the full 24-byte shader subobject, with Bytecode at +8.
+            let code = unsafe { desc.stream.add(at + 8).cast::<Bytecode>().read_unaligned() };
+            shaders.extend(copy(stage, &code));
         }
         // SAFETY: the subobject's data bytes were checked above.
         unsafe {
@@ -1230,6 +1230,19 @@ pub(crate) fn lane_reads_report() {
 mod stream_tests {
     use super::*;
     use crate::object::S_FALSE;
+
+    #[test]
+    fn create_stream_reads_unaligned_shader_bytecode() {
+        #[repr(align(8))]
+        struct Backing([u8; 32]);
+        for offset in [1, 4] {
+            let mut backing = Backing([0; 32]);
+            let stream = &mut backing.0[offset..offset + 24];
+            stream[..4].copy_from_slice(&1u32.to_le_bytes()); // vertex shader with empty Bytecode
+            let desc = StreamDesc { size: stream.len(), stream: stream.as_ptr() };
+            assert_eq!(create_stream(std::ptr::null_mut(), &desc, &PIPELINE_IIDS[0], std::ptr::null_mut()), S_FALSE);
+        }
+    }
 
     #[test]
     fn stream_subobject_bounds_allow_only_missing_final_padding() {
