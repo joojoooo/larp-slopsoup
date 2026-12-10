@@ -316,7 +316,7 @@ pub fn status() -> String {
 /// The version of FSR frame generation that runs: the one AMD's runtime
 /// named for the last context made, else the newest it offers, which it
 /// makes unless told otherwise.
-fn fsr_version() -> String {
+pub(crate) fn fsr_version() -> String {
     held(&FSR_RUNS).clone().unwrap_or_else(|| {
         FSR_VERSIONS.get().and_then(|v| v.first()).map_or_else(|| "?".to_owned(), |v| format!("{v} (offered)"))
     })

@@ -151,6 +151,16 @@ pub(crate) fn should_run(wanted: bool, fg_enabled: bool) -> bool {
     wanted && !fg_enabled
 }
 
+pub(crate) fn overlay_status() -> &'static str {
+    match (wanted(), API.get()) {
+        (false, _) => "Off",
+        (true, Some(Err(_))) => "Unavailable",
+        (true, _) if fg_enabled() => "Paused for frame generation",
+        (true, Some(Ok(_))) if GIVEN.load(Relaxed) == MODE_ON => "On",
+        _ => "Waiting",
+    }
+}
+
 fn wanted() -> bool {
     WANTED.load(Relaxed)
 }

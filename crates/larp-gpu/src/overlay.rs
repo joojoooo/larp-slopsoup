@@ -632,9 +632,15 @@ mod copy {
                 (s > 0).then(|| Look::menu(s))
             }
             Place::Corner | Place::Top => {
-                let look = Look::corner(corner_scale(height));
+                let mut look = Look::corner(corner_scale(height));
                 let (w, h) = size(panel, &look);
-                (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
+                let (w, h) = (w + 2 * CORNER_INSET, h + 2 * CORNER_INSET);
+                // Fit a tall diagnostics panel in a small window at the next lower eighth.
+                let fit = (width as f32 / w as f32).min(height as f32 / h as f32);
+                if look.px(w) > width || look.px(h) > height {
+                    look.scale = (fit * 8.0).floor() / 8.0;
+                }
+                (look.scale >= 0.375).then_some(look)
             }
         };
         if let Some((number, picture, look)) = picture(place, d.number, look_of) {

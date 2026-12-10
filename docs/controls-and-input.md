@@ -7,7 +7,7 @@
 | `F6` | Release or recapture the mouse when Darner mouse and keyboard is enabled. You can also click back into the game to recapture it. |
 | `[` / `]` | Lower or raise Darner mouse sensitivity during this session. Each press divides or multiplies it by 1.15. |
 | `F7` | Toggle first-person view on foot and while driving in the standard build. Requires game build **1.0.2.1**. The same setting is in **F10 → Picture → First-person view**. |
-| `F9` | Show or hide the performance overlay with frame rate, frame times, and VRAM use. |
+| `F9` | Cycle through the detailed performance overlay, FPS only, and hidden. Both visible modes show title FPS and, during frame generation, the measured presentation rate in parentheses. |
 | `F10` | Open or close Larp's settings menu. Opening it releases the mouse. |
 | `Alt+Enter` | Switch between borderless fullscreen and the previous windowed layout. |
 | `Alt+Tab` | Switch away from the game and release the mouse. |

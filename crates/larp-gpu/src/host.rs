@@ -1361,6 +1361,9 @@ pub(crate) fn trail(what: impl FnOnce() -> String) {
 static SUBMITTING: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 fn submitting(phase: u64, lists: usize) {
+    if phase == 1 {
+        crate::overlay::perf::note_submitter();
+    }
     SUBMITTING[1].store(lists as u64, Ordering::Relaxed);
     SUBMITTING[2].store(now_us(), Ordering::Relaxed);
     SUBMITTING[0].store(phase, Ordering::Relaxed);
@@ -15118,6 +15121,16 @@ impl Host {
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
             .is_some_and(|d| d.VendorId == 0x1002)
+    }
+
+    pub(crate) fn adapter_name(&self) -> Option<&str> {
+        static NAME: OnceLock<Option<String>> = OnceLock::new();
+        NAME.get_or_init(|| {
+            // SAFETY: reads the description from the live runtime adapter.
+            let desc = unsafe { self.adapter.as_ref()?.GetDesc1().ok()? };
+            let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+            Some(String::from_utf16_lossy(&desc.Description[..end]))
+        }).as_deref().filter(|name| !name.is_empty())
     }
 
     /// Both of the system's memory groups for this process, in bytes: for
