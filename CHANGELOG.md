@@ -6,6 +6,18 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-10 Scoped shader cache
+
+- Ported LarpCity's per-program cache keys for ray queries and site planning, lane analysis,
+  wave exchange and pairing, BVH intersections, VGPR permutations, and loop analysis.
+  The keys account for AMD's wave32 retry and use the same depth-of-field patches as translation.
+  [LarpCity v1.3.0](https://github.com/larpcity/larp/releases/tag/v1.3.0)
+  [AMD wave32 cache key fix](https://github.com/larpcity/larp/commit/90cbf6816b4a1d33c7a0ef1da1aec6795cb5d5a8)
+- Keep the caches when updating. The new shader keys make the first launch translate shaders
+  again. Compatible compiled pipelines can be reused when the resulting shader bytes and
+  pipeline state match. Later edits limited to scoped modules invalidate only their dependent
+  shaders.
+
 ### 2026-12-10 RDNA 3 source update
 
 - **F9** cycles through detailed diagnostics, FPS only, and hidden. The detailed panel adds CPU

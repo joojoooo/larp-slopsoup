@@ -87,13 +87,17 @@ your controller, keyboard, and mouse will immediately work!
 
 ---
 
-## 3. Updating GPU Drivers or `larp.exe` (Clearing Shader Cache)
+## 3. Updating Larp or the GPU Driver
 
-Whenever you:
-- Update your **NVIDIA or AMD GPU driver**, OR
-- Update `larp.exe` to a version with shader translator fixes (such as the **AMD `amdxc64` crash fix**),
+Replace `Larp\bin\larp.exe` and `Larp\bin\shader-replace\` together. Keep `Larp\cache`
+for normal updates. Larp selects compatible entries using the translator's cache keys
+and the GPU and driver identity.
 
-**delete the `Larp\cache` folder** before launching! Old cached DXIL/pipeline blobs will otherwise continue to be loaded and can cause stutters or repeat crashes. *(Deleting `Larp\cache` never touches your saves — saves live in `Larp\data`.)*
+The first launch after moving to scoped shader cache keys translates shaders again once.
+Larp can reuse compiled pipelines whose shader bytes and pipeline state still match.
+Later edits to a scoped translator module retranslate the shaders that can use it.
+Edits to shared translator code can still require a broad retranslation. A driver
+update may need new compiled pipelines for that driver.
 
 ---
 

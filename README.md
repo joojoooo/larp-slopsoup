@@ -68,6 +68,10 @@ shortlisted but needs further review or a hardware test.
 
 ### Recent imports
 
+- LarpCity's scoped shader cache keys keep translations for programs unaffected by changes
+  to optional translator modules. The first launch after the key migration translates shaders
+  again once and can reuse matching compiled pipelines. Keep the existing cache.
+  [LarpCity v1.3.0](https://github.com/larpcity/larp/releases/tag/v1.3.0)
 - **F10 → Picture → Frame generator → MVFG** enables Larp's motion-vector frame generator.
   Keep FSR as the upscaler and set **Frame generation → 2x** to compare it with FSR frame
   generation. MVFG supports up to 4x and the menu saves the generator choice.
