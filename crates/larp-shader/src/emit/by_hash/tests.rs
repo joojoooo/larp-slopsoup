@@ -120,6 +120,19 @@ fn instruction_dependencies_use_the_patched_program() {
     assert_ne!(digest(&[(0, MOVREL)], &base), digest(&[(0, MOVREL)], &changed));
 }
 
+#[test]
+fn bounded_scalar_reads_name_only_the_decoration_blur() {
+    let hashes = [0xfd67_a8f1_ed9d_bd52, 0x99c7_7b68_6a2d_332c];
+    assert_eq!(BOUNDED_SCALAR_READS, hashes);
+    for hash in hashes {
+        assert!(lowering_of(hash).bounded_scalar_reads);
+        let p = compute(32, &[END]);
+        let key = |h| rules_digest(h, Some(&p), Rules::default(), &[], false, CodeFeatures::default(), ScopedDigests::current());
+        assert_ne!(key(hash), key(hash ^ 1));
+        assert_eq!(key(hash ^ 1), NO_RULES);
+    }
+}
+
 /// Each program once per table: of a hash [`TABLE`], [`WHOLE`] or [`OWN_BARRIERS`] names
 /// twice only the first entry would be read, and a list that names one twice holds a copy
 /// meant for another program. ([`CODE`] may hold several stretches of one program's code.)
@@ -127,7 +140,7 @@ fn instruction_dependencies_use_the_patched_program() {
 /// depend on the order.
 #[test]
 fn tables_name_each_program_once() {
-    let tables: [(&str, Vec<u64>); 12] = [
+    let tables: [(&str, Vec<u64>); 13] = [
         ("TABLE", TABLE.iter().map(|e| e.0).collect()),
         ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
         ("OWN_BARRIERS", OWN_BARRIERS.iter().map(|e| e.0).collect()),
@@ -139,6 +152,7 @@ fn tables_name_each_program_once() {
         ("CHOSEN_SAMPLERS", CHOSEN_SAMPLERS.to_vec()),
         ("ORDERED_VIEWS", ORDERED_VIEWS.to_vec()),
         ("EXCHANGED_ADDS", EXCHANGED_ADDS.to_vec()),
+        ("BOUNDED_SCALAR_READS", BOUNDED_SCALAR_READS.to_vec()),
         ("STRIPPED_GONE", STRIPPED_GONE.to_vec()),
     ];
     for (name, table) in tables {
