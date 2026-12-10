@@ -15,72 +15,42 @@ This is an independent community project. You supply your own copy of the game a
 
 ## Source projects
 
-| Project | What it contributes |
+Check these repositories for Windows RDNA 3 improvements and shared compatibility fixes. Start with
+CNF's `main` and newest `release/amd-*` branch. When a fork carries someone else's patch, follow
+the original change and check whether an equivalent fix is already here.
+
+| Project | What to check |
 |---|---|
-| [CNF / gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) | The original `1c2a608` source and later fixes, including the boat mission, GPU synchronization, and save recovery. [Original source](https://github.com/gamingwithhomie/larp/tree/stock-original) |
-| [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | The AMD starting point. Its [`strides-keep` branch](https://github.com/iceboerg00/larp-amd/tree/strides-keep) supplied shared graphics fixes and input and audio improvements. |
-| [Wizardslop](https://github.com/wizard369op/wizardslop) | Named upscaler scale settings. |
-| [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | Opt-in debug logging in release builds. |
-| [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming, input support, and GPU fixes carried through the upstream ports. |
-| [DropItLikeItsHot](https://github.com/RicerBoy/DropItLikeItsHot) | The depth-of-field shader edits, carried from Darner. |
-| [Mythical Larp](https://radicle.network/nodes/oak.radicle.garden/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | A Radicle source fork for shared compatibility fixes. |
-| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | Fat LTO/AVX2/`mimalloc` build tuning, RDNA 3 shader/GPU/pipeline/HLE hot paths, `FenceRef`/`SaveGate`/copy barriers, window/DPI fixes, FSR 3.1 car/shadow/edge passes, TAA bypass, `LARP_MIP_BIAS`, HDR CLI/F10 toggle, 1P/vehicle FOV, Pro Audio MMCSS, Bink movie skip, and Intel XeSS SR + XeFG (from Thanos Larp v5.5.1). |
-| [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | Opt-in frame timing, empty-command-list skipping, and RX 7900 XTX benchmarks that informed the pipeline warmup work. |
-| [ReVictory](https://github.com/ReTerryDavis/ReVIctory) | A separate renderer and title-function implementations used as references when comparing fixes. |
-| GIMZZY 2.0.0 source snapshot | Reclaiming idle persistent descriptor tables. The snapshot also helped identify shader, copy scheduling, and allocator fixes. |
+| [CNF / LarpCity](https://github.com/larpcity/larp) | Upstream runtime and AMD release fixes, including GPU synchronization, game progression, and save recovery. |
+| [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | Radeon driver workarounds, FSR pacing, and VRAM allocation. Check `main` and inspect `strides-keep` when it carries additional shared fixes. |
+| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | AMD full branch for shader, pipeline, and GPU recording fixes, plus shared frame generation and presentation changes. |
+| [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming and controller support, plus AMD GPU fixes and experiments around ReBAR, memory pressure, and ray-traced shadows. |
+| [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | AMD frame pacing, command recording and submission, and CPU/GPU timing diagnostics. Compare individual source changes across release snapshots. |
+| [Darp](https://git.gtahub.st/Dankster/Darp) | FSR frame-generation pacing on dedicated present and compute queues, starting with [`6bf34ec`](https://git.gtahub.st/Dankster/Darp/commit/6bf34ec075615cad7df108437698376e808aba33) and [`eff9a83`](https://git.gtahub.st/Dankster/Darp/commit/eff9a8322fc17922164848eb58d970620886e968). Darp's pacing measurements use an RX 9070 XT. |
+| [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | RX 7900 XTX benchmarks, frame timing, and shared pipeline and presentation changes. |
 
-The current review list also includes [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard)
-and [VIgilante](https://git.gtahub.st/johnders/VIgilante).
-
-See the [changelog](CHANGELOG.md) for what landed. The commit history records the source of each import.
+See the [changelog](CHANGELOG.md) for what landed and the
+[December 8 review record](https://github.com/joojoooo/larp-slopsoup/blob/acaf15113e1b889132bdb858dec4cd534492fd8c/README.md#source-review-checkpoints)
+for earlier fork checkpoints. The commit history records the source of each import.
 
 ### Source review checkpoints
 
-Checked on 2026-12-08 (ports landed through `23cedfc5`). The table records the tips used to compare landed source
-commits. The changelog and commit history identify the changes reviewed in full and imported.
-For the next check, compare `<saved-tip>..<new-tip>` after verifying ancestry. For a rewritten
-branch, compare from the merge base and check for equivalent patches already here.
+These December 8 checkpoints cover ports through `23cedfc5`. For the next check, compare
+`<saved-tip>..<new-tip>` after verifying ancestry. For a rewritten branch or a new source,
+compare from the merge base and check for equivalent patches already here. For Darp, start
+with its CNF AMD base `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. The December 10 shortlist
+comparison leaves the import checkpoints at December 8.
 
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
-| [CNF](https://github.com/gamingwithhomie/larp) | `main` · `06c7b8573e2062678a3f8ee3e463ee9abffc2d48` | Imported translator, texture and buffer-tracking optimizations, sparse queue ordering, and packed BVH index sizing. Merge base `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
+| [CNF](https://github.com/larpcity/larp) | `main` · `06c7b8573e2062678a3f8ee3e463ee9abffc2d48` | Imported translator, texture and buffer-tracking optimizations, sparse queue ordering, and packed BVH index sizing. Merge base `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
 | CNF | `release/amd-v1.2.4` · `1c9c236d3119fd7aef3443554e457739243f0692` | The AMD release also orders pending copies before sparse tile unmaps. |
-| CNF | `release/amd-v1.2.3` · `dfb857461bb539e645abc4ef4e2f17bf2c0bb257` | Adds frame-generation telemetry. |
-| CNF | `amd-test` · `0b5e87d5934daf5894eece85d96cf49dcaa04abd` | AMD test fixes include the driver-compiler guard and shader switches. |
-| CNF | `amd-v1.1.8` · `0e95de67d2aa098af19407dfe497feca6faa9311` | Same tip as December 7. |
-| CNF | `linux-test` · `64aa869126c1416f98e1e8e7bfb9b84a46af02ea` | Linux launcher, Wine, and RADV work. |
-| CNF | `stock-original` · `85b5b41a99d7685823ce43854b5f524f3109f536` | Original source baseline. |
 | [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `6b5c936a56d376f6b3d24225be9cd855eae73b5a` | Imported atomic VRAM placement reservations. The tested FSR flicker fix requires AMD's proxy swap-chain path. Merge base `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. |
-| larp-amd | `stable` · `257438a34edbef2b6a0c63a2598267046389c38b` | Older RX 6000 release line. |
 | larp-amd | `strides-keep` · `b5eeab8b3198706b25be1edc5fe3827eca0c4586` | Same tip as December 7. |
 | [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | `v1.2.4-amd-full` · `4ee9016d7abf4a0b0de7db3a2f5901231c84d3cc` (checked `main` · `e6b7aa707b7c6179905e78b67e95f19f9b6a1e7a`) | Ported RDNA 3/shared fixes (`897f249b`..`23cedfc5`): LTO/AVX2/`mimalloc`, shader/GPU/pipeline/HLE hot-path ports, `FenceRef`/`TDR`/`SaveGate`/barriers, DPI/display/window fixes, FSR 3.1 car/shadow/edge passes, TAA bypass, `LARP_MIP_BIAS`, `--hdr`/F10 HDR, 1P/vehicle FOV, Pro Audio MMCSS, Bink skip, and Intel XeSS SR + XeFG (from `45313e1` + `cae6156`, wired into F10 UI). Skipped `<10 GiB` pager loans, RDNA 4-only `6ec20d4`, experimental ultrawide HUD, and cheats/bloat. Merge base with CNF's AMD release `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. |
-| [DropItLikeItsHot](https://github.com/RicerBoy/DropItLikeItsHot) | `main` · `a8ddda47707643681334b024e603f76aee079c4f` | Snapshot history. Adapted the depth-of-field shader edits from `48e671e`. |
-| DropItLikeItsHot | `release/main-1.2.1` · `4ad708a051728b8726b4c1a7049b2ba2f0a653a7` | Same source tree as main. |
-| [Mythical Larp](https://radicle.network/nodes/oak.radicle.garden/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS) | `main` · `d32e38fc4046ddccf0fc43196f1c7f43db8517b3` | Snapshot history. The latest workaround targets RDNA 2 RADV. This fork already indexes replay shaders and guards the view-finish hang. [Git endpoint](https://oak.radicle.garden/z2tadPKSM3uTodtWFW6Fxwco7aksS.git) |
-| [Wizardslop](https://github.com/wizard369op/wizardslop) | `main` · `48bbe9ff843130db8dbf05484dcd2cc49cbd909d` | The 0.4.1 warmup workaround temporarily drops draws while pipelines compile. |
-| Wizardslop | `claude/epic-ritchie-gz9pol` · `af2f459c61845d95fb4c087da01de9e0e55597bb` | Same story-mission workaround tip as December 7. |
-| [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | `main` · `d4d0bfa1962d1a051c4b9dbe4024c3f14c312bad` | Anti-Lag and frame-generation changes ship alongside a new co-op framework and launcher changes. |
 | [Darner](https://git.gtahub.st/trustno1/Darner) | `main` · `8f2b058b065dc3f316a25f3009c7ce74deddb98a` | Bench kit and docs updates. Landed commit `4da8932` supplied the original depth-of-field edits. |
-| Darner | `task-c1` · `6e5b79ed2a7830545df9bcaf6acadf63e0241e63` | Same tip as December 7. |
-| [Darner GitHub mirror](https://github.com/tyr0nsur/Darner) | `main` · `8ac9e815e10ea5ea9d82949b11bb1e9294311fab` | Carries the same recent Darner commits plus mirror updates. |
-| [CNF Mouse & Keyboard](https://git.gtahub.st/GreedTV92/CNF-Mouse-Keyboard) | `main` · `004fe3adfae56cdb31ee94da43d0fb54238f8136` | Same tip as December 7. |
-| CNF Mouse & Keyboard | `community-mnk` · `eefe3d8fa113290c02cd67a134ee38cc4a0f5e91` | Same tip as December 7. |
-| [VIgilante](https://git.gtahub.st/johnders/VIgilante) | `main` · `ac09d21813cda5a3ec47304576bfa6bf22bfe559` | Version 2.1.0 changes title zeroing, heap and pipeline policies together. Version 2.1.1 updates input and packaging. |
-| [VIctory GTA HUB mirror](https://git.gtahub.st/github/Marvisak--VIctory) | `main` · `63bcca43c6a00a758510398fa43096ce7e4f7df0` | Same tip as December 7. |
-| VIctory GTA HUB mirror | `fix/tests-without-gpu` · `66d9dc3a3c64eae52ba112aeceacfbd1fe21cfd5` | Same tip as December 7. |
-| [DelusionFix](https://github.com/DelusionalWizard/DelusionFix) | `main` · `342f53d82434ba49cef5d1f5ce9ba8ab05092204` | The latest shader crash report was on an RX 6600. The newest memory change targets 8 GiB cards. |
-| [VIctory-xmem](https://github.com/lobomfz/VIctory-xmem), [GTA HUB](https://git.gtahub.st/github/lobomfz--VIctory-xmem), and [Greyfinch](https://gf.openbay.app/lobomfz/VIctory-xmem) | `main` · `f31bd1a5dbca386a3a3bb755f040b56abc4d49ac` | Same tip across the three hosts. Main moved to a different history (merge base with the prior tip `37bb30f96a376d146e3dc5e4cc5c0d8e4c2eee4e`). Recent save-load and timing work targets its separate renderer and RADV. |
-| VIctory-xmem | `rdna2-3` · `a174cc1428e91980f7753230343dc8c157fcdc44` | Renderer-specific texture, RT barrier, and RADV changes. |
-| [ReTerryDavis/ReVIctory](https://github.com/ReTerryDavis/ReVIctory) | `main` · `c57b0681caf283ee2e5617efbbaf0836bb68a81f` | Recent ray tracing and pipeline fixes target its separate renderer. |
-| ReVIctory | `optimization-testing` · `30f351de58f5922bde62506d169b1ce16e09886e` | Same tip as December 7. |
+| [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | `main` · `d4d0bfa1962d1a051c4b9dbe4024c3f14c312bad` | Release snapshot with Anti-Lag and frame-generation changes alongside co-op and launcher changes. |
 | [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` · `24435d734449de2e3ea1e2f2a052e6f5ac00b729` | Bundles CNF's AMD 1.2.4 source and adds launcher frame-cap migration. |
-| ReVictory-RDNA3 | `perf-skip-empty-lists` · `5f4ccf7e5371e10a688b8889bb5c5d57ee3ccaf6` | Same tip as December 7. |
-| ReVictory-RDNA3 | `launcher-settings` · `63bb1c938e1e38a1dcd301c47b654e82ea37cf1f` | Same tip as December 7. |
-| [cool_fox GTA HUB](https://git.gtahub.st/mangfufu/cool_fox) | `main` · `f4b48ad766ddbec1a1867022cd42f7645b0dd55e` | Same tip as December 7. |
-| [larp-LessStutter](https://github.com/KingDemion/larp-LessStutter) | `main` · `5bde449d510d30133d81e38f1a7f4553243e45b3` | Rebased on CNF with NVIDIA shader work (merge base with the prior tip `ed3d31d0a9971c0b06fc901f6d09ece6ad990ab6`). |
-| larp-LessStutter | `perf/pipeline-compilation-improvements` · `d8df9977493ee1fbefd2a4c3e8186a80b99e5a25` | Same tip as December 7. |
-| GIMZZY | 2.0.0 source snapshot | No public Git branch to checkpoint. |
-| XCL | Git checkpoint unavailable | Behavioral reference. |
 
 ### Recent imports
 
@@ -283,7 +253,7 @@ Stage `target\release\larp.exe` and `target\shader-replace\` together in the run
 
 - **[VIctory](https://git.gtahub.st/github/Marvisak--VIctory)** by Marvisak and contributors (`GPL-3.0-or-later`).
 - **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, and Z-ROX controller hold.
-- **[SousaTrashBin/larp](https://github.com/SousaTrashBin/larp)** (`GPL-3.0`) and contributors (plus **Thanos Larp v5.5.1**, `GPL-3.0`) for performance/stability ports, FSR 3.1 car/shadow/edge passes, Pro Audio/Bink work, and the Intel XeSS / XeSS Frame Generation integrations.
+- **[SousaTrashBin/larp](https://github.com/SousaTrashBin/larp)** (`GPL-3.0`) and contributors (plus **[Thanos Larp v5.5.1](https://github.com/LovelyCrybaby/thanos-larp/releases/tag/Thanos-Larp-V5.5.1)**, `GPL-3.0`) for performance/stability ports, FSR 3.1 car/shadow/edge passes, Pro Audio/Bink work, and the Intel XeSS / XeSS Frame Generation integrations.
 - **Gimzzy build** for the DSP gain and convolution controls credited in `strides-keep`.
 - **[XCL](https://github.com/ivall/xcl)** by ivall and contributors (`GPL-2.0-only`) as behavioral reference.
 
