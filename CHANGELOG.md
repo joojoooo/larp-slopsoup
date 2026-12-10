@@ -6,6 +6,15 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-10 Opt-in legacy shader multiply
+
+- Add ReVictory's legacy multiply optimization behind `LARP_LEGACY_MUL=data`. Exact console
+  behavior is the default. The experiment assumes finite shader inputs and includes the
+  follow-up checks for computed non-finite values and half conversions.
+  [ReVictory v3.8](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8)
+- The shared translator changes produce new shader cache keys when upgrading from the previous
+  main build. Keep the caches so compatible compiled pipelines can be reused.
+
 ### 2026-12-10 AVX2 texture decompression
 
 - Decode BCPack rANS texture data eight lanes at a time on AVX2 CPUs. Smaller lane groups use the

@@ -80,10 +80,16 @@ preceding Git history. The four PRs imported in this pass are recorded in the [c
 | Darner | [December 8](https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.08.01), [December 4](https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.04.01), [December 3](https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.03.02) | The save protections for mismatched container names and version overflow already have equivalents here. The renderer and memory experiments use Darner's allocator and test profile. |
 | Jaxe | [December 9.3](https://git.gtahub.st/MrEikka/jaxe/releases/tag/v2026.12.09.3), snapshots `82b56238` and `4da2e646` | F9 detail, overlay rasterization and mesh recording landed in the preceding update. The latest snapshot fixes launcher-selected 40, 45 and 50 FPS caps at the frame clock. This fork still takes the title's requested interval directly. |
 | Darp | [1.2.4-darp.4](https://git.gtahub.st/Dankster/Darp/releases/tag/v1.2.4-darp.4) and preceding commits | Imported the eight-lane AVX2 BCPack rANS decoder for texture streaming. Darp's overlapped archive reads are an alternative to this fork's synchronous handle pool. |
-| ReVictory-RDNA3 | [3.8.1](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8.1), [3.8](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8), [3.7](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.7) | The legacy shader multiply optimization is absent here. The v3.8 notes report about 3.5% higher FPS in a stationary RX 7900 XTX test. A port needs to include the follow-up that preserves console behavior for infinity and NaN. |
+| ReVictory-RDNA3 | [3.8.1](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8.1), [3.8](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8), [3.7](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.7) | Imported the legacy shader multiply optimization as an opt-in experiment, including the follow-up for computed infinity and NaN. The v3.8 notes report about 3.5% higher FPS in a stationary RX 7900 XTX test. |
 
 ### Recent imports
 
+- **Opt-in legacy shader multiply.** The default `exact` mode uses the console's multiply
+  semantics. To test `data` mode with the runtime launcher, add `$env:LARP_LEGACY_MUL = 'data'`
+  to `bin/launch.ps1` after `$env:LARP_NO_MODS = '1'`, then relaunch. Remove the added line to
+  restore the default. The experiment assumes finite shader inputs and can change results for
+  non-finite values and signed zero. Each setting has its own shader cache keys. Warm up each
+  setting before comparing frame times. [ReVictory v3.8](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8)
 - LarpCity's scoped shader cache keys keep translations for programs unaffected by changes
   to optional translator modules. The first launch after the key migration translates shaders
   again once and can reuse matching compiled pipelines. Keep the existing cache.
