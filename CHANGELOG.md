@@ -6,6 +6,19 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-10 Frame generation and frame pacing
+
+- Expand the render-target alias pool to cover the 4K native Ultra case (#4585).
+  [LarpCity AMD rc.3](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.3)
+- Hold HUD-less frame captures through GPU execution so a later frame cannot overwrite a
+  capture that frame generation is reading. XeSS FG tags its inputs in the copy-source state
+  required by the SDK.
+  [Sousa AMD full 4](https://github.com/SousaTrashBin/larp/releases/tag/v1.2.4-amd-full-4)
+  [larp-amd 4.6.1](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6.1)
+- Apply the launcher frame-rate cap at the frame clock, including 40, 45, and 50 FPS.
+  A positive `frame_rate` in `options.ini` takes precedence over the F10 cap for that run.
+  [Jaxe December 9.3](https://git.gtahub.st/MrEikka/jaxe/releases/tag/v2026.12.09.3)
+
 ### 2026-12-10 Makeup fixes and faster warmup
 
 - Correct compact pixel shader export routing and bound the decoration blur's table reads.
