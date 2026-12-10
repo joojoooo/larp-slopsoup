@@ -259,6 +259,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
         },
+        Target::LegacyMul => s.choices.iter().find(|c| c.text == text.trim()).map(|c| c.value),
         // One of the option's own values, by its text.
         Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // Also the switch's old numbers, which the documented variable
@@ -387,7 +388,7 @@ fn ours(target: Target, value: Option<f64>) {
             };
             larp_core::i18n::set_language(tag);
         }
-        Target::WorldSmith | Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::WorldSmith | Target::LegacyMul | Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
 
@@ -416,6 +417,8 @@ fn display_choice(target: Target, text: &str) -> String {
         "xess" => Some("menu.choice.xess"),
         "title" => Some("menu.value.title"),
         "same as 1P FOV" => Some("menu.choice.same_as_1p_fov"),
+        "exact" => Some("menu.choice.exact"),
+        "data" => Some("menu.choice.data"),
         _ => None,
     };
     key.map_or_else(|| text.to_owned(), |k| larp_core::i18n::text(k).to_owned())
@@ -434,7 +437,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Language | Target::DepthOfField | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::WorldSmith | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::DepthOfField | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::WorldSmith | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -554,7 +557,9 @@ pub fn load(path: PathBuf) {
     }
     for o in &mut opts {
         o.running = o.wanted;
-        if o.def.target != Target::Language || o.written().is_some() {
+        if o.def.target == Target::LegacyMul {
+            larp_gpu::shader_cache::set_legacy_mul_data(o.written() == Some(1.0));
+        } else if o.def.target != Target::Language || o.written().is_some() {
             ours(o.def.target, o.written());
         }
     }
@@ -791,6 +796,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPersonVehicleFov
             | Target::Hdr
             | Target::WorldSmith
+            | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
             | Target::Language => None,
@@ -837,6 +843,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPersonVehicleFov
             | Target::Hdr
             | Target::WorldSmith
+            | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
             | Target::Language => {}

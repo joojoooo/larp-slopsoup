@@ -66,8 +66,8 @@ pub(super) struct Menu {
     open: bool,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
-    cursor: [usize; 2],
-    top: [usize; 2],
+    cursor: [usize; Page::ALL.len()],
+    top: [usize; Page::ALL.len()],
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default).
     edit: Option<usize>,
@@ -81,13 +81,21 @@ pub(super) struct Menu {
     note: Option<String>,
 }
 
-const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
+#[derive(Clone, Copy)]
+enum Item {
+    Setting(usize),
+    CyclePerformanceOverlay,
+}
 
-/// The options of page `page`, by index into the state's.
-fn on_page(s: &State, page: usize) -> Vec<usize> {
-    (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page])
-        .collect()
+fn on_page(s: &State, page: Page) -> Vec<Item> {
+    let mut items = Vec::new();
+    if page == Page::General {
+        items.push(Item::CyclePerformanceOverlay);
+    }
+    items.extend(s.opts.iter().enumerate().filter_map(|(i, opt)| {
+        (opt.def.page == page).then_some(Item::Setting(i))
+    }));
+    items
 }
 
 /// Where `pick` stands in an option's picks: the default first.
@@ -188,11 +196,10 @@ fn close(s: &mut State, current: ClosingInput, now: Instant) {
 
 fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
     let page = s.menu.page;
-    let list = on_page(s, page);
+    let list = on_page(s, Page::ALL[page]);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let Some(&o) = list.get(at) else { return };
     s.menu.note = None;
-    if let Some(e) = s.menu.edit {
+    if let (Some(e), Some(&Item::Setting(o))) = (s.menu.edit, list.get(at)) {
         let n = s.opts[o].def.choices.len() + 1;
         if act & (UP | LEFT) != 0 {
             s.menu.edit = Some((e + n - 1) % n);
@@ -206,20 +213,23 @@ fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
         }
         return;
     }
-    if act & UP != 0 {
+    if act & UP != 0 && !list.is_empty() {
         s.menu.cursor[page] = (at + list.len() - 1) % list.len();
-    } else if act & DOWN != 0 {
+    } else if act & DOWN != 0 && !list.is_empty() {
         s.menu.cursor[page] = (at + 1) % list.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (page + PAGES.len() - 1) % PAGES.len();
+        s.menu.page = (page + Page::ALL.len() - 1) % Page::ALL.len();
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (page + 1) % PAGES.len();
-    } else if act & CONFIRM != 0 {
-        match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-            Some(var) => {
-                s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var]));
-            }
-            None => s.menu.edit = Some(index(s.opts[o].wanted)),
+        s.menu.page = (page + 1) % Page::ALL.len();
+    } else if act & CONFIRM != 0 && let Some(&item) = list.get(at) {
+        match item {
+            Item::CyclePerformanceOverlay => overlay::perf::toggle(),
+            Item::Setting(o) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
+                Some(var) => {
+                    s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var]));
+                }
+                None => s.menu.edit = Some(index(s.opts[o].wanted)),
+            },
         }
     } else if act & BACK != 0 {
         close(s, current, now);
@@ -244,14 +254,16 @@ fn change(s: &mut State, o: usize, to: Pick) {
         return;
     }
     let (was, def) = (opt.text(opt.wanted), opt.def);
-    opt.wanted = to;
     let text = to.map_or("default", |i| def.choices[i].text);
-    s.file.set(def.key, text, def.page);
-    let saved = match save(&s.path, &s.file.text()) {
-        Ok(()) => format!("written to {}", s.path.display()),
-        Err(e) => format!("not written to {} ({e})", s.path.display()),
-    };
-    let opt = &mut s.opts[o];
+    let mut file = s.file.clone();
+    file.set(def.key, text, def.page);
+    if let Err(e) = save(&s.path, &file.text()) {
+        tracing::warn!("settings: {} could not be written ({e})", s.path.display());
+        s.menu.note = Some(larp_core::i18n::text("menu.note.save_failed").to_owned());
+        return;
+    }
+    s.file = file;
+    opt.wanted = to;
     let when = match opt.when(s.live) {
         w @ (When::Now | When::Reset) if !def.target.in_block() => {
             opt.running = to;
@@ -267,10 +279,11 @@ fn change(s: &mut State, o: usize, to: Pick) {
         When::Start(why) => format!("at the next start ({why})"),
     };
     println!(
-        "settings       menu: {} {} -> {}, {when}; {saved}",
+        "settings       menu: {} {} -> {}, {when}; written to {}",
         def.key,
         was,
-        opt.text(to)
+        opt.text(to),
+        s.path.display(),
     );
 }
 
@@ -358,23 +371,35 @@ fn setting_about(def: &larp_game::settings::Setting) -> &str {
     larp_core::i18n::lookup(&key).unwrap_or(def.about)
 }
 
+fn page_name(page: Page) -> &'static str {
+    larp_core::i18n::text(match page {
+        Page::General => "menu.page.general",
+        Page::Graphics => "menu.page.graphics",
+        Page::Gameplay => "menu.page.gameplay",
+        Page::Controls => "menu.page.controls",
+        Page::Experimental => "menu.page.experimental",
+        Page::Untested => "menu.page.untested",
+    })
+}
+
 /// The panel for the menu as it stands, shown from the next present.
 fn show(s: &State) {
     let page = s.menu.page;
-    let list = on_page(s, page);
+    let list = on_page(s, Page::ALL[page]);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
     let mut rows = Vec::new();
-    let mut title = vec![span(1, larp_core::i18n::text("menu.title"), Tone::Heading)];
-    let page_names = [
-        larp_core::i18n::text("menu.page.picture"),
-        larp_core::i18n::text("menu.page.untested"),
-    ];
+    rows.push(row(
+        Band::Title,
+        vec![span(1, larp_core::i18n::text("menu.title"), Tone::Heading)],
+    ));
+    let page_names = Page::ALL.map(page_name);
     let tabs_width: u16 = page_names
         .iter()
-        .map(|name| larp_core::i18n::display_width(name) as u16 + 4)
+        .map(|name| larp_core::i18n::display_width(name) as u16 + 3)
         .sum();
-    let mut column = (COLUMNS - 2).saturating_sub(tabs_width);
+    let mut tabs = Vec::with_capacity(Page::ALL.len());
+    let mut column = COLUMNS.saturating_sub(tabs_width) / 2;
     for (i, name) in page_names.iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
@@ -382,14 +407,15 @@ fn show(s: &State) {
         } else {
             format!(" {name} ")
         };
-        let width = larp_core::i18n::display_width(&text) as u16 + 2;
-        title.push(span(column, text, tone));
+        let width = larp_core::i18n::display_width(&text) as u16 + 1;
+        tabs.push(span(column, text, tone));
         column += width;
     }
-    rows.push(row(Band::Title, title));
-    let about_page = match PAGES[page] {
-        Page::Picture => larp_core::i18n::text("menu.page_about.picture"),
+    rows.push(row(Band::Plain, tabs));
+    let about_page = match Page::ALL[page] {
+        Page::Experimental => larp_core::i18n::text("menu.page_about.experimental"),
         Page::Untested => larp_core::i18n::text("menu.page_about.untested"),
+        _ => "",
     };
     rows.push(row(
         Band::Plain,
@@ -400,13 +426,24 @@ fn show(s: &State) {
     ));
     rows.push(rule());
     for slot in 0..VISIBLE {
-        let Some(&o) = list.get(top + slot) else {
+        let Some(&item) = list.get(top + slot) else {
             rows.push(row(Band::Plain, Vec::new()));
             continue;
         };
-        let opt = &s.opts[o];
         let selected = top + slot == at;
         let label_tone = if selected { Tone::Heading } else { Tone::Text };
+        let band = if selected { Band::Selected } else { Band::Plain };
+        let Item::Setting(o) = item else {
+            rows.push(row(
+                band,
+                vec![
+                    span(LABEL_AT, larp_core::i18n::text("menu.action.perf.label"), label_tone),
+                    span(VALUE_AT, larp_core::i18n::text("menu.action.perf.cycle"), Tone::Value),
+                ],
+            ));
+            continue;
+        };
+        let opt = &s.opts[o];
         let mut spans = vec![span(LABEL_AT, setting_label(opt.def), label_tone)];
         match (&opt.env, s.menu.edit.filter(|_| selected)) {
             (Some((text, _)), _) => {
@@ -428,18 +465,18 @@ fn show(s: &State) {
                 spans.push(span(WHEN_AT, w, t));
             }
         }
-        rows.push(row(
-            if selected {
-                Band::Selected
-            } else {
-                Band::Plain
-            },
-            spans,
-        ));
+        rows.push(row(band, spans));
     }
     rows.push(rule());
-    let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(setting_about(o.def), (COLUMNS - 2) as usize));
+    let selected = match list.get(at) {
+        Some(Item::Setting(o)) => Some(&s.opts[*o]),
+        _ => None,
+    };
+    let about = match list.get(at) {
+        Some(Item::CyclePerformanceOverlay) => larp_core::i18n::text("menu.action.perf.about"),
+        _ => selected.map_or("", |o| setting_about(o.def)),
+    };
+    let mut about = wrap(about, (COLUMNS - 2) as usize);
     about.resize(ABOUT_ROWS, String::new());
     for line in about.into_iter().take(ABOUT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
@@ -497,4 +534,48 @@ fn show(s: &State) {
         columns: COLUMNS,
         rows,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Opt, parse};
+    use super::*;
+
+    #[test]
+    fn legacy_multiply_change_is_saved_for_next_start() {
+        let path = std::env::temp_dir().join(format!("larp-settings-{}.ini", std::process::id()));
+        let existing = "[picture]\nfirst_person = on\n\n[untested]\nlighting_quality = high\n";
+        std::fs::write(&path, existing).unwrap();
+        let def = larp_game::settings::SETTINGS
+            .iter()
+            .find(|def| def.target == Target::LegacyMul)
+            .unwrap();
+        let page = Page::ALL.iter().position(|&page| page == def.page).unwrap();
+        let mut s = State {
+            path,
+            file: file::File::parse(existing),
+            opts: vec![Opt {
+                def,
+                wanted: None,
+                running: None,
+                queued: None,
+                title: None,
+                env: None,
+            }],
+            menu: Menu { page, ..Menu::default() },
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let now = Instant::now();
+        for action in [CONFIRM, DOWN, DOWN, CONFIRM] {
+            let current = ClosingInput { actions: action, buttons: 0, keys: [0; 4] };
+            act_on(&mut s, action, current, now);
+        }
+        let written = std::fs::read_to_string(&s.path);
+        std::fs::remove_file(&s.path).unwrap();
+        assert_eq!(written.unwrap(), format!("{existing}\n[experimental]\nlegacy_mul = data\n"));
+        assert_eq!(s.opts[0].wanted, parse(def, "data").unwrap());
+        assert_eq!(s.opts[0].written(), None);
+    }
 }

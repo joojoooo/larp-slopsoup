@@ -45,7 +45,7 @@ folders stay disabled. Preserve the WorldSmith opt-in and its restart
 behavior. The launch path is in [mods.rs](../apps/larp/src/mods.rs) and
 [run.rs](../apps/larp/src/run.rs).
 
-**F10 → Picture → WorldSmith mod menu** sets the preference and takes
+**F10 → Gameplay → WorldSmith mod menu** sets the preference and takes
 effect after restarting Larp. On an Xbox controller, **View + Menu** opens
 Larp settings. In story mode, **F8** or hold **RB** and tap **D-pad left**
 to open or close WorldSmith. The [controls guide](controls-and-input.md#worldsmith-in-larp-settings)

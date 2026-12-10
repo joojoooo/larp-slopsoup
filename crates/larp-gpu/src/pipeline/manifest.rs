@@ -430,7 +430,7 @@ fn translation_settings() -> [u8; 32] {
     for name in larp_shader::SWITCHES {
         hash.update(&(name.len() as u64).to_le_bytes());
         hash.update(name.as_bytes());
-        match std::env::var_os(name) {
+        match crate::shader_cache::translation_switch(name) {
             Some(value) => {
                 let value = value.as_encoded_bytes();
                 hash.update(&[1]);

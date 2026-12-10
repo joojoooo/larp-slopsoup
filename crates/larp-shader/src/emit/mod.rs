@@ -107,6 +107,7 @@ mod container;
 mod counted;
 mod dof;
 pub use dof::set_depth_of_field;
+pub use lower::{legacy_mul_data, set_legacy_mul_data};
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
 mod lower;

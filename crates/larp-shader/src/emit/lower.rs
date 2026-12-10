@@ -2358,13 +2358,20 @@ fn lane_constant_masks(st: &Structured) -> bool {
     false
 }
 
-fn legacy_mul_data() -> bool {
+static LEGACY_MUL_DATA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Selects the mode for the process before any shader translation or cache lookup.
+pub fn set_legacy_mul_data(enabled: bool) {
+    let active = LEGACY_MUL_DATA.get_or_init(|| enabled);
+    assert_eq!(*active, enabled, "legacy multiply mode already initialized");
+}
+
+pub fn legacy_mul_data() -> bool {
     #[cfg(test)]
     if let Some(data) = TEST_LEGACY_MUL_DATA.get() {
         return data;
     }
-    static DATA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *DATA.get_or_init(|| std::env::var("LARP_LEGACY_MUL").is_ok_and(|v| v.trim() == "data"))
+    *LEGACY_MUL_DATA.get_or_init(|| std::env::var("LARP_LEGACY_MUL").is_ok_and(|v| v.trim() == "data"))
 }
 
 #[cfg(test)]

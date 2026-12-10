@@ -1,4 +1,4 @@
-//! The title's graphics settings the layer offers the player (the
+//! The title and layer settings offered to the player (the
 //! settings file and the menu over the game, `larp_hle::settings`):
 //! where each lies in the title's settings block, its type, the values
 //! offered, and when a change reaches the picture.
@@ -70,6 +70,8 @@ pub enum Target {
     Hdr,
     /// Optional WorldSmith story-mode trainer, loaded once at startup.
     WorldSmith,
+    /// Legacy shader multiplication: 0 exact, 1 experimental data mode.
+    LegacyMul,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
     RightStickKey(usize),
@@ -106,6 +108,7 @@ impl Target {
             Target::FirstPersonVehicleFov => Some("same as 1P FOV"),
             Target::Hdr => Some("off"),
             Target::WorldSmith => Some("off"),
+            Target::LegacyMul => Some("exact"),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),
         }
@@ -132,6 +135,7 @@ impl Target {
             | Target::FirstPersonVehicleFov
             | Target::Hdr
             | Target::WorldSmith
+            | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
             | Target::Language => false,
@@ -179,11 +183,24 @@ pub enum When {
 /// The page of the menu and the section of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    /// Fields whose effect was read in the title's code, and the layer's
-    /// own option.
-    Picture,
+    General,
+    Graphics,
+    Gameplay,
+    Controls,
+    Experimental,
     /// Fields the title reads whose effect on this host is not known.
     Untested,
+}
+
+impl Page {
+    pub const ALL: [Self; 6] = [
+        Self::General,
+        Self::Graphics,
+        Self::Gameplay,
+        Self::Controls,
+        Self::Experimental,
+        Self::Untested,
+    ];
 }
 
 /// One value offered: its text in the file and the menu, and the number
@@ -275,7 +292,7 @@ const fn untested(
 pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "language",
-        page: Page::Picture,
+        page: Page::General,
         label: "Language",
         about: "Display language for the menu, performance overlay and advisor. Takes effect immediately.",
         target: Target::Language,
@@ -293,7 +310,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "resolution",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Resolution",
         about: "Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it).",
         // video.resolutionFullscreen: frame_settings_fill_device_cfg copies
@@ -316,7 +333,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_rate",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Frame-rate cap",
         about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
@@ -329,7 +346,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Upscaler",
         about: "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), or Intel XeSS, in place of the title's own, which renders at two thirds of the output size (off).",
         target: Target::Upscaler,
@@ -339,7 +356,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler_mode",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Upscaler mode",
         about: "Render size while DLSS or FSR upscales, each side as a part of the output's: native 1 (the upscaler only smooths edges: FSR native AA, DLAA), quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
         target: Target::UpscalerScale,
@@ -355,7 +372,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "upscaler_sharpening",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Upscaler sharpening",
         about: "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. The title's own sharpening never runs with an upscaler.",
         target: Target::Sharpening,
@@ -377,7 +394,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "exposure",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Exposure (EV)",
         about: "Live brightness offset in EV for the finished picture (-2.0 to +2.0 EV). Works immediately without restarting.",
         target: Target::Exposure,
@@ -401,7 +418,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "borderless",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Borderless fullscreen",
         about: "The window as a borderless one over its whole monitor (on), or a window with its frame (off). Alt+Enter switches too.",
         target: Target::Borderless,
@@ -411,7 +428,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_generation",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Frame generation",
         about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS, FSR, or XeSS upscaling.",
         target: Target::FrameGeneration,
@@ -421,7 +438,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "frame_generator",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Frame generator",
         about: "The frame generator for DLSS, FSR, or XeSS upscaling: DLSS, FSR, MVFG (up to 4x), or Intel XeSS (takes effect on next launch if started with another swap chain).",
         target: Target::FrameGenerator,
@@ -431,7 +448,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "reflex",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "NVIDIA Reflex",
         about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
         target: Target::Reflex,
@@ -441,7 +458,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "antilag2",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "AMD Anti-Lag 2",
         about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
         target: Target::AntiLag2,
@@ -451,7 +468,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "texture_detail",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Texture detail",
         about: "Streamed textures one or two levels coarser than the title asks for, at every distance: each level down takes about three quarters off the nearest textures' memory on the card. For a card whose memory fills (the VRAM row of the panel, F9).",
         target: Target::TextureDetail,
@@ -461,7 +478,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "depth_of_field",
-        page: Page::Picture,
+        page: Page::Gameplay,
         label: "Depth of field",
         about: "Blurs parts of the scene outside the camera's focus.",
         target: Target::DepthOfField,
@@ -471,7 +488,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "first_person",
-        page: Page::Picture,
+        page: Page::Gameplay,
         label: "First-person view",
         about: "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too. Game build 1.0.2.1 only.",
         target: Target::FirstPerson,
@@ -481,7 +498,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "first_person_fov",
-        page: Page::Picture,
+        page: Page::Gameplay,
         label: "First-person FOV",
         about: "Horizontal first-person field of view (16:9 equivalent, 70 to 120 in steps of 5). Preserves ADS zoom ratios proportionally. Game build 1.0.2.1 only.",
         target: Target::FirstPersonFov,
@@ -503,7 +520,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "first_person_vehicle_fov",
-        page: Page::Picture,
+        page: Page::Gameplay,
         label: "First-person vehicle FOV",
         about: "Horizontal first-person field of view inside vehicles (16:9 equivalent, 70 to 120 in steps of 5, or title default). Follows First-person FOV when left at default. Game build 1.0.2.1 only.",
         target: Target::FirstPersonVehicleFov,
@@ -526,7 +543,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "hdr",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "HDR output",
         about: "Enables native HDR10 output. Requires an HDR-capable display and HDR enabled in Windows; takes effect after restarting the game.",
         target: Target::Hdr,
@@ -536,7 +553,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "worldsmith",
-        page: Page::Picture,
+        page: Page::Gameplay,
         label: "WorldSmith mod menu",
         about: "WorldSmith by worldsmithh. Press F8 in story mode after enabling it and restarting.",
         target: Target::WorldSmith,
@@ -546,7 +563,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "darner_mouse",
-        page: Page::Picture,
+        page: Page::Controls,
         label: "Mouse and keyboard (Darner)",
         about: "The mouse turns the camera 1:1 and keys come from bindings.ini (Darner's format). Click into the window to capture the mouse; F6 lets it go; [ and ] change the sensitivity. Off: the mouse turns the right stick as before.",
         target: Target::DarnerMouse,
@@ -556,7 +573,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "right_stick_left",
-        page: Page::Picture,
+        page: Page::Controls,
         label: "Right stick left",
         about: "Keyboard override for this direction. Default uses the active bindings file.",
         target: Target::RightStickKey(0),
@@ -566,7 +583,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "right_stick_right",
-        page: Page::Picture,
+        page: Page::Controls,
         label: "Right stick right",
         about: "Keyboard override for this direction. Default uses the active bindings file.",
         target: Target::RightStickKey(1),
@@ -576,7 +593,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "right_stick_down",
-        page: Page::Picture,
+        page: Page::Controls,
         label: "Right stick down",
         about: "Keyboard override for this direction. Default uses the active bindings file.",
         target: Target::RightStickKey(2),
@@ -586,7 +603,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "right_stick_up",
-        page: Page::Picture,
+        page: Page::Controls,
         label: "Right stick up",
         about: "Keyboard override for this direction. Default uses the active bindings file.",
         target: Target::RightStickKey(3),
@@ -596,7 +613,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "scaling_mode",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Render scale (title's)",
         about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
@@ -619,7 +636,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "taa",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Temporal anti-aliasing",
         about: "The title's temporal anti-aliasing: 0 turns it off, above 0 on (1 is the title's default). Leave at default with FSR to keep the title's choice.",
         // graphics.taa: frame_settings_apply_sharpen_taa_fsr (> 0, == 1).
@@ -630,7 +647,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Motion blur",
         about: "The title's motion blur.",
         // advancedGraphics.motionBlur: frame_settings_apply_motion_blur.
@@ -641,7 +658,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur_limit",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Motion blur limit",
         about: "Longest blur, the limit of the motion blur's length (the title's default is 16).",
         // advancedGraphics.motionBlurLimit: read every frame by
@@ -653,7 +670,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "motion_blur_scale",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Motion blur scale",
         about: "Strength of the motion blur, a factor on its length (the title's default is 1).",
         target: field(0x574, Kind::F32),
@@ -663,7 +680,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "gamma",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Gamma",
         about: "The picture's gamma, 2.4 at the title's default of 15 (gamma x 0.0533 + 1.6).",
         // graphics.gamma: frame_render_settings_init_q at the renderer's
@@ -682,7 +699,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "sync_interval",
-        page: Page::Picture,
+        page: Page::Graphics,
         label: "Sync interval",
         about: "Display refreshes a frame; it sets the frame rate only while the frame-rate cap is 0.",
         // video.vSync: frame_settings_target_fps.
@@ -690,6 +707,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
         when: When::Reset,
         env: None,
+    },
+    Setting {
+        key: "legacy_mul",
+        page: Page::Experimental,
+        label: "Legacy shader multiply",
+        about: "Data mode assumes finite shader inputs to skip some zero checks. Overflow and signed zero can change the results.",
+        target: Target::LegacyMul,
+        choices: &[c("exact", 0.0), c("data", 1.0)],
+        when: When::Start("the multiply mode is fixed before shader translation"),
+        env: Some("LARP_LEGACY_MUL"),
     },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),

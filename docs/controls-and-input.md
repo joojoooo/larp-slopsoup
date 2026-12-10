@@ -6,14 +6,14 @@
 |---|---|
 | `F6` | Release or recapture the mouse when Darner mouse and keyboard is enabled. You can also click back into the game to recapture it. |
 | `[` / `]` | Lower or raise Darner mouse sensitivity during this session. Each press divides or multiplies it by 1.15. |
-| `F7` | Toggle first-person view on foot and while driving in the standard build. Requires game build **1.0.2.1**. The same setting is in **F10 → Picture → First-person view**. |
+| `F7` | Toggle first-person view on foot and while driving in the standard build. Requires game build **1.0.2.1**. The same setting is in **F10 → Gameplay → First-person view**. |
 | `F9` | Cycle through the detailed performance overlay, FPS only, and hidden. Both visible modes show title FPS and, during frame generation, the measured presentation rate in parentheses. |
 | `F10` | Open or close Larp's settings menu. Opening it releases the mouse. |
 | `Alt+Enter` | Switch between borderless fullscreen and the previous windowed layout. |
 | `Alt+Tab` | Switch away from the game and release the mouse. |
 | `Alt+F4` | Close the game window. |
 
-Enable the Darner mouse shortcuts under **F10 → Picture → Mouse and keyboard (Darner)**.
+Enable the Darner mouse shortcuts under **F10 → Controls → Mouse and keyboard (Darner)**.
 `LARP_MNK=1` enables the mode at startup and locks the menu setting. Mouse capture and the
 sensitivity shortcuts require Darner's native mouse camera.
 
@@ -23,15 +23,18 @@ On an Xbox controller, press **View + Menu** (Back + Start on older pads) or
 **LB + RB + View** to open or close the menu. On PlayStation, use **Create/Share + Options**
 or **L1 + R1 + Create/Share**. With native PlayStation HID input, a touchpad click can also serve as View.
 
-**Picture → Depth of field** defaults to Off. Larp saves the choice in the title's
-`settings.ini`. Restart the game after changing it.
+**General → Performance overlay (F9)** cycles through detailed stats, FPS only, and hidden.
+Select it and press **A**, **Cross**, or **Enter**. Output, frame pacing, and upscaling
+settings are in **Graphics**. **Gameplay → Depth of field** defaults to Off and takes
+effect on restart. **Experimental → Legacy shader multiply** also takes effect on restart.
+Larp saves these preferences in the title's `settings.ini`.
 
 | Action | Keyboard | Controller |
 |---|---|---|
 | Move between settings | `Up` / `Down` | D-pad or left stick up/down |
 | Previous page | `Left` or `Page Up` | D-pad or left stick left, or `LB` / `L1` |
 | Next page | `Right`, `Tab`, or `Page Down` | D-pad or left stick right, or `RB` / `R1` |
-| Open the selected setting or apply a value | `Enter` | `A` / `Cross` |
+| Open a setting, apply a value, or activate a button | `Enter` | `A` / `Cross` |
 | Cycle values while editing | Any arrow key | D-pad or left stick |
 | Cancel an edit or close the menu | `Esc` | `B` / `Circle` |
 
@@ -82,7 +85,7 @@ movement bindings control throttle and brake.
 ### Customizing Keybinds & Sensitivity (`controls.ini`)
 `controls.ini` is **optional** (defaults work automatically without creating it). To customize bindings or sensitivity:
 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
-2. Edit any key or sensitivity value and restart the game. The four right-stick directions can also be changed live in **F10**. Choose Default to use the bindings file.
+2. Edit any key or sensitivity value and restart the game. The four right-stick directions can also be changed live in **F10 → Controls**. Choose Default to use the bindings file.
 
 With Darner mouse and keyboard active, hold **Alt** while the game has captured the mouse to move
 the right stick around its full circle. The stick stays where you move it until you release Alt.
@@ -124,7 +127,7 @@ Enhanced `larp.exe` loads `.dll` and `.asi` mods natively at startup — no `xin
 
 The optional WorldSmith integration supports the GTA VI Xbox Series 1.0.2.1
 story-mode build. Press **View + Menu** on an Xbox controller or **F10** on a
-keyboard to open Larp settings. Under **Picture → WorldSmith mod menu**, choose
+keyboard to open Larp settings. Under **Gameplay → WorldSmith mod menu**, choose
 **On**, then restart Larp. Choose **Off** and restart to disable it. The setting
 is off by default and lives in the title's `settings.ini`. Close WorldSmith
 before navigating Larp settings.

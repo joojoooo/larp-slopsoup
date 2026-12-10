@@ -84,22 +84,22 @@ preceding Git history. The four PRs imported in this pass are recorded in the [c
 
 ### Recent imports
 
-- **Opt-in legacy shader multiply.** The default `exact` mode uses the console's multiply
-  semantics. To test `data` mode with the runtime launcher, add `$env:LARP_LEGACY_MUL = 'data'`
-  to `bin/launch.ps1` after `$env:LARP_NO_MODS = '1'`, then relaunch. Remove the added line to
-  restore the default. The experiment assumes finite shader inputs and can change results for
-  non-finite values and signed zero. Each setting has its own shader cache keys. Warm up each
+- **F10 → Experimental → Legacy shader multiply.** Choose **Data** and restart Larp to
+  try the approximation. **Exact** is the default and uses the console's multiply semantics.
+  Remove any `LARP_LEGACY_MUL` assignment from `bin/launch.ps1` to let the menu control the
+  setting. Data mode assumes finite shader inputs. Overflow and signed zero can affect results.
+  Each mode has its own shader cache keys. Warm up each
   setting before comparing frame times. [ReVictory v3.8](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8)
 - LarpCity's scoped shader cache keys keep translations for programs unaffected by changes
   to optional translator modules. The first launch after the key migration translates shaders
   again once and can reuse matching compiled pipelines. Keep the existing cache.
   [LarpCity v1.3.0](https://github.com/larpcity/larp/releases/tag/v1.3.0)
-- **F10 → Picture → Frame generator → MVFG** enables Larp's motion-vector frame generator.
+- **F10 → Graphics → Frame generator → MVFG** enables Larp's motion-vector frame generator.
   Keep FSR as the upscaler and set **Frame generation → 2x** to compare it with FSR frame
   generation. MVFG supports up to 4x and the menu saves the generator choice.
 - **Intel XeSS Super Resolution & Frame Generation** (ported from Sousa/Thanos v5.5.1): place Intel's
   signed `libxess.dll` (and `libxess_fg.dll` + `libxell.dll` for XeSS FG) in `bin\xess\` or `bin\`,
-  or point `LARP_XESS_PATH` to them. Select **F10 → Picture → Upscaler → xess** and **Frame
+  or point `LARP_XESS_PATH` to them. Select **F10 → Graphics → Upscaler → xess** and **Frame
   generator → xess** with **Frame generation → 2x/3x/4x** (or set `LARP_XESS_FG=2..4`).
 - Selected fixes & optimizations ported from `SousaTrashBin/larp` (`4ee9016`): fat LTO + AVX2/x86-64-v3
   codegen, mimalloc allocator, RT/shader/descriptor/queue hot-path optimizations, FenceRef, TDR
@@ -109,7 +109,7 @@ preceding Git history. The four PRs imported in this pass are recorded in the [c
   retries on the submit thread if allocation fails. In the donor's trace, p99 mip recording fell
   from 4.26 ms to 3.27 ms. Loaded textures can also detile off the placing thread within a RAM and
   commit budget, and indexed view-heap passes batch GPU-owned shadow copy references.
-- **F10 → Picture → Depth of field** defaults to Off. Restart after changing it. The translator
+- **F10 → Gameplay → Depth of field** defaults to Off. Restart after changing it. The translator
   keeps separate cached output for the affected shaders in each mode.
 - CNF reduced cold shader translation work by reusing lowering analysis and speeding up its
   control-flow tables. CNF also removed allocations from GPU buffer tracking.

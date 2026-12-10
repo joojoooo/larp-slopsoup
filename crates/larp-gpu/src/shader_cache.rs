@@ -11,6 +11,7 @@
 //! must be added to `encode` and `decode` too (entries of older builds
 //! are ignored anyway).
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -19,7 +20,7 @@ use larp_pipeline::{Cache, Converter};
 use larp_shader::emit::{HostShader, StaticSampler, UserData};
 use larp_shader::resource::RootIndexedView;
 use larp_shader::{HwStage, RootType};
-pub use larp_shader::emit::set_depth_of_field;
+pub use larp_shader::emit::{set_depth_of_field, set_legacy_mul_data};
 
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);
@@ -38,6 +39,14 @@ pub fn use_shader_cache(dir: PathBuf) {
 /// Shaders found in the cache and translated since the start.
 pub(crate) fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))
+}
+
+/// A translation switch's value for the shader cache and the pipeline warm manifest.
+pub(crate) fn translation_switch(name: &str) -> Option<OsString> {
+    match name {
+        "LARP_LEGACY_MUL" => larp_shader::emit::legacy_mul_data().then(|| OsString::from("data")),
+        _ => std::env::var_os(name),
+    }
 }
 
 /// What identifies this translator: the BLAKE3 of its sources
@@ -87,7 +96,7 @@ fn build() -> &'static [u8; 32] {
         for name in larp_shader::SWITCHES {
             hash.update(name.as_bytes());
             hash.update(b"=");
-            if let Some(value) = std::env::var_os(name) {
+            if let Some(value) = translation_switch(name) {
                 hash.update(value.as_encoded_bytes());
             }
             hash.update(&[0]);
