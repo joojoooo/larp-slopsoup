@@ -157,10 +157,11 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     tracing::debug!(path = name, iid = iid_text(iid), "dstorage: file opened");
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
+    let seeks = seek_penalty(&file);
     let id = store::FileId::of(&name, &file);
     let file = Instance::create(
         Object::new("dstorage file", &FILE_VTABLE),
-        File::new(file, id),
+        File::new(file, seeks, id),
     );
     put(out, file)
 }
@@ -287,43 +288,37 @@ static FACTORY_VTABLE: Methods<16> = Methods([
 
 struct File {
     file: std::fs::File,
-    /// Each worker's own handle to the file, opened at its first read
-    /// ([`File::reader`]).
-    readers: Box<[OnceLock<Option<std::fs::File>>]>,
+    /// Synchronous handles available for concurrent reads of this archive.
+    readers: Mutex<Vec<std::fs::File>>,
+    /// The volume seeks, its seek penalty is unknown, or reopening failed.
+    no_readers: AtomicBool,
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
 }
 
-/// Handles a file keeps for workers; workers past this many share them.
-const READERS: usize = 64;
-
 impl File {
-    fn new(file: std::fs::File, id: Option<store::FileId>) -> File {
+    fn new(file: std::fs::File, seeks: Option<bool>, id: Option<store::FileId>) -> File {
         File {
             file,
-            readers: (0..READERS).map(|_| OnceLock::new()).collect(),
+            readers: Mutex::new(Vec::new()),
+            no_readers: AtomicBool::new(seeks != Some(false)),
             id,
         }
     }
 
-    /// The handle this thread reads the file through: a worker's own,
-    /// else the one the title opened.
-    ///
-    /// The host does the reads of a handle opened without
-    /// `FILE_FLAG_OVERLAPPED` one after the other, so workers reading one
-    /// archive through one handle waited for each other's reads: as many
-    /// reads at once as there are files being read, at most. Through a
-    /// handle each they run at once, as the console's hardware runs a
-    /// queue's requests.
-    fn reader(&self) -> &std::fs::File {
-        let Some(worker) = WORKER.get() else {
-            return &self.file;
-        };
-        self.readers[worker % READERS]
-            .get_or_init(|| reopen(&self.file))
-            .as_ref()
-            .unwrap_or(&self.file)
+    /// Reads on one synchronous file object serialize in Windows. On a
+    /// non-seeking volume, each concurrent read borrows a separate handle.
+    fn reader(&self) -> Option<std::fs::File> {
+        if self.no_readers.load(Ordering::Relaxed) {
+            return None;
+        }
+        let cached = self.readers.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let reader = cached.or_else(|| reopen(&self.file));
+        if reader.is_none() {
+            self.no_readers.store(true, Ordering::Relaxed);
+        }
+        reader
     }
 }
 
@@ -344,7 +339,7 @@ fn reopen(file: &std::fs::File) -> Option<std::fs::File> {
     if handle == INVALID_HANDLE_VALUE {
         let error = std::io::Error::last_os_error();
         if !WARNED.swap(true, Ordering::Relaxed) {
-            tracing::warn!(%error, "dstorage: a file could not be opened again; its worker reads the first handle");
+            tracing::warn!(%error, "dstorage: a file could not be opened again; reads use the original handle");
         } else {
             tracing::debug!(%error, "dstorage: a file could not be opened again");
         }
@@ -354,9 +349,67 @@ fn reopen(file: &std::fs::File) -> Option<std::fs::File> {
     Some(unsafe { std::fs::File::from_raw_handle(handle) })
 }
 
-thread_local! {
-    /// This thread's number among the workers (`None`: not a worker).
-    static WORKER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+/// Queries the seek penalty of the local volume behind an opened archive.
+fn seek_penalty(file: &std::fs::File) -> Option<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFinalPathNameByHandleW, OPEN_EXISTING, VOLUME_NAME_GUID,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{
+        DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
+        STORAGE_PROPERTY_QUERY, StorageDeviceSeekPenaltyProperty,
+    };
+    let mut path = vec![0u16; 260];
+    loop {
+        // SAFETY: the file is open and the buffer has the given length.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(file.as_raw_handle(), path.as_mut_ptr(), path.len() as u32, VOLUME_NAME_GUID)
+        } as usize;
+        match n {
+            0 => return None,
+            n if n >= path.len() => path.resize(n + 1, 0),
+            n => break path.truncate(n),
+        }
+    }
+    let prefix = r"\\?\Volume{";
+    if !prefix.encode_utf16().eq(path.iter().copied().take(prefix.len())) {
+        return None;
+    }
+    let end = path.iter().position(|&c| c == u16::from(b'}'))? + 1;
+    path.truncate(end);
+    path.push(0);
+    // SAFETY: the path names only the volume for a metadata query. No read or write access is requested.
+    let handle = unsafe {
+        CreateFileW(path.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut())
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    // SAFETY: this new handle is owned here and closes when the File is dropped.
+    let volume = unsafe { std::fs::File::from_raw_handle(handle) };
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceSeekPenaltyProperty,
+        QueryType: PropertyStandardQuery,
+        AdditionalParameters: [0],
+    };
+    let mut answer = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
+    let mut bytes = 0u32;
+    // SAFETY: a synchronous query with readable and writable buffers of the indicated sizes.
+    let result = unsafe {
+        DeviceIoControl(
+            volume.as_raw_handle(),
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            (&raw const query).cast(),
+            size_of_val(&query) as u32,
+            (&raw mut answer).cast(),
+            size_of_val(&answer) as u32,
+            &mut bytes,
+            std::ptr::null_mut(),
+        )
+    };
+    (result != 0 && bytes as usize >= size_of_val(&answer)).then_some(answer.IncursSeekPenalty)
 }
 
 static FILE_VTABLE: Methods<8> = Methods([
@@ -585,7 +638,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             .filter(|&i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
-                    .spawn(move || work(scheduler, i))
+                    .spawn(move || work(scheduler))
                     .is_ok()
             })
             .count();
@@ -621,10 +674,8 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
-/// A worker, the `number`th: runs the next read of the most deserving
-/// queue.
-fn work(scheduler: &'static Scheduler, number: usize) {
-    WORKER.set(Some(number));
+/// A worker runs the next read of the most deserving queue.
+fn work(scheduler: &'static Scheduler) {
     #[cfg(windows)]
     // SAFETY: pseudo-handle is valid for the current thread; keep decompression below title threads.
     unsafe {
@@ -1362,11 +1413,11 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         return Ok(());
     }
     // SAFETY: a file object we created; the title keeps it open.
-    let file = unsafe { &*request.source.cast::<Instance<File>>() }
-        .state
-        .reader();
+    let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
+    let reader = state.reader();
+    let file = reader.as_ref().unwrap_or(&state.file);
     let mut done = 0;
-    loop {
+    let result = loop {
         if done == out.len() {
             break Ok(());
         }
@@ -1375,7 +1426,11 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
             Ok(n) => done += n,
             Err(error) => break Err(from_win32(&error)),
         }
+    };
+    if let Some(reader) = reader {
+        state.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);
     }
+    result
 }
 
 /// Runs `fill` on the destination's first `len` bytes; `fill` returns how
@@ -1751,24 +1806,24 @@ mod reader_tests {
             .unwrap()
             .write_all(&bytes)
             .unwrap();
-        let file = File::new(std::fs::File::open(&path).unwrap(), None);
+        let file = File::new(std::fs::File::open(&path).unwrap(), Some(false), None);
         let first = handle(&file.file);
+        let a = file.reader().unwrap();
+        let b = file.reader().unwrap();
+        assert_ne!(handle(&a), first);
+        assert_ne!(handle(&b), first);
+        assert_ne!(handle(&a), handle(&b));
+        file.readers.lock().unwrap().extend([a, b]);
         let raw = Instance::create(Object::new("dstorage file", &FILE_VTABLE), file)
             .cast::<Instance<File>>();
         let at = raw as usize;
         // SAFETY: the instance lives until `release` below.
         let file = unsafe { &(*raw).state };
-        // Not a worker: the handle the title opened.
-        assert_eq!(handle(file.reader()), first);
-
         let bytes = &bytes;
-        let readers: Vec<usize> = std::thread::scope(|s| {
+        std::thread::scope(|s| {
             let threads: Vec<_> = (0..2)
-                .map(|n| {
+                .map(|_| {
                     s.spawn(move || {
-                        WORKER.set(Some(n));
-                        let own = handle(file.reader());
-                        assert_eq!(handle(file.reader()), own, "a worker keeps its handle");
                         let request = Request {
                             options: 0,
                             destination: std::ptr::null_mut(),
@@ -1784,14 +1839,58 @@ mod reader_tests {
                         let mut out = vec![0u8; 4096];
                         read_into(&request, &mut out).unwrap();
                         assert_eq!(out[..], bytes[1000..5096]);
-                        own
                     })
                 })
                 .collect();
-            threads.into_iter().map(|t| t.join().unwrap()).collect()
+            for thread in threads {
+                thread.join().unwrap();
+            }
         });
-        assert!(readers.iter().all(|&r| r != first));
-        assert_ne!(readers[0], readers[1]);
+        assert_eq!(file.readers.lock().unwrap().len(), 2, "reads return the borrowed handles");
+        release(raw);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn seeking_and_unknown_volumes_keep_the_original_reader() {
+        let path = std::env::temp_dir().join(format!("larp-dstorage-seek-{}.bin", std::process::id()));
+        std::fs::write(&path, [42u8; 16]).unwrap();
+        for seeks in [Some(false), Some(true), None] {
+            let file = File::new(std::fs::File::open(&path).unwrap(), seeks, None);
+            assert_eq!(file.reader().is_some(), seeks == Some(false), "seek penalty {seeks:?}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_reopen_failure_keeps_reads_working_on_the_original_handle() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = std::env::temp_dir().join(format!("larp-dstorage-unshared-{}.bin", std::process::id()));
+        std::fs::write(&path, [42u8; 16]).unwrap();
+        let disk = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let file = File::new(disk, Some(false), None);
+        let raw = Instance::create(Object::new("dstorage file", &FILE_VTABLE), file)
+            .cast::<Instance<File>>();
+        let request = Request {
+            options: 0,
+            destination: std::ptr::null_mut(),
+            _page_offset: 0,
+            destination_size: 4,
+            source: raw.cast_const().cast(),
+            offset: 12,
+            source_size: 4,
+            intermediate_size: 0,
+            tag: 0,
+            name: std::ptr::null(),
+        };
+        let mut bytes = [0; 4];
+        read_from(&request, &mut bytes).unwrap();
+        assert_eq!(bytes, [42; 4]);
+        assert_eq!(read_from(&request, &mut [0; 5]), Err(END_OF_FILE));
+        // SAFETY: the test owns this instance until release below.
+        let file = &unsafe { &*raw }.state;
+        assert!(file.no_readers.load(Ordering::Relaxed));
+        assert!(file.readers.lock().unwrap().is_empty());
         release(raw);
         std::fs::remove_file(path).unwrap();
     }
@@ -1809,8 +1908,8 @@ mod reader_tests {
             println!("set LARP_READ_BENCH_FILE");
             return;
         };
-        let file = File::new(std::fs::File::open(&path).unwrap(), None);
-        let half = file.file.metadata().unwrap().len() / 2;
+        let file = std::fs::File::open(&path).unwrap();
+        let half = file.metadata().unwrap().len() / 2;
         let blocks = half / READ;
         assert!(blocks > 0, "the file is too small");
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -1824,9 +1923,8 @@ mod reader_tests {
                 for t in 0..threads {
                     let (file, reads) = (&file, &reads);
                     s.spawn(move || {
-                        if own {
-                            WORKER.set(Some(t));
-                        }
+                        let dedicated = own.then(|| reopen(file).expect("reopen benchmark file"));
+                        let file = dedicated.as_ref().unwrap_or(file);
                         let mut out = vec![0u8; READ as usize];
                         let mut x = 0x9e37_79b9_7f4a_7c15_u64
                             ^ (t as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d);
@@ -1835,7 +1933,7 @@ mod reader_tests {
                             x ^= x >> 7;
                             x ^= x << 17;
                             let at = part as u64 * half + (x % blocks) * READ;
-                            file.reader().seek_read(&mut out, at).unwrap();
+                            file.seek_read(&mut out, at).unwrap();
                             reads.fetch_add(1, Ordering::Relaxed);
                         }
                     });
