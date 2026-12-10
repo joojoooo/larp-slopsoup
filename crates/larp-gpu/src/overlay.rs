@@ -17,6 +17,7 @@
 mod font;
 pub mod perf;
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -362,6 +363,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         y += rh;
     }
     let is_zh_tw = larp_core::i18n::language() == "zh-TW";
+    let mut coverage = HashMap::new();
     for (column, top, big, text, colour) in texts {
         let mut col = column;
         for c in text.chars() {
@@ -374,27 +376,16 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 continue;
             }
             if c.is_ascii() {
-                let glyph = font::glyph(c);
                 let left = look.margin + col * CELL_W + big;
                 // The picture's pixels for one of the glyph's.
                 let k = look.scale * big as f32;
                 let (x0, y0) = (px(left), px(top));
-                let x1 = px(left + glyph[0].len() as u32 * big).min(width);
+                let x1 = px(left + 2 * font::WIDTH as u32 * big).min(width);
                 let y1 = px(top + GLYPH_H * big).min(height);
+                let shape = coverage.entry((c, big)).or_insert_with(|| GlyphCoverage::new(&font::glyph(c), k));
                 for y in y0..y1 {
-                    let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
                     for x in x0..x1 {
-                        let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
-                        let mut cover = 0.0f32;
-                        for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
-                            let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
-                            for gx in (u0 as usize)..glyph[gy].len().min(u1.ceil() as usize) {
-                                if glyph[gy][gx] {
-                                    cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
-                                }
-                            }
-                        }
-                        let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
+                        let cover = shape.pixels[((y - y0) as usize) * shape.width + (x - x0) as usize];
                         if cover > 0.0 {
                             let at = (y * width + x) as usize;
                             let under = pixels[at];
@@ -437,6 +428,38 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         width,
         height,
         pixels,
+    }
+}
+
+/// Antialiased coverage for a glyph at its current scale. Reused for repeated glyphs within one raster.
+struct GlyphCoverage {
+    width: usize,
+    pixels: Vec<f32>,
+}
+
+impl GlyphCoverage {
+    fn new<const W: usize, const H: usize>(glyph: &[[bool; W]; H], scale: f32) -> Self {
+        // The extra pixel covers differences between rounding each of the two destination edges.
+        let width = (W as f32 * scale).ceil() as usize + 1;
+        let height = (H as f32 * scale).ceil() as usize + 1;
+        let mut pixels = vec![0.0; width * height];
+        for y in 0..height {
+            let (v0, v1) = (y as f32 / scale, (y + 1) as f32 / scale);
+            for x in 0..width {
+                let (u0, u1) = (x as f32 / scale, (x + 1) as f32 / scale);
+                let mut covered = 0.0;
+                for gy in (v0 as usize)..H.min(v1.ceil() as usize) {
+                    let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
+                    for gx in (u0 as usize)..W.min(u1.ceil() as usize) {
+                        if glyph[gy][gx] {
+                            covered += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                        }
+                    }
+                }
+                pixels[y * width + x] = (covered / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
+            }
+        }
+        Self { width, pixels }
     }
 }
 
