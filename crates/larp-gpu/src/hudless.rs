@@ -18,7 +18,7 @@
 //! for it since the target's last present.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
@@ -64,25 +64,23 @@ static SHOWN: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 static SHOWN_NEXT: AtomicU32 = AtomicU32::new(0);
 
 /// A copy of a presented texture taken in front of the interface composite.
-struct Copied {
-    id: u64,
+pub(crate) struct Copied {
     /// The host texture copied (its address).
     target: usize,
-    texture: ID3D12Resource,
+    texture: Arc<ID3D12Resource>,
 }
 
-/// The copies recorded in lists not submitted yet, and those submitted and
-/// not presented yet, in submission order.
-static HUD_PENDING: Mutex<Vec<Copied>> = Mutex::new(Vec::new());
+/// Copies submitted and not presented yet, in submission order.
 static HUD_SUBMITTED: Mutex<Vec<Copied>> = Mutex::new(Vec::new());
-static HUD_NEXT_ID: AtomicU64 = AtomicU64::new(0);
+static HUD_NEXT: AtomicUsize = AtomicUsize::new(0);
 
+const HUD_RING: usize = 6;
 /// The textures the copies go to in turn (a present reads one while later
 /// lists may already be recorded), with their size and format.
 struct HudlessTextures {
     size: [u32; 2],
     format: i32,
-    textures: [ID3D12Resource; 4],
+    textures: [Arc<ID3D12Resource>; HUD_RING],
 }
 
 static HUD_TEXTURES: Mutex<Option<HudlessTextures>> = Mutex::new(None);
@@ -174,7 +172,7 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
                     state = %pipeline.state,
                     triangle,
                     hashes = ?hashes,
-                    after_the_copy_in_its_list = list.hudless() != 0,
+                    after_the_copy_in_its_list = list.has_hudless(),
                     "frame generation: this pipeline draws into the texture the title presents (the scene's \
                      composite does; an interface drawn here before the interface composite would be in the \
                      colour without the interface)"
@@ -184,11 +182,10 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
         return;
     }
     HUD_COUNTS[HUD_COMPOSITES].fetch_add(1, Ordering::Relaxed);
-    if list.hudless() != 0 {
+    if list.has_hudless() {
         HUD_COUNTS[HUD_AGAIN].fetch_add(1, Ordering::Relaxed);
         return;
     }
-    let id = HUD_NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
     // The target's host copy and the layout it is in at this point of the
     // list's recording: the copy's barriers bracket from and back to it.
     let Some(host_texture) = crate::resource::host_copy(target) else { return };
@@ -202,7 +199,7 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
         }
         return;
     };
-    let Some(copy) = hudless_texture(texture, id) else { return };
+    let Some(copy) = hudless_texture(texture) else { return };
     // To a layout that holds the copy's read, the copy, back to the layout
     // the draw's own preparation finds it in.
     let [to, back] = crate::barriers::around(texture, crate::barriers::WHOLE, layout, crate::barriers::ACCESS_COPY_SOURCE);
@@ -210,17 +207,13 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
     // SAFETY: an open list; the source is in a copy-source layout in it,
     // ours is a copy's destination; same size, one level, formats of one
     // family.
-    unsafe { list.list.CopyResource(&copy, texture) };
+    unsafe { list.list.CopyResource(copy.as_ref(), texture) };
     crate::barriers::record_textures(&list.list, std::slice::from_ref(&back));
-    list.keep(&copy);
+    list.hold(Box::new(Arc::clone(&copy)));
     // The host copy outlives the title's release of its resource until the
     // list has run.
     list.hold(Box::new(host_texture));
-    let mut pending = lock(&HUD_PENDING);
-    pending.retain(|c| id.saturating_sub(c.id) < 16);
-    pending.push(Copied { id, target: shown, texture: copy });
-    drop(pending);
-    list.mark_hudless(id);
+    list.mark_hudless(Copied { target: shown, texture: copy });
     HUD_COUNTS[HUD_COPIES].fetch_add(1, Ordering::Relaxed);
     static ONCE: AtomicBool = AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
@@ -238,12 +231,21 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
     }
 }
 
-/// One of the four textures the colour without the interface is copied to
-/// (the first of them, from `id` on, that no pending or submitted copy
-/// still names), made like `target` in the swap chain's format; `None` if
-/// `target` is no plain 2D texture of a format that is shown, or all four
-/// are in use.
-fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<ID3D12Resource> {
+/// Claims a capture target while holding the ring lock. Producers and
+/// consumers both hold the same lease until their GPU work is done.
+fn claim_texture<T>(textures: &mut [Arc<T>; HUD_RING], start: usize) -> Option<Arc<T>> {
+    for offset in 0..HUD_RING {
+        let texture = &mut textures[(start + offset) % HUD_RING];
+        if Arc::get_mut(texture).is_some() {
+            return Some(Arc::clone(texture));
+        }
+    }
+    None
+}
+
+/// A free capture target in the swap chain's format, if the source is a
+/// plain 2D texture and a ring slot is available.
+fn hudless_texture(target: &ID3D12Resource) -> Option<Arc<ID3D12Resource>> {
     // SAFETY: a live texture.
     let desc = unsafe { target.GetDesc() };
     let plain = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
@@ -271,42 +273,22 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<ID3D12Resource> {
         ours.Format = format;
         ours.Flags = D3D12_RESOURCE_FLAG_NONE;
         ours.Alignment = 0;
-        let textures = (0..4)
-            .map(|_| crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_COPY_DEST))
+        let textures = (0..HUD_RING)
+            .map(|_| crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_COPY_DEST).map(Arc::new))
             .collect::<Option<Vec<_>>>()?;
-        let textures: [ID3D12Resource; 4] = textures.try_into().ok()?;
-        *slot = Some(HudlessTextures { size, format: format.0, textures });
+        *slot = Some(HudlessTextures { size, format: format.0, textures: textures.try_into().ok()? });
     }
-    let textures = &slot.as_ref()?.textures;
-    // A texture a copy still to be presented names is not written over.
-    let pending = lock(&HUD_PENDING);
-    let submitted = lock(&HUD_SUBMITTED);
-    let busy = |t: &ID3D12Resource| {
-        let at = t.as_raw() as usize;
-        pending.iter().chain(submitted.iter()).any(|c| c.texture.as_raw() as usize == at)
-    };
-    for i in 0..4 {
-        let pick = (id as usize + i) % 4;
-        if !busy(&textures[pick]) {
-            return Some(textures[pick].clone());
-        }
+    let start = HUD_NEXT.fetch_add(1, Ordering::Relaxed) % HUD_RING;
+    let copy = claim_texture(&mut slot.as_mut()?.textures, start);
+    if copy.is_none() {
+        HUD_COUNTS[HUD_BUSY].fetch_add(1, Ordering::Relaxed);
     }
-    drop((pending, submitted));
-    HUD_COUNTS[HUD_BUSY].fetch_add(1, Ordering::Relaxed);
-    None
+    copy
 }
 
-/// A host list that recorded copy `id` of the colour without the interface
+/// A host list that recorded a copy of the colour without the interface
 /// is submitted (in submission order, before the present that follows it).
-pub(crate) fn submitted(id: u64) {
-    if id == 0 {
-        return;
-    }
-    let copied = {
-        let mut pending = lock(&HUD_PENDING);
-        let at = pending.iter().position(|c| c.id == id);
-        at.map(|i| pending.swap_remove(i))
-    };
+pub(crate) fn submitted(copied: Option<Copied>) {
     if let Some(copied) = copied {
         let mut submitted = lock(&HUD_SUBMITTED);
         if submitted.len() >= 8 {
@@ -321,7 +303,7 @@ pub(crate) fn submitted(id: u64) {
 /// if any, is the frame's colour without the interface. Called for every
 /// present, frame generation or not: a copy is never left for a later
 /// frame's present to take.
-pub(crate) fn presented(shown: &ID3D12Resource) -> Option<ID3D12Resource> {
+pub(crate) fn presented(shown: &ID3D12Resource) -> Option<Arc<ID3D12Resource>> {
     let shown_addr = shown.as_raw() as usize;
     if !SHOWN.iter().any(|s| s.load(Ordering::Relaxed) == shown_addr) {
         SHOWN[SHOWN_NEXT.fetch_add(1, Ordering::Relaxed) as usize % SHOWN.len()].store(shown_addr, Ordering::Relaxed);
@@ -354,4 +336,32 @@ pub(crate) fn presented(shown: &ID3D12Resource) -> Option<ID3D12Resource> {
         );
     }
     first.map(|c| c.texture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_slot_stays_busy_until_both_gpu_lists_release_it() {
+        let mut ring = std::array::from_fn(|i| Arc::new(i));
+        let captured = claim_texture(&mut ring, 0).unwrap();
+        let producer = Arc::clone(&captured);
+        let consumer = Arc::clone(&captured);
+        let other_captures: Vec<_> = (1..HUD_RING)
+            .map(|i| {
+                let capture = claim_texture(&mut ring, 0).unwrap();
+                assert_eq!(*capture, i);
+                capture
+            })
+            .collect();
+
+        drop(captured);
+        assert!(claim_texture(&mut ring, 0).is_none());
+        drop(producer);
+        assert!(claim_texture(&mut ring, 0).is_none());
+        drop(consumer);
+        assert_eq!(*claim_texture(&mut ring, 0).unwrap(), 0);
+        assert_eq!(other_captures.len(), HUD_RING - 1);
+    }
 }

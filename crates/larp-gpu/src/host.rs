@@ -2503,7 +2503,7 @@ pub(crate) struct HostList {
     /// [`Repeat`] bits; set when a submission takes it ([`HostList::mark`]).
     repeat: std::sync::atomic::AtomicU8,
     /// The hudless copy this list recorded (`crate::hudless`), taken at its submission.
-    hudless: std::sync::atomic::AtomicU64,
+    hudless: Mutex<Option<crate::hudless::Copied>>,
     /// With [`fill_late`]: fills of this submission done on the card, in its
     /// prelude: the scratch chunk and the offset in it, the host copy and
     /// the offset in its buffer, the bytes.
@@ -7004,7 +7004,7 @@ impl Host {
                 card_constants: Mutex::default(),
                 card_reads: Mutex::default(),
                 repeat: std::sync::atomic::AtomicU8::new(0),
-                hudless: std::sync::atomic::AtomicU64::new(0),
+                hudless: Mutex::new(None),
                 card_fills: Mutex::default(),
                 card_declared: Mutex::default(),
                 card_closed: Mutex::default(),
@@ -11090,7 +11090,7 @@ impl HostList {
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.repeat.store(0, Ordering::Relaxed);
-        self.hudless.store(0, Ordering::Relaxed);
+        drop(self.take_hudless());
         if let Some(c) = self.card_constants.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             // Every submission of the list has run: the buffer is free, and
             // in the common state again.
@@ -11526,19 +11526,19 @@ impl HostList {
     }
 
     /// A hudless copy of the colour without the interface was recorded into the list
-    /// (`crate::hudless` `before_target_draw`): its id, taken at the submission.
-    pub(crate) fn mark_hudless(&self, id: u64) {
-        self.hudless.store(id, Ordering::Relaxed);
+    /// (`crate::hudless` `before_target_draw`), taken at submission.
+    pub(crate) fn mark_hudless(&self, capture: crate::hudless::Copied) {
+        *self.hudless.lock().unwrap_or_else(|e| e.into_inner()) = Some(capture);
     }
 
     /// The hudless copy the list recorded, if any.
-    pub(crate) fn hudless(&self) -> u64 {
-        self.hudless.load(Ordering::Relaxed)
+    pub(crate) fn has_hudless(&self) -> bool {
+        self.hudless.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
-    /// As [`HostList::hudless`], taken.
-    pub(crate) fn take_hudless(&self) -> u64 {
-        self.hudless.swap(0, Ordering::Relaxed)
+    /// Takes the capture when submitted, or discards it on reset.
+    pub(crate) fn take_hudless(&self) -> Option<crate::hudless::Copied> {
+        self.hudless.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Whether nothing recorded since the list was opened does any work:
@@ -14625,8 +14625,11 @@ impl Host {
                     over.is_empty() && whole && d.Format == format
                         && d.Width == u64::from(width) && d.Height == height
                 });
+                if let Some(bare) = single {
+                    copy.hold(Box::new(std::sync::Arc::clone(bare)));
+                }
                 let hudless = plane_hudless.as_ref().map(|bare| (bare, crate::xefg::HUDLESS_REST))
-                    .or_else(|| single.map(|bare| (bare, D3D12_RESOURCE_STATE_COPY_DEST)));
+                    .or_else(|| single.map(|bare| (bare.as_ref(), D3D12_RESOURCE_STATE_COPY_DEST)));
                 crate::xefg::tag(xefg, copy, hudless, [width, height]);
             }
             crate::cardzones::layer_close(list);
