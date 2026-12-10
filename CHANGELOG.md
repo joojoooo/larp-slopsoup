@@ -6,6 +6,13 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-10 AVX2 texture decompression
+
+- Decode BCPack rANS texture data eight lanes at a time on AVX2 CPUs. Smaller lane groups use the
+  scalar decoder. [Darp source commit](https://git.gtahub.st/Dankster/Darp/commit/7b79087db71cf6abe7ce2d1d7e030d4f280fe22b)
+- Keep the caches when updating. DirectStorage checks the decoder identity and refreshes its decoded
+  store as assets are read when needed.
+
 ### 2026-12-10 Frame generation and frame pacing
 
 - Expand the render-target alias pool to cover the 4K native Ultra case (#4585).
