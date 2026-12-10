@@ -244,7 +244,10 @@ impl ConvolutionState {
     }
 
     fn process(&mut self, input: &[f32], output: &mut [f32], gains: [f32; 2]) {
-        self.fft_re[..BLOCK_SIZE].copy_from_slice(&input[..BLOCK_SIZE]);
+        // Non-finite samples would propagate through the spectra ring, including later blocks.
+        for (out, &sample) in self.fft_re[..BLOCK_SIZE].iter_mut().zip(&input[..BLOCK_SIZE]) {
+            *out = if sample.is_finite() { sample } else { 0.0 };
+        }
         self.fft_re[BLOCK_SIZE..].fill(0.0);
         self.fft_im.fill(0.0);
 
