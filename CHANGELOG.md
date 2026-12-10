@@ -6,6 +6,25 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-10 RDNA 3 source update
+
+- **F9** cycles through detailed diagnostics, FPS only, and hidden. The detailed panel adds CPU
+  and thread usage, system RAM, adapter details, session time, and upscaler, frame-generation,
+  Anti-Lag 2, and ray-tracing activity to the existing frame times and VRAM breakdown.
+  [Jaxe AMD snapshot](https://git.gtahub.st/MrEikka/jaxe/commit/66e37da734253ec35aa5e53a2cf06cfcbd4434b3)
+- Mesh dispatches use the command list's existing D3D12 List7 interface. The panels reuse a
+  glyph's antialiasing calculations within each raster.
+  [Jaxe mesh recording](https://git.gtahub.st/MrEikka/jaxe/commit/64eb9a0f)
+  [Jaxe overlay rasterization](https://git.gtahub.st/MrEikka/jaxe/commit/82b56238)
+- Fix read unlocks that could close a pending buffer write, descriptor table invalidation for
+  out-of-range or empty writes, and unaligned pipeline shader subobjects.
+  [CNF buffer locks](https://github.com/larpcity/larp/commit/323edde0edda93788e7bf58947963b16280c6f45)
+  [CNF descriptor tables](https://github.com/larpcity/larp/commit/bf9ae05fa9cdc959900080b1d3da9fb5e38b1b0e)
+  [CNF pipeline streams](https://github.com/larpcity/larp/commit/e221ce2ad6d0e95322e04b668d4b623e3ea69c32)
+- Changing the AMD FSR frame-generation version no longer changes the title pipeline warm
+  manifest's identity. The first run with an explicit version may rebuild its warm manifest once.
+  [Sousa warm manifest](https://github.com/SousaTrashBin/larp/commit/6d9fb3be2b614289f85b78cc4d08632d6a9dcd20)
+
 ### 2026-12-08 Sousa RDNA 3, FSR 3.1 FG & Intel XeSS merge
 
 Merged selected performance, stability, visual, audio, and upscaling/frame-generation improvements from `SousaTrashBin/larp` (`v1.2.4-amd-full` at `4ee9016`), filtered strictly for AMD RDNA 3 (`RX 7800 XT` + `7800X3D`), plus F10 UI integration for Intel XeSS SR and XeSS Frame Generation.

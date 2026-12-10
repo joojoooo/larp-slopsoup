@@ -41,6 +41,20 @@ compare from the merge base and check for equivalent patches already here. For D
 with its CNF AMD base `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. The December 10 shortlist
 comparison leaves the import checkpoints at December 8.
 
+The December 10 update checked these branch tips and imported the changes recorded in the
+[changelog](CHANGELOG.md). The earlier checkpoints remain the starting points for work that was
+shortlisted but needs further review or a hardware test.
+
+| Source | December 10 tip | Result |
+|---|---|---|
+| CNF | `main` `bf9ae05f`; AMD 1.3.1 `d61fde28` | Imported shared descriptor, buffer lock, and pipeline stream fixes from main. |
+| larp-amd | `main` `6b5c936a`; `strides-keep` `b5eeab8b` | Both tips match the previous check. |
+| Sousa | `v1.2.4-amd-full` `b99615de`; `main` `dd0b6e02`; experimental RC2 `85764dda` | Ported the warm-manifest fix for the FSR frame generation version switch. RC2 also carries Jaxe's mesh-recording change. |
+| Darner | `main` `35006bc3` | The new compaction, upload, and ReBAR work uses Darner's allocator and test profile. The existing Larp branch already clamps the indirect records. |
+| Jaxe | `main` `66e37da7` | Ported the detailed overlay and two drawing optimizations. Jaxe publishes mixed release snapshots with separate Git history. |
+| Darp | `main` `5a9d7d00` | Larp already deduplicates global barriers. Darp's dedicated frame generation queues still need validation on RDNA 3. |
+| ReVictory-RDNA3 | `main` `d05a2a25` | The v3.8.1 benchmark measures the combined release on an RX 7900 XTX. The new ultrawide and UI patches need a separate comparison. |
+
 | Source | Branch and last checked commit | Review notes |
 |---|---|---|
 | [CNF](https://github.com/larpcity/larp) | `main` · `06c7b8573e2062678a3f8ee3e463ee9abffc2d48` | Imported translator, texture and buffer-tracking optimizations, sparse queue ordering, and packed BVH index sizing. Merge base `84f8870567ffd35786fa5c2be8229faf91a6f771`. |
