@@ -66,6 +66,22 @@ shortlisted but needs further review or a hardware test.
 | [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | `main` · `d4d0bfa1962d1a051c4b9dbe4024c3f14c312bad` | Release snapshot with Anti-Lag and frame-generation changes alongside co-op and launcher changes. |
 | [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` · `24435d734449de2e3ea1e2f2a052e6f5ac00b729` | Bundles CNF's AMD 1.2.4 source and adds launcher frame-cap migration. |
 
+### December 10 release-note audit
+
+The review compared the latest three AMD or RDNA 3 release notes for each source project where
+available. Jaxe and Darp each had one published release note, so the review also checked their
+preceding Git history. The four PRs imported in this pass are recorded in the [changelog](CHANGELOG.md).
+
+| Source | Releases checked | Findings |
+|---|---|---|
+| CNF / LarpCity | [AMD rc.3](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.3), [rc.2](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.2), [rc.1](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.1) | This fork still has the smaller alias pool associated with a 4K native Ultra startup crash (#4585). The opt-in story weather fix is also absent. The residency change was measured on cards under 10 GB. |
+| larp-amd | [4.6.1](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6.1), [4.6](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6), [4.5.1](https://github.com/iceboerg00/larp-amd/releases/tag/v2026.12.06-amd-4.5.1) | This fork already keeps XeSS FG depth and motion vectors alive through command-list execution. The exact HUD-less copy-source transition in #639 still needs a port for this fork's presentation path. Legacy save migration already preserves unreadable data. The reported post-respawn VRAM fix warrants a separate comparison. |
+| Sousa | [Experimental rc.2](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.2), [experimental](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental), [AMD full 4](https://github.com/SousaTrashBin/larp/releases/tag/v1.2.4-amd-full-4) | AMD full 4 carries both makeup fixes now imported here. This fork still lacks the HUD-less capture lease that prevents a later frame from reusing a texture while frame generation reads it (#4335). RC2 also carries CNF's alias-pool fix. |
+| Darner | [December 8](https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.08.01), [December 4](https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.04.01), [December 3](https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.03.02) | The save protections for mismatched container names and version overflow already have equivalents here. The renderer and memory experiments use Darner's allocator and test profile. |
+| Jaxe | [December 9.3](https://git.gtahub.st/MrEikka/jaxe/releases/tag/v2026.12.09.3), snapshots `82b56238` and `4da2e646` | F9 detail, overlay rasterization and mesh recording landed in the preceding update. The latest snapshot fixes launcher-selected 40, 45 and 50 FPS caps at the frame clock. This fork still takes the title's requested interval directly. |
+| Darp | [1.2.4-darp.4](https://git.gtahub.st/Dankster/Darp/releases/tag/v1.2.4-darp.4) and preceding commits | The eight-lane AVX2 BCPack rANS decoder is absent here and could benefit the 7800X3D during texture streaming. Darp's overlapped archive reads are an alternative to the synchronous handle pool imported in this pass. |
+| ReVictory-RDNA3 | [3.8.1](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8.1), [3.8](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8), [3.7](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.7) | The legacy shader multiply optimization is absent here. The v3.8 notes report about 3.5% higher FPS in a stationary RX 7900 XTX test. A port needs to include the follow-up that preserves console behavior for infinity and NaN. |
+
 ### Recent imports
 
 - LarpCity's scoped shader cache keys keep translations for programs unaffected by changes

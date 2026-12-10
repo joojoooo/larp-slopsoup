@@ -6,6 +6,22 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-10 Makeup fixes and faster warmup
+
+- Correct compact pixel shader export routing and bound the decoration blur's table reads.
+  Together these fix makeup placement and opacity.
+  [Sousa AMD full 4](https://github.com/SousaTrashBin/larp/releases/tag/v1.2.4-amd-full-4)
+  [LarpCity #3260](https://github.com/larpcity/larp/pull/3260)
+  [LarpCity #3261](https://github.com/larpcity/larp/pull/3261)
+- Pipeline workers look ahead for graphics work that can compile in parallel without waiting on
+  the same shader. Draw requests keep their priority.
+  [LarpCity #4434](https://github.com/larpcity/larp/pull/4434)
+- DirectStorage reuses a pool of concurrent read handles on non-seeking drives. Seeking or
+  unclassified drives use the original handle.
+  [LarpCity #3951](https://github.com/larpcity/larp/pull/3951)
+- Keep the caches when updating. The shared translator changes cause a one-time shader
+  retranslation. Pipelines with identical translated bytes and pipeline state can be reused.
+
 ### 2026-12-10 Scoped shader cache
 
 - Ported LarpCity's per-program cache keys for ray queries and site planning, lane analysis,
