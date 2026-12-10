@@ -20,8 +20,9 @@ repository-relative paths in any files that will be checked into Git.
 | `<WORK_ROOT>` | Writable work directory outside the source checkout and play folder. Follow any local requirement for the work drive. |
 | Supported game | GTA VI Xbox Series 1.0.2.1, story mode, title ID `7952987A` |
 | Game executable | Read `<LARP_RUNTIME>\game-dir.txt` and use `game_scarlett_master.exe` in that folder |
-| WorldSmith source | `third-party/worldsmith`, Git submodule of `https://github.com/worldsmithh/WorldSmithTrainerVI.git` |
-| Review baseline | `v2026.12.06` at `994e3f07716ba1d6e956091bc7924fbbd9152bb0` |
+| Current WorldSmith source | `third-party/worldsmith`, a submodule of [WorldSmith on GTAHub](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) |
+| Current reviewed pin | `ef4f3ca9a1dccbc6b03efbc39118f0f6408de1dc` |
+| Original review baseline | GitHub `v2026.12.06` at `994e3f07716ba1d6e956091bc7924fbbd9152bb0` |
 | Integration patch | [tools/worldsmith-larp.patch](../tools/worldsmith-larp.patch) |
 | Installed core and WorldSmith data | `<LARP_RUNTIME>\bin\worldsmith\worldsmith_core.dll` with settings, log, and outfit restoration records beside it |
 | Installed build record | `<LARP_RUNTIME>\bin\worldsmith\build-info.txt` |
@@ -57,11 +58,12 @@ describes the other bindings.
    and the installed build information. Preserve local changes and work only
    on the requested WorldSmith update. The documented baseline was built from
    Larp commit `8dfde0a72d03f03c259cfef2cff97d8dd387e14f` with WorldSmith
-   integration edits. Fetch the candidate source into a review checkout under
-   `<WORK_ROOT>`. Resolve its release tag to a commit and compare it with
-   the installed pin. Record the merge base, incoming commits, and the final
-   tree. Check that the release asset and source tag identify the versions you
-   intend to use. [WorldSmith releases](https://github.com/worldsmithh/WorldSmithTrainerVI/releases)
+   integration edits. Fetch the candidate source from GTAHub into a review
+   checkout under `<WORK_ROOT>`. Import the trusted local pin into that review
+   checkout. Compare tree IDs, find the merge base, and review the diff from
+   the trusted local tree as well as the history on the candidate branch.
+   Record the exact candidate commit and tree, even when an existing tag name
+   appears on the new host. [WorldSmith releases](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/releases)
 2. Read the actual incoming code and follow changed behavior into its callers.
    Review Cargo manifests, lockfiles, Cargo and Git configuration, build
    scripts, procedural macros, CI, packaging scripts, generated inputs, and
@@ -87,6 +89,40 @@ describes the other bindings.
    commit. Keep the submodule at an upstream commit and retain any integration
    edits in the parent repository's patch.
 
+### GTAHub migration and the current source pin
+
+GTAHub serves the exact reviewed GitHub commit
+`994e3f07716ba1d6e956091bc7924fbbd9152bb0` by SHA, with tree
+`5f53508bf0427e91658bcb93bdeaf39d196b031f`. Its advertised
+`v2026.12.06` points to `1f024b431d6ee77849d86296aac73dfc44f0223f`,
+which has the same subject and timestamp but differs across 66 paths.
+The advertised mainline and original GitHub history share merge base
+`cf410691f526c1ab53d60a94e61caf5b6bb10e18`.
+[GTAHub v2026.12.06](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/src/tag/v2026.12.06)
+
+GTAHub also serves `ef4f3ca9a1dccbc6b03efbc39118f0f6408de1dc` by SHA.
+It is five commits past the original reviewed pin and includes the full
+game inputs used by the earlier build. Its only core change bounds the
+body-type slider by the active character's table. The other changes cover
+documentation and upstream release packaging. This build reuses the Larp
+integration patch and all 11 verified baseline catalogs. For an existing
+checkout, run `git submodule sync -- third-party/worldsmith` before
+`git submodule update --init -- third-party/worldsmith` to pick up the
+GTAHub URL. If Git's Windows TLS backend cannot acquire credentials, retry
+the update with `git -c http.sslBackend=openssl submodule update --init -- third-party/worldsmith`.
+
+GTAHub `main` at `0dac91083729db0aa52c84cfbc80f6ccf1e64abb` and the
+`v2026.12.10.3` tag have the same build-input gap. The public
+`core/data/1.0.2.1/private.tsv` withholds 328 game values, and
+`tools/package.py` rejects release builds with withheld values. The direct
+core uses these inputs too. For example, `core/src/game.rs` reads the local
+player handle through a withheld offset while `core/src/lib.rs` waits for
+the player to resolve before starting the menu loop. The core also expects
+20 catalogs, including nine outside the verified baseline set. A build
+from this branch needs the matching game values and catalogs before it can
+serve as a complete replacement.
+[Public game inputs](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI/src/commit/0dac91083729db0aa52c84cfbc80f6ccf1e64abb/core/data/1.0.2.1)
+
 ## Obtain the catalog inputs
 
 Read the candidate's catalog loader and packaging script to identify the
@@ -95,10 +131,10 @@ UTF-8 text tables listed in
 [core/src/props.rs](../third-party/worldsmith/core/src/props.rs). WorldSmith's
 public repository excludes the game-derived tables. Upstream's full release
 puts the tables inside its core DLL and embeds that core in its Windows
-loader. The upstream packaging script takes an already populated data
-directory as input. [Upstream build documentation](https://github.com/worldsmithh/WorldSmithTrainerVI/blob/994e3f07716ba1d6e956091bc7924fbbd9152bb0/README.md#building)
+loader for this baseline. The upstream packaging script takes an already
+populated data directory as input. [Current upstream build documentation](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI#building)
 
-- Look for a previous run's `verified-catalogs\` and its sibling
+- Look for a previous run's `verified-catalogs\` or `catalogs\` and its sibling
   `catalog-SHA256SUMS.txt` under `<WORK_ROOT>`. The original run placed them
   in `larp-worldsmith-integration\catalog-review\` under its work directory.
   If the inputs are unavailable, use the recovery notes below. Confirm
@@ -143,8 +179,14 @@ Offsets are specific to this DLL.
 | `vehicles.txt` | `0x2b1a3b` | 13461 | `c041cfe143607ee8377e0e9c750c8d51a33903aed5340bd9187869b5e74e1a10` |
 | `weapon-models.txt` | `0x243418` | 25022 | `ca2bc85ace9e7a67e5902926fc85de0c4461945898fde80ed4be6a194f8875d8` |
 
-The original source for those bytes was the official `v2026.12.06`
-`worldsmith.dll` release asset with SHA-256
+The installed `ef4f3ca` build with whole-file SHA-256
+`3384220a806e13d238c7371a7b05b3883e569a067da4af18c0cd8165c5ebb4aa`
+has the same catalog lengths and hashes. For that DLL, add `0x200` to
+each file offset listed above. Its read-only section runs from `0x1e9400`
+through `0x53fc00` (exclusive).
+
+The original source for those bytes was the former GitHub repository's
+official `v2026.12.06` `worldsmith.dll` release asset with SHA-256
 `22cf7837a63690cd15a98936a4f34e43f55d41f9a28ca60094a5812e5ca3777c`.
 Its embedded core begins at outer file offset `0x3728a`. In that core the
 catalog table is at RVA `0x277280`, with 11 records of six little-endian
@@ -159,7 +201,7 @@ state with itself shifted left by 13, then with itself shifted right by 7,
 XOR the byte with the low eight state bits, then XOR the state with itself
 shifted left by 17. Truncate left shifts to 64 bits. Verify bounds, decoded
 size, UTF-8, and every table hash above. A newer release needs its own
-verified layout. [Official baseline release assets](https://github.com/worldsmithh/WorldSmithTrainerVI/releases/expanded_assets/v2026.12.06)
+verified layout.
 
 ## Build and verify
 

@@ -5,6 +5,16 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### 2026-12-10 WorldSmith source migration and body-type slider
+
+- Move the WorldSmith submodule to GTAHub and advance it to the reviewed
+  `ef4f3ca` commit on the original history. It limits the body-type slider
+  to the active character's game data. The build reuses the eleven verified
+  catalogs and the existing Larp integration patch.
+- The advertised GTAHub mainline has a different history and omits game data
+  needed for a complete source build.
+  [WorldSmith update guide](docs/worldsmith-update.md)
+
 ### 2026-12-10 Live vignette toggle
 
 - Add **F10 → Graphics → Vignette** for game build 1.0.2.1. It defaults to On. Off removes the
