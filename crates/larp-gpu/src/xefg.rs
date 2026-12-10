@@ -19,7 +19,8 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12Resource,
+    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device,
+    ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4,
@@ -549,17 +550,18 @@ pub(crate) fn tag(
         set_enabled(api, r, false);
         return;
     }
-    let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| {
+    let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2]| {
         ResourceData {
             kind,
             validity: RV_ONLY_NOW,
             base: [0, 0],
             size,
             resource: res.as_raw(),
-            incoming_state: state.0,
+            incoming_state: D3D12_RESOURCE_STATE_COPY_SOURCE.0,
         }
     };
     let rest = crate::dlssfg::XEFG_INPUT_STATE;
+    let resources = [(hudless, hudless_state), (&input.depth, rest), (&input.vectors, rest)];
     list.keep(hudless);
     list.keep(&input.depth);
     list.keep(&input.vectors);
@@ -573,21 +575,26 @@ pub(crate) fn tag(
         frame_render_time: elapsed_ms,
     };
     let raw = list.list.as_raw();
-    // SAFETY: a live context and an open list; the resources live until the list has run (the frame's copies are
-    // kept by the next frame's dispatch only after this present).
+    // Intel records copies of RV_ONLY_NOW inputs into this list. Give the
+    // SDK the exact legacy COPY_SOURCE state, then restore each resource
+    // to the state expected by its next producer, including on tag failure.
+    // SAFETY: a live context and an open list; the list holds all three inputs.
     let code = unsafe {
+        list.list.ResourceBarrier(&resources.map(|(resource, state)| {
+            crate::host::transition(resource, state, D3D12_RESOURCE_STATE_COPY_SOURCE)
+        }));
         let mut code = (api.tag_resource)(
             r.fg,
             raw,
             id,
-            &tag(RES_DEPTH, &input.depth, input.render, rest),
+            &tag(RES_DEPTH, &input.depth, input.render),
         );
         if code == SUCCESS {
             code = (api.tag_resource)(
                 r.fg,
                 raw,
                 id,
-                &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest),
+                &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size),
             );
         }
         if code == SUCCESS {
@@ -595,12 +602,15 @@ pub(crate) fn tag(
                 r.fg,
                 raw,
                 id,
-                &tag(RES_HUDLESS_COLOR, hudless, size, hudless_state),
+                &tag(RES_HUDLESS_COLOR, hudless, size),
             );
         }
         if code == SUCCESS {
             code = (api.tag_constants)(r.fg, id, &constants);
         }
+        list.list.ResourceBarrier(&resources.map(|(resource, state)| {
+            crate::host::transition(resource, D3D12_RESOURCE_STATE_COPY_SOURCE, state)
+        }));
         code
     };
     if code != SUCCESS {

@@ -14578,11 +14578,11 @@ impl Host {
                     crate::planes::record(self, list, &target, [width, height], format, texture, format, false);
                 }
                 if xefg_active && !over.is_empty()
-                    && let Some(bare) = crate::xefg::hudless_like(&back)
+                    && let Some(bare) = crate::xefg::hudless_like(&target)
                 {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
                     list.ResourceBarrier(&[transition(&bare, crate::xefg::HUDLESS_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
-                    list.CopyResource(&bare, &back);
+                    list.CopyResource(&bare, &target);
                     list.ResourceBarrier(&[transition(&bare, D3D12_RESOURCE_STATE_COPY_DEST, crate::xefg::HUDLESS_REST)]);
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     plane_hudless = Some(bare);
