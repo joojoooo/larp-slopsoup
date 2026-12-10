@@ -10,7 +10,7 @@
 //! the clock to presentation if a title paces by them.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -49,11 +49,14 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = match length {
+    let asked = match length {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    tracing::info!(?interval, "frame interval: asked by the title");
+    // The title rounds its interval to a whole fraction of the display rate.
+    // A launcher cap of 40 FPS can otherwise become 60 FPS on a 60 Hz display.
+    let interval = capped_interval(asked, launcher_cap());
+    tracing::info!(?asked, ?interval, "frame interval: asked by the title");
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -66,6 +69,43 @@ pub(crate) extern "system" fn set_interval(
         first,
     });
     S_OK
+}
+
+fn launcher_cap() -> Option<Duration> {
+    static CAP: OnceLock<Option<Duration>> = OnceLock::new();
+    *CAP.get_or_init(|| cap_from(std::env::var("LARP_FRAME_RATE").ok().as_deref()))
+}
+
+fn cap_from(value: Option<&str>) -> Option<Duration> {
+    let rate = value?.trim().parse::<u32>().ok().filter(|r| (1..=1000).contains(r))?;
+    Some(Duration::from_secs_f64(1.0 / f64::from(rate)))
+}
+
+fn capped_interval(asked: Duration, cap: Option<Duration>) -> Duration {
+    cap.map_or(asked, |cap| asked.max(cap))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_caps_hold_when_the_title_rounds_to_sixty() {
+        for (rate, expected_ns) in [("40", 25_000_000), ("45", 22_222_222), ("50", 20_000_000)] {
+            assert_eq!(capped_interval(SIXTIETH, cap_from(Some(rate))), Duration::from_nanos(expected_ns));
+        }
+        assert_eq!(capped_interval(SIXTIETH, cap_from(Some("60"))), SIXTIETH);
+    }
+
+    #[test]
+    fn missing_caps_and_slower_title_intervals_take_the_titles_value() {
+        for value in [None, Some("0"), Some("default"), Some("1001")] {
+            assert_eq!(capped_interval(SIXTIETH, cap_from(value)), SIXTIETH);
+        }
+        let thirty = cap_from(Some(" 30 ")).unwrap();
+        assert_eq!(capped_interval(SIXTIETH, Some(thirty)), thirty);
+        assert_eq!(capped_interval(thirty, cap_from(Some("40"))), thirty);
+    }
 }
 
 /// The clock's interval now (a sixtieth before the title set one).
