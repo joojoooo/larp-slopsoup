@@ -2358,6 +2358,20 @@ fn lane_constant_masks(st: &Structured) -> bool {
     false
 }
 
+fn legacy_mul_data() -> bool {
+    #[cfg(test)]
+    if let Some(data) = TEST_LEGACY_MUL_DATA.get() {
+        return data;
+    }
+    static DATA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DATA.get_or_init(|| std::env::var("LARP_LEGACY_MUL").is_ok_and(|v| v.trim() == "data"))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_LEGACY_MUL_DATA: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// The widest wave the host GPU runs (0: not known – no host-specific forms); see
 /// [`set_host_max_wave`].
 static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -5503,7 +5517,11 @@ impl<'a> Lower<'a> {
         let az = self.s.m.cmp(c, pred::OEQ, a, zero);
         let bz = self.s.m.cmp(c, pred::OEQ, b, zero);
         let z = self.s.m.bin(c, Bin::Or, az, bz);
-        self.s.m.select(c, z, zero, m)
+        let selected = self.s.m.select(c, z, zero, m);
+        if legacy_mul_data() && let V::Inst(id) = selected {
+            self.s.m.legacy.insert(id);
+        }
+        selected
     }
 
     // ---- lane booleans ----

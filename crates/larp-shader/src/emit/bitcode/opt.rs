@@ -43,7 +43,8 @@
 //!   loop-carried value changes every pass, so what is made from it stays.
 //!
 //! Which passes run is `emit::shader_opt()` (`LARP_SHADER_OPT`), part of
-//! the translation and so of the shader cache's key.
+//! the translation and so of the shader cache's key. The experimental
+//! `LARP_LEGACY_MUL=data` also enables finite-data assumptions in FOLD.
 
 use std::hash::{Hash, Hasher};
 
@@ -52,6 +53,10 @@ use super::{
     V, for_each_operand, pred, successors,
 };
 use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES};
+
+mod legacy_mul;
+#[cfg(test)]
+pub(crate) use legacy_mul::LEGACY_DROPPED;
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -536,6 +541,7 @@ impl Module {
             // Work moved out of a loop in one round can be made once and
             // then reused in the next.
             for _ in 0..4 {
+                self.nonfinite_cache = None;
                 let mut changed = self.merge(passes);
                 if passes & LICM != 0 {
                     changed |= self.licm();
@@ -728,6 +734,11 @@ impl Module {
     /// (`changed` says so).
     fn simplify(&mut self, i: u32, changed: &mut bool) -> Option<V> {
         let ty = self.insts[i as usize].ty;
+        if self.legacy.contains(&i)
+            && let Some(v) = self.legacy_product(i, changed)
+        {
+            return Some(v);
+        }
         match self.insts[i as usize].op {
             Op::Bin(op, a, b) => {
                 // Floats: `x + 0.0`, `x * 1.0` and the like are not `x` for

@@ -186,6 +186,54 @@ mod gpu {
         build_cs(body, false)
     }
 
+    fn legacy_product_shader(body: &[u32], data: bool) -> (HostShader, u32) {
+        let dropped = &super::super::bitcode::opt::LEGACY_DROPPED;
+        dropped.set(0);
+        let shader = crate::scope::with_cell(&lower::TEST_LEGACY_MUL_DATA, Some(data), || {
+            build_valu_cs(body)
+        });
+        (shader, dropped.get())
+    }
+
+    const LEGACY_PAIR: [u32; 4] = [
+        vop1(0x2a, 5, vgpr(1)),   // reciprocal
+        vop2(0x07, 6, vgpr(5), 2), // reciprocal times data
+        vop2(0x07, 7, vgpr(1), 2), // data times data
+        vop2(0x03, 0, vgpr(6), 7), // add the products
+    ];
+    const LEGACY_HALF: [u32; 4] = [
+        vop1(0x2a, 5, vgpr(1)),   // reciprocal
+        vop1(0x0a, 6, vgpr(5)),   // narrow to half
+        vop1(0x0b, 7, vgpr(6)),   // widen to float
+        vop2(0x07, 0, vgpr(2), 7), // data times the widened result
+    ];
+
+    #[test]
+    fn legacy_data_drops_finite_checks_and_keeps_checks_for_infinity() {
+        let (exact, exact_dropped) = legacy_product_shader(&LEGACY_PAIR, false);
+        let (data, data_dropped) = legacy_product_shader(&LEGACY_PAIR, true);
+        assert_eq!((exact_dropped, data_dropped), (0, 1));
+        assert_ne!(exact.dxil, data.dxil);
+        let (_, half_dropped) = legacy_product_shader(&LEGACY_HALF, true);
+        assert_eq!(half_dropped, 0);
+    }
+
+    #[test]
+    #[ignore = "requires a D3D12 device with Shader Model 6.6"]
+    fn legacy_data_keeps_zero_times_generated_infinity_zero_on_the_device() {
+        let inputs = [[0, 0, 0, 0], [2.0f32.to_bits(), 4.0f32.to_bits(), 0, 0]];
+        for enabled in [false, true] {
+            let (shader, _) = legacy_product_shader(&LEGACY_PAIR, enabled);
+            run_cases(&shader, &inputs, |backend, [a, ..], got| {
+                assert_eq!(f32::from_bits(got), if a == 0 { 0.0 } else { 10.0 }, "{backend}");
+            });
+        }
+        let (data, _) = legacy_product_shader(&LEGACY_HALF, true);
+        run_cases(&data, &[[0, 0, 0, 0]], |backend, _, got| {
+            assert_eq!(got, 0, "{backend}");
+        });
+    }
+
     /// [`build_valu_cs`], with `heap` the view heap's address in `s6` (a
     /// `ResourceHeap` parameter; the body sets `s7`), for descriptors the
     /// body picks from it.

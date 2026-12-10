@@ -300,6 +300,10 @@ pub(crate) struct Module {
     blocks: Vec<Block>,
     mds: Vec<MdDef>,
     named: Vec<(String, Vec<Md>)>,
+    /// Legacy-product selects marked for the opt-in data analysis.
+    pub(crate) legacy: std::collections::HashSet<u32>,
+    /// Per-instruction analysis for the current optimization round.
+    nonfinite_cache: Option<Vec<bool>>,
 }
 
 impl Module {
