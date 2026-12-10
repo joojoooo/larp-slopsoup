@@ -183,6 +183,15 @@ impl NativeProgram {
         }
         code
     }
+
+    /// Also applies the title-specific patches used to build the IR.
+    pub(crate) fn patched_code_with(&self, patches: &[(usize, u32)]) -> Vec<u8> {
+        let mut code = self.patched_code();
+        for &(at, word) in patches {
+            code[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        code
+    }
 }
 
 /// What a semantic is, as the stage data names it.

@@ -38,44 +38,37 @@ pub enum ShaderError {
     Unsupported { offset: usize, what: &'static str },
 }
 
-/// The translator's own sources, by which translations kept on disk tell
-/// whether this translator made them (`larp-gpu` `shader_cache`): a
-/// rebuild that changed no file here keeps them (the fork larp-amd,
-/// 4436f8f1). Every source file of the crate but the data files of the
-/// rules by hash (`emit/by_hash/*.rs` and `emit/sites/table.rs`, the
-/// tables read by the code of `emit::by_hash` and `emit::sites`): each
-/// translation is kept by what of them applies to its program instead
-/// ([`emit::rules_for`]).
+pub(crate) const SCOPED_RAYQUERY: &str = include_str!("emit/rayquery.rs");
+pub(crate) const SCOPED_SITES_PLAN: &str = include_str!("emit/sites/plan.rs");
+pub(crate) const SCOPED_ALIKE: &str = include_str!("emit/alike.rs");
+pub(crate) const SCOPED_OWN_BITS: &str = include_str!("emit/own_bits.rs");
+pub(crate) const SCOPED_PAIRS: &str = include_str!("emit/bitcode/pairs.rs");
+pub(crate) const SCOPED_INTERSECT: &str = include_str!("emit/intersect.rs");
+pub(crate) const SCOPED_PERM: &str = include_str!("emit/lower/perm.rs");
+pub(crate) const SCOPED_COUNTED: &str = include_str!("emit/counted.rs");
+
+/// The sources shared by every translation, used in the shader cache's build key.
+/// The per-program rule tables and [`scoped_sources`] are keyed in [`emit::rules_for`].
+/// Tests and [`aux_sources`] need no key in the translation cache.
 pub fn sources() -> &'static [&'static str] {
     &[
         include_str!("bvh.rs"),
         include_str!("dxbc.rs"),
         include_str!("dxil.rs"),
-        include_str!("emit/alike.rs"),
         include_str!("emit/bitcode.rs"),
         include_str!("emit/bitcode/opt.rs"),
-        include_str!("emit/bitcode/pairs.rs"),
-        include_str!("emit/buffer_tests.rs"),
         include_str!("emit/by_hash.rs"),
         include_str!("emit/container.rs"),
-        include_str!("emit/counted.rs"),
         include_str!("emit/dof.rs"),
         include_str!("emit/halves.rs"),
-        include_str!("emit/host.rs"),
-        include_str!("emit/intersect.rs"),
         include_str!("emit/lower.rs"),
         include_str!("emit/lower/fp16.rs"),
-        include_str!("emit/lower/perm.rs"),
         include_str!("emit/made.rs"),
         include_str!("emit/mod.rs"),
-        include_str!("emit/own_bits.rs"),
-        include_str!("emit/rect.rs"),
-        include_str!("emit/rayquery.rs"),
         include_str!("emit/sampler.rs"),
         include_str!("emit/shader.rs"),
         include_str!("emit/sites.rs"),
         include_str!("emit/threading.rs"),
-        include_str!("emit/validator.rs"),
         include_str!("emit/wave.rs"),
         include_str!("gfx10/fields.rs"),
         include_str!("gfx10/mod.rs"),
@@ -90,6 +83,20 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("spill.rs"),
         include_str!("structure.rs"),
     ]
+}
+
+/// Translation subsystems included only in the keys of programs that can use them.
+pub fn scoped_sources() -> &'static [&'static str] {
+    &[
+        SCOPED_RAYQUERY, SCOPED_SITES_PLAN, SCOPED_ALIKE, SCOPED_OWN_BITS,
+        SCOPED_PAIRS, SCOPED_INTERSECT, SCOPED_PERM, SCOPED_COUNTED,
+    ]
+}
+
+/// Offline helpers and the rectangle geometry generator. The latter builds separate DXIL
+/// whose bytes are included directly in the corresponding host pipeline's key.
+pub fn aux_sources() -> &'static [&'static str] {
+    &[include_str!("emit/host.rs"), include_str!("emit/rect.rs"), include_str!("emit/validator.rs")]
 }
 
 /// The switches the translation of a shader reads (`LARP_...`): part of

@@ -33,10 +33,7 @@ pub fn build(native: &NativeProgram) -> Result<Program, ShaderError> {
 /// Builds the IR with additional replacements at the decoded instruction offsets.
 pub(crate) fn build_with_patches(native: &NativeProgram, patches: &[(usize, u32)]) -> Result<Program, ShaderError> {
     let _zone = larp_tracy::zone!("shader: build IR");
-    let mut code = native.patched_code();
-    for &(at, word) in patches {
-        code[at..at + 4].copy_from_slice(&word.to_le_bytes());
-    }
+    let code = native.patched_code_with(patches);
     let mut p = ir::build(&code, native.wave64, native.vgprs)?;
     user_data(&mut p, native);
     Ok(p)

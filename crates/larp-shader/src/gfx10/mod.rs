@@ -65,6 +65,46 @@ impl Instruction {
 
 /// Decodes every instruction reachable from offset 0, sorted by offset.
 pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
+    walk_code(code, |_, _| false)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodeFeatures {
+    pub(crate) bvh: bool,
+    pub(crate) perm_or_indexed_vgpr: bool,
+    pub(crate) backward_branch: bool,
+}
+
+impl CodeFeatures {
+    pub(crate) const ALL: Self = Self {
+        bvh: true,
+        perm_or_indexed_vgpr: true,
+        backward_branch: true,
+    };
+}
+
+/// Finds optional lowerings the reachable code may use. A decode error retains every dependency.
+pub(crate) fn scan_features(code: &[u8]) -> CodeFeatures {
+    let mut features = CodeFeatures::default();
+    let result = walk_code(code, |inst, flow| {
+        let Some(name) = inst.name() else {
+            features = CodeFeatures::ALL;
+            return true;
+        };
+        features.bvh |= inst.encoding == Encoding::Mimg && name.starts_with("image_bvh");
+        features.perm_or_indexed_vgpr |= name == "v_perm_b32" || name.starts_with("v_movrel");
+        // IR revisits far jumps with the entire sorted instruction list.
+        features.backward_branch |= name == "s_setpc_b64"
+            || matches!(flow, Flow::Jump(to) | Flow::Branch(to) if to <= inst.offset);
+        features == CodeFeatures::ALL
+    });
+    if result.is_err() { CodeFeatures::ALL } else { features }
+}
+
+fn walk_code(
+    code: &[u8],
+    mut stop: impl FnMut(&Instruction, Flow) -> bool,
+) -> Result<Vec<Instruction>, ShaderError> {
     if !code.len().is_multiple_of(4) {
         return Err(isa(code.len(), "code size is not a multiple of 4"));
     }
@@ -82,6 +122,9 @@ pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
                     .rev()
                     .find_map(|idx| (slot[idx] != u32::MAX).then(|| &list[slot[idx] as usize]))
             })?;
+            if stop(&inst, flow) {
+                return Ok(list);
+            }
             slot[offset / 4] = list.len() as u32;
             list.push(inst);
             match flow {

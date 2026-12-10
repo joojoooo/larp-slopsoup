@@ -1,11 +1,9 @@
 //! Translated shaders kept on disk (decision 0003): under the configured
 //! cache folder, keyed by the container's content, by the translator
-//! that translated it (the BLAKE3 of its sources and settings, [`build`]),
-//! and by the rules by hash that apply to the container's program
-//! (`larp_shader::emit::rules_for`), so a changed translator never serves
-//! an old translation, one that did not change keeps its translations
-//! through a rebuild, and a rule by hash edited, added or removed translates
-//! again only the programs it applies to. Entries go through
+//! that translated it (the BLAKE3 of its common sources and settings,
+//! [`build`]), and by the rules and optional translator subsystems that apply
+//! to the program (`larp_shader::emit::rules_for`). Edits confined to scoped
+//! sources or rules retranslate only the programs that can use them. Entries go through
 //! `larp-pipeline`'s content-addressed cache, which writes them
 //! atomically; an entry that does not read back is translated again.
 //!
@@ -43,9 +41,8 @@ pub(crate) fn counts() -> (u64, u64) {
 }
 
 /// What identifies this translator: the BLAKE3 of its sources
-/// (`larp_shader::sources`: the rules by hash are not among them, each
-/// program's key takes its own, [`cached`]), of this file (the entries' encoding), of
-/// the package version, and of the translation settings it runs with (the loop limit, the view heap's null slot and the
+/// (`larp_shader::sources`), of this file (the entries' encoding), and of
+/// the translation settings it runs with (the loop limit, the view heap's null slot and the
 /// end of the title's slots there, the clean-up passes, and every
 /// `LARP_` switch a translation reads, `larp_shader::SWITCHES`).
 fn build() -> &'static [u8; 32] {
@@ -63,7 +60,6 @@ fn build() -> &'static [u8; 32] {
             hash.update(&(source.len() as u64).to_le_bytes());
             hash.update(source.as_bytes());
         }
-        hash.update(env!("CARGO_PKG_VERSION").as_bytes());
         hash.update(&limit.to_le_bytes());
         // So are the view heap's null slot (it differs by host GPU) and the
         // null slot that ends the title's slots there (it follows from the
@@ -78,6 +74,7 @@ fn build() -> &'static [u8; 32] {
         // The raw values in `SWITCHES` below do not capture host defaults.
         hash.update(&[
             u8::from(larp_shader::emit::host_uses_wave32()),
+            u8::from(larp_shader::emit::host_can_retry_wave32()),
             u8::from(larp_shader::emit::bvh_fences_enabled()),
             u8::from(larp_shader::emit::heap_first_lane_enabled()),
             u8::from(larp_shader::emit::loop_exit()),
@@ -429,47 +426,4 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
 }
 
 #[cfg(test)]
-#[path = "../../larp-shader/tests/page_boundaries/dispatch.rs"]
-mod page_boundary;
-
-#[cfg(test)]
-#[test]
-#[ignore = "requires D3D12 with shader model 6.6"]
-fn page_boundary_shader_cache_replays_dispatch() {
-    use larp_shader::emit;
-
-    let host = page_boundary::boundary_host();
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("larp-shader-boundary-{}-{unique}", std::process::id()));
-    let cache = Cache::open(&dir).expect("create empty shader cache");
-    let lookup = |cache: &Cache, container: &[u8], translate: fn(&[u8]) -> Result<HostShader, String>| {
-        let build = build();
-        cached(
-            cache,
-            "shader.dxil",
-            build,
-            emit::host_uses_wave32(),
-            emit::differs_by_diagnostics(container),
-            &emit::rules_for(container),
-            container,
-            translate,
-        )
-        .expect("load shader translation")
-    };
-
-    let before = counts();
-    page_boundary::resident_boundary_load(&host, |container| {
-        lookup(&cache, container, |bytes| emit::translate(bytes).map_err(|e| e.to_string()))
-    });
-    assert_eq!(counts(), (before.0, before.1 + 1), "cold dispatch must translate");
-
-    let cache = Cache::open(&dir).expect("reopen populated shader cache");
-    page_boundary::resident_boundary_load(&host, |container| {
-        lookup(&cache, container, |_| panic!("disk cache did not serve the translation"))
-    });
-    assert_eq!(counts(), (before.0 + 1, before.1 + 1), "warm dispatch must load from disk");
-    std::fs::remove_dir_all(dir).expect("remove test shader cache");
-}
+mod tests;

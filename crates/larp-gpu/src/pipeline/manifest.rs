@@ -351,8 +351,8 @@ struct Parts {
     /// The executable's hash: the translator, the host's description of a
     /// pipeline and every other compiled part.
     exe: [u8; 32],
-    /// The translation's settings ([`translation_settings`]); its sources
-    /// and the package version are in [`Parts::exe`].
+    /// The translation's settings ([`translation_settings`]); the compiled
+    /// translator is in [`Parts::exe`].
     translation: [u8; 32],
     diagnostics: bool,
     /// The shader replacements (`crate::shader_replace::identity`).
@@ -418,6 +418,7 @@ fn translation_settings() -> [u8; 32] {
     hash.update(&larp_shader::emit::view_title_limit().to_le_bytes());
     hash.update(&[
         u8::from(larp_shader::emit::host_uses_wave32()),
+        u8::from(larp_shader::emit::host_can_retry_wave32()),
         u8::from(larp_shader::emit::bvh_fences_enabled()),
         u8::from(larp_shader::emit::heap_first_lane_enabled()),
         u8::from(larp_shader::emit::loop_exit()),

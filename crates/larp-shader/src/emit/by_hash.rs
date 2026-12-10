@@ -30,8 +30,12 @@
 //! Containers that differ only around the code share either of the first two keys, so such a
 //! rule holds for each of them; a rule of the third kind is for the one container.
 
+use std::sync::OnceLock;
+
 use crate::dxbc::{Container, FourCC};
+use crate::gfx10::{self, CodeFeatures};
 use crate::ir::Reg;
+use crate::native::{HwStage, NativeProgram, StageIo};
 
 /// A stretch of one program's code replaced by other code.
 pub(crate) struct Code {
@@ -60,17 +64,17 @@ const S_NOP: u32 = 0xBF80_0000;
 
 /// The rules of [`CODE`] for a program's GFX10 code as stored, on this host, in the table's
 /// order: a program may have several, each a stretch of its own.
-fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
+fn code_rules(code: &[u8], host_wave32: bool) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     CODE.iter()
-        .filter(|r| r.every_host || super::host_uses_wave32())
+        .filter(move |r| r.every_host || host_wave32)
         .filter(move |r| r.len == len && r.fnv == fnv)
 }
 
 /// `code` (a program's GFX10 code as stored) with what [`CODE`] replaces in that program on
 /// this host.
 pub(crate) fn replace_code(code: &mut [u8]) {
-    let rules: Vec<&Code> = code_rules(code).collect();
+    let rules: Vec<&Code> = code_rules(code, super::host_uses_wave32()).collect();
     for rule in rules {
         let words = rule.words.iter().copied().chain(std::iter::repeat(S_NOP));
         for (at, word) in (rule.from..rule.to).step_by(4).zip(words) {
@@ -440,29 +444,109 @@ fn rule_of(h: u64) -> Option<Rule> {
     WHOLE.iter().find(|e| e.0 == h).map(|e| e.1)
 }
 
-/// [`rules_for`] of a program no table names.
+/// [`rules_for`] of a program without rules or scoped dependencies.
 pub const NO_RULES: [u8; 32] = [0; 32];
 
-/// The rules by hash that apply to the program in `container`, as one digest of their values
-/// (not of their source text, so that a comment or the order of a table's entries changes
-/// nothing): what each lookup above gives for it, the same lookups [`super::translate`]
-/// consults, and the [`super::sites`] entry ([`super::sites::feed`]), each in a canonical
-/// encoding behind a tag of its own; [`NO_RULES`] when none applies. The shader cache keys
-/// each translation on it (`larp-gpu` `shader_cache`), and the tables' data files
-/// (`by_hash/`, `sites/`) are not among the translator's sources ([`crate::sources`]): an
-/// entry edited, added or removed changes the key of the programs it applies to and of no
-/// other. What an entry's fields mean is this file's and the lowering's code, which are.
+#[derive(Clone, Copy)]
+struct ScopedDigests {
+    rayquery: [u8; 32],
+    sites_plan: [u8; 32],
+    alike: [u8; 32],
+    own_bits: [u8; 32],
+    pairs: [u8; 32],
+    intersect: [u8; 32],
+    perm: [u8; 32],
+    counted: [u8; 32],
+}
+
+impl ScopedDigests {
+    fn current() -> &'static Self {
+        static DIGESTS: OnceLock<ScopedDigests> = OnceLock::new();
+        DIGESTS.get_or_init(|| {
+            let digest = |source: &str| *blake3::hash(source.as_bytes()).as_bytes();
+            Self {
+                rayquery: digest(crate::SCOPED_RAYQUERY),
+                sites_plan: digest(crate::SCOPED_SITES_PLAN),
+                alike: digest(crate::SCOPED_ALIKE),
+                own_bits: digest(crate::SCOPED_OWN_BITS),
+                pairs: digest(crate::SCOPED_PAIRS),
+                intersect: digest(crate::SCOPED_INTERSECT),
+                perm: digest(crate::SCOPED_PERM),
+                counted: digest(crate::SCOPED_COUNTED),
+            }
+        })
+    }
+}
+
+/// The per-program rules and optional translator subsystems that can affect this translation.
+/// The common translator and its settings are included separately by the disk cache.
 pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let Ok(c) = Container::parse(container) else {
         return NO_RULES;
     };
     let h = hash(&c);
+    let program = super::translated_program(&c).ok();
+    let patches = program.as_ref().map_or_else(Vec::new, |p| super::dof::patches_for(container, p));
+    host_rules_digest(
+        h,
+        program.as_ref(),
+        rules(&c),
+        &patches,
+        super::host_can_retry_wave32(),
+        ScopedDigests::current(),
+    )
+}
+
+fn host_rules_digest(
+    h: u64,
+    program: Option<&NativeProgram>,
+    rules: Rules,
+    patches: &[(usize, u32)],
+    may_retry_wave32: bool,
+    scoped: &ScopedDigests,
+) -> [u8; 32] {
+    let code = program.map(|p| p.patched_code_with(patches));
+    let features = code.as_deref().map_or(CodeFeatures::ALL, gfx10::scan_features);
+    let digest = |host_wave32, features| rules_digest(h, program, rules, patches, host_wave32, features, scoped);
+    let own = digest(super::host_uses_wave32(), features);
+    if !may_retry_wave32 {
+        return own;
+    }
+
+    // Both translations can produce the cached result on AMD. Only host-specific
+    // code rules can change the instruction scan between attempts.
+    let forced = super::lower::with_forced_wave32(|| {
+        let forced_code = program.map(|p| p.patched_code_with(patches));
+        let features = if forced_code == code {
+            features
+        } else {
+            forced_code.as_deref().map_or(CodeFeatures::ALL, gfx10::scan_features)
+        };
+        digest(true, features)
+    });
+    if forced == own {
+        return own;
+    }
+    let mut both = blake3::Hasher::new();
+    both.update(&own);
+    both.update(&forced);
+    *both.finalize().as_bytes()
+}
+
+fn rules_digest(
+    h: u64,
+    program: Option<&NativeProgram>,
+    r: Rules,
+    patches: &[(usize, u32)],
+    host_wave32: bool,
+    features: CodeFeatures,
+    scoped: &ScopedDigests,
+) -> [u8; 32] {
     let mut f = Feed(blake3::Hasher::new());
     let mut any = false;
     // [`CODE`], by the code of the program `translate` builds from
     // (`NativeProgram::patched_code`), on this host
-    let program = super::translated_program(&c).ok();
-    for rule in program.iter().flat_map(|p| code_rules(&p.code)) {
+    for rule in program.into_iter().flat_map(|p| code_rules(&p.code, host_wave32)) {
         let Code { len, fnv, from, to, words, every_host } = rule;
         f.u64(1);
         f.usize(*len);
@@ -474,7 +558,6 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         any = true;
     }
     // [`TABLE`], by the code's key
-    let r = rules(&c);
     if r != Rules::default() {
         let Rules { swizzle_exec, unread } = r;
         f.u64(2);
@@ -488,7 +571,8 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         any = true;
     }
     // [`WHOLE`]
-    if let Some(rule) = rule_of(h) {
+    let whole = rule_of(h);
+    if let Some(rule) = whole {
         f.u64(3);
         f.u64(match rule {
             Rule::WaveWide => 0,
@@ -533,16 +617,34 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.u64(6);
         any = true;
     }
-    // (tag 7)
-    any |= super::sites::feed(h, &mut f);
-    if let Some(program) = &program {
-        let patches = super::dof::patches_for(container, program);
-        if !patches.is_empty() {
-            f.u64(9);
-            f.list(&patches, |f, &(at, word)| {
-                f.usize(at);
-                f.u32(word);
-            });
+    let has_site = super::sites::feed(h, &mut f);
+    any |= has_site;
+    if !patches.is_empty() {
+        f.u64(9);
+        f.list(patches, |f, &(at, word)| {
+            f.usize(at);
+            f.u32(word);
+        });
+        any = true;
+    }
+
+    let wave64_compute = host_wave32 && program.is_some_and(|p| p.wave64 && p.stage == HwStage::Cs);
+    let exchanges_between_waves = wave64_compute && program.is_some_and(|p| {
+        matches!(&p.io, StageIo::Cs(cs) if cs.threads.into_iter().fold(1, u32::saturating_mul) > 32)
+    });
+    for (used, tag, digest) in [
+        (has_site, 11, &scoped.rayquery),
+        (has_site, 18, &scoped.sites_plan),
+        (l.alike, 12, &scoped.alike),
+        (exchanges_between_waves, 13, &scoped.own_bits),
+        (wave64_compute && whole == Some(Rule::LanePairs), 14, &scoped.pairs),
+        (features.bvh, 15, &scoped.intersect),
+        (features.perm_or_indexed_vgpr, 16, &scoped.perm),
+        (features.backward_branch || has_site, 17, &scoped.counted),
+    ] {
+        if used {
+            f.u64(tag);
+            f.0.update(digest);
             any = true;
         }
     }
@@ -597,115 +699,4 @@ impl Feed {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each program once per table: of a hash [`TABLE`], [`WHOLE`] or [`OWN_BARRIERS`] names
-    /// twice only the first entry would be read, and a list that names one twice holds a copy
-    /// meant for another program. ([`CODE`] may hold several stretches of one program's code.)
-    /// The tables are grouped by program family, not sorted; lookups and [`rules_for`] do not
-    /// depend on the order.
-    #[test]
-    fn tables_name_each_program_once() {
-        let tables: [(&str, Vec<u64>); 12] = [
-            ("TABLE", TABLE.iter().map(|e| e.0).collect()),
-            ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
-            ("OWN_BARRIERS", OWN_BARRIERS.iter().map(|e| e.0).collect()),
-            ("IDLE_LDS_READS", IDLE_LDS_READS.to_vec()),
-            ("ALIKE", ALIKE.to_vec()),
-            ("HALF_WAVE_LDS", HALF_WAVE_LDS.to_vec()),
-            ("BATCHED_LANE_READS", BATCHED_LANE_READS.to_vec()),
-            ("COUNTED_VIEWS", COUNTED_VIEWS.to_vec()),
-            ("CHOSEN_SAMPLERS", CHOSEN_SAMPLERS.to_vec()),
-            ("ORDERED_VIEWS", ORDERED_VIEWS.to_vec()),
-            ("EXCHANGED_ADDS", EXCHANGED_ADDS.to_vec()),
-            ("STRIPPED_GONE", STRIPPED_GONE.to_vec()),
-        ];
-        for (name, table) in tables {
-            let mut seen = std::collections::HashSet::new();
-            let twice: Vec<String> = table
-                .iter()
-                .filter(|&&h| !seen.insert(h))
-                .map(|h| format!("{h:016x}"))
-                .collect();
-            assert!(twice.is_empty(), "{name} names {twice:?} more than once");
-        }
-    }
-
-    /// Issue #2806: the shadow-mask atlas of the constant-cost local shadows is written and read
-    /// as `round(63 sqrt(v)) << 2 | min(class, 3)` by every program of it, so that the tiled
-    /// lighting's byte / 255 reads the visibility. The translated writers' rules store every value
-    /// above the class (shifting class-0 stores too), and no replacement of the atlas keeps the
-    /// console's `class << 6 | value`.
-    #[test]
-    fn shadow_atlas_keeps_the_visibility_in_the_high_bits() {
-        // The rules of the two translated writers, in table order: e6ac855a4cddb16d
-        // (ScreenSpaceOnlyCheckerboard) shifts the value it stores with class 0 and puts the
-        // value above the class in the one it encodes; eb9a057a81d18c42 (ScreenSpaceOnlyFullRes)
-        // shifts the value it stores with class 0, with the exec save it drops read from the one
-        // it keeps.
-        let text = |fnv: u64| -> Vec<String> {
-            CODE.iter()
-                .filter(|r| r.fnv == fnv)
-                .flat_map(|r| {
-                    let mut bytes: Vec<u8> = r.words.iter().flat_map(|w| w.to_le_bytes()).collect();
-                    bytes.extend(0xBF81_0000u32.to_le_bytes()); // s_endpgm
-                    let insts = crate::gfx10::decode(&bytes).unwrap();
-                    insts[..insts.len() - 1]
-                        .iter()
-                        .map(|i| i.text(false))
-                        .collect::<Vec<_>>()
-                })
-                .collect()
-        };
-        assert_eq!(
-            text(0x342a_9848_c7dc_1377),
-            [
-                "s_and_b32 s39, s80, exec_lo",
-                "s_mov_b32 s36, exec_lo",
-                "v_fma_f32 v9, lit(0x427c0000), v9, 0.5",
-                "v_cvt_u32_f32 v5, v9",
-                "v_lshlrev_b32 v5, 2, v5",
-                "v_lshl_or_b32 v6, v6, 2, v7",
-            ]
-        );
-        assert_eq!(
-            text(0x40c3_10aa_bce1_82f4),
-            [
-                "s_mov_b64 s[36:37], exec",
-                "v_fma_f32 v5, lit(0x427c0000), v5, 0.5",
-                "v_cvt_u32_f32 v5, v5",
-                "v_lshlrev_b32 v5, 2, v5",
-                "s_mov_b64 exec, s[36:37]",
-            ]
-        );
-
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
-        for hash in [
-            "96ccb14ef981fd85",
-            "0e64f14fae060d04",
-            "002e93a6cc2aa355",
-            "07c93bfb77fecebb",
-            "dbdbf36298727135",
-            "b1eb5db361c10621",
-            "c07823591d4c66c0",
-        ] {
-            let text = std::fs::read_to_string(dir.join(format!("{hash}.compute.hlsl"))).unwrap();
-            let code: Vec<&str> = text
-                .lines()
-                .filter(|l| !l.trim_start().starts_with("//"))
-                .collect();
-            let stores = code.iter().filter(|l| l.contains("mad(63.0f")).count();
-            let ours = code
-                .iter()
-                .filter(|l| l.contains("mad(63.0f") && l.contains("<< 2u) |"));
-            let ours = ours.count();
-            assert!(
-                stores > 0 && stores == ours,
-                "{hash}: {ours} of {stores} stores ours"
-            );
-            let class_at_6 = code.iter().any(|l| l.contains(">> 6u) & 3u"));
-            assert!(!class_at_6, "{hash} reads the class at bit 6");
-        }
-    }
-}
+mod tests;
