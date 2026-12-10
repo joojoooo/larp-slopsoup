@@ -6,6 +6,9 @@ Use `R:\` for temporary files, including temporary repository clones, downloads,
 
 For WorldSmith updates, follow [the WorldSmith update guide](docs/worldsmith-update.md).
 
+Use [CHANGELOG.md](CHANGELOG.md) as the single record of project changes and release notes.
+Keep README.md focused on the project overview, source repositories, and usage guides.
+
 ## RDNA 3 branch scope
 
 The `main` branch targets AMD RDNA 3 cards only. The user has tested Larp on a Radeon RX 7800 XT with a Ryzen 7 7800X3D and 32 GB of RAM. Use that system as the reference when evaluating changes.

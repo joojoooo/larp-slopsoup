@@ -3,8 +3,7 @@
 ## [Unreleased]
 
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
-the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
-credited in the [README](README.md#recent-imports).
+the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
 ### 2026-12-10 Live vignette toggle
 
@@ -15,14 +14,26 @@ credited in the [README](README.md#recent-imports).
   [PsyX84's vignette toggle](https://github.com/larpcity/larp/pull/3953)
   [CNF AMD restoration fix](https://github.com/larpcity/larp/commit/0154d7f897cb2bfea2c457a773b08a27d1ad83e5)
 
+### 2026-12-10 F10 settings menu
+
+- Replace the Picture page with General, Graphics, Gameplay, Controls, and Experimental pages.
+  **General → Performance overlay (F9)** cycles through detailed stats, FPS only, and hidden.
+  Graphics contains upscaling, frame generation, and HDR. Gameplay contains Depth of field.
+  [F10 controls and settings](docs/controls-and-input.md#f10-settings-menu)
+
 ### 2026-12-10 Opt-in legacy shader multiply
 
-- Add ReVictory's legacy multiply optimization behind `LARP_LEGACY_MUL=data`. Exact console
-  behavior is the default. The experiment assumes finite shader inputs and includes the
-  follow-up checks for computed non-finite values and half conversions.
+- Add ReVictory's legacy multiply optimization in **F10 → Experimental → Legacy shader multiply**.
+  Choose **Data** and restart Larp to try it. **Exact** is the default and uses the console's
+  multiply semantics. `LARP_LEGACY_MUL` overrides the saved setting at startup. Remove any
+  assignment in `bin/launch.ps1` to use the menu preference.
+- Data mode assumes finite shader inputs. Overflow and signed zero can affect results. The port
+  includes the follow-up checks for computed non-finite values and half conversions. ReVictory
+  reported about 3.5% higher FPS in a stationary RX 7900 XTX test.
   [ReVictory v3.8](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8)
-- The shared translator changes produce new shader cache keys when upgrading from the previous
-  main build. Keep the caches so compatible compiled pipelines can be reused.
+- The shared translator changes produce new shader cache keys. Each mode has distinct keys.
+  Keep the caches so compatible compiled pipelines can be reused, and warm up each mode before
+  comparing frame times.
 
 ### 2026-12-10 AVX2 texture decompression
 
@@ -33,11 +44,11 @@ credited in the [README](README.md#recent-imports).
 
 ### 2026-12-10 Frame generation and frame pacing
 
-- Expand the render-target alias pool to cover the 4K native Ultra case (#4585).
+- Expand the render-target alias pool to fix the 4K native Ultra startup crash (#4585).
   [LarpCity AMD rc.3](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.3)
 - Hold HUD-less frame captures through GPU execution so a later frame cannot overwrite a
-  capture that frame generation is reading. XeSS FG tags its inputs in the copy-source state
-  required by the SDK.
+  capture that frame generation is reading (#4335). XeSS FG tags its inputs in the copy-source
+  state required by the SDK (#639).
   [Sousa AMD full 4](https://github.com/SousaTrashBin/larp/releases/tag/v1.2.4-amd-full-4)
   [larp-amd 4.6.1](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6.1)
 - Apply the launcher frame-rate cap at the frame clock, including 40, 45, and 50 FPS.
@@ -93,13 +104,13 @@ credited in the [README](README.md#recent-imports).
 
 ### 2026-12-08 Sousa RDNA 3, FSR 3.1 FG & Intel XeSS merge
 
-Merged selected performance, stability, visual, audio, and upscaling/frame-generation improvements from `SousaTrashBin/larp` (`v1.2.4-amd-full` at `4ee9016`), filtered strictly for AMD RDNA 3 (`RX 7800 XT` + `7800X3D`), plus F10 UI integration for Intel XeSS SR and XeSS Frame Generation.
+Merged selected performance, stability, visual, audio, and upscaling/frame-generation improvements from `SousaTrashBin/larp` (`v1.2.4-amd-full` at `4ee9016`), filtered strictly for AMD RDNA 3 (`RX 7800 XT` + `7800X3D`), plus F10 UI integration for Intel XeSS SR and XeSS Frame Generation. The local ports span `897f249b` through `23cedfc5`.
 
 #### Added
-- **Intel XeSS Super Resolution & XeSS Frame Generation**: ported `xess.rs` and `xefg.rs` from Sousa/Thanos Larp v5.5.1 (`45313e1`, `cae6156`). Auto-discovers `libxess.dll`, `libxess_fg.dll`, and `libxell.dll` in `bin\xess\`, `bin\`, or `LARP_XESS_PATH`. Selectable directly in **F10 → Picture → Upscaler (`xess`)** and **Frame generator (`xess`)** with **Frame generation (`2x`–`4x`)** or `LARP_XESS_FG=2..4`.
+- **Intel XeSS Super Resolution & XeSS Frame Generation**: ported `xess.rs` and `xefg.rs` from Sousa/Thanos Larp v5.5.1 (`45313e1`, `cae6156`). Auto-discovers `libxess.dll`, `libxess_fg.dll`, and `libxell.dll` in `bin\xess\`, `bin\`, or `LARP_XESS_PATH`. Selectable directly in **F10 → Graphics → Upscaler (`xess`)** and **Frame generator (`xess`)** with **Frame generation (`2x`–`4x`)** or `LARP_XESS_FG=2..4`.
 - **FSR 3.1 frame-generation car, shadow & edge passes** (`fgcar/`, `patches/fsr3-*.patch`, `crates/larp-gpu/ffx/`): swaps AMD's FSR 3.1 disocclusion and interpolation passes (`LARP_FG_CAR_FIX`, `LARP_FG_CAR_SHADOW`, `LARP_FG_EDGE_FIX`, on by default) to remove car smearing, shadow edge double-vision, and screen-edge smearing.
 - **TAA bypass & sampler mip bias**: automatically bypasses title TAA (`taa = 0`) when an external upscaler is active (`LARP_KEEP_GAME_TAA=1` keeps title TAA) and adds opt-in `LARP_MIP_BIAS` (`auto`, `auto-soft`, or explicit offset).
-- **HDR CLI & F10 control**: added `--hdr` CLI flag and **F10 → Picture → HDR output** (`hdr`) without unsafe runtime environment mutation.
+- **HDR CLI & F10 control**: added `--hdr` CLI flag and **F10 → Graphics → HDR output** (`hdr`) without unsafe runtime environment mutation.
 - **First-person & vehicle FOV overrides**: added 16:9 Hor+ FOV controls (`70`–`120` in steps of `5`, `LARP_FIRST_PERSON_FOV` / `LARP_FIRST_PERSON_VEHICLE_FOV`) preserving ADS zoom and sprint FOV scaling on build `1.0.2.1`.
 - **Pro Audio MMCSS & Bink skip**: places XMA decoder, APU, mixer, and short-sleep audio pacer threads in Windows' `Pro Audio` class (`LARP_SOUND_THREADS=0` disables), and adds opt-in Bink intro/movie skipping (`LARP_SKIP_INTRO=1`, `LARP_SKIP_BINK=1|all`).
 - **Build & allocator tuning**: enabled fat LTO (`lto = "fat"`), single codegen unit, `x86-64-v3` (AVX2), and `mimalloc` global allocator.
@@ -113,10 +124,11 @@ Merged selected performance, stability, visual, audio, and upscaling/frame-gener
 
 ### 2026-12-08 RDNA 3 update
 
-- Added opt-in MVFG in **F10 → Picture → Frame generator**. It uses depth and motion vectors at
+- Added opt-in MVFG in **F10 → Graphics → Frame generator**. It uses depth and motion vectors at
   render resolution and supports 2x through 4x. The port uses the existing HUD capture and restores
   the HUD on generated frames where the output format supports it. An explicit selection takes
-  effect live and is saved with the title settings.
+  effect live and is saved with the title settings. Keep FSR as the upscaler and set
+  **Frame generation → 2x** to compare MVFG with FSR frame generation.
   [Upstream implementation](https://github.com/larpcity/larp/pull/98)
 - Precreate host mip textures on a worker with a bounded queue and retry failed allocations when
   recording their uploads. Sousa's donor trace measured p99 mip recording at 3.27 ms, down from
@@ -128,9 +140,11 @@ Merged selected performance, stability, visual, audio, and upscaling/frame-gener
 - Batch GPU-owned shadow copy references in the indexed view-heap pass while preserving the
   copy dependencies and resource lifetimes through GPU completion.
   [Sousa `061c3a6`](https://github.com/SousaTrashBin/larp/commit/061c3a6b674a16f3843fb22c1996dfbd8f7314fa)
-- **F10 → Picture → Depth of field** defaults to Off and takes effect at startup. The setting is
+- **F10 → Gameplay → Depth of field** defaults to Off and takes effect at startup. The setting is
   saved in the title's `settings.ini`. Off zeros the circle of confusion in the matching shaders
-  while preserving the passes that produce their render targets. [Darner `4da8932`](https://git.gtahub.st/trustno1/Darner/commit/4da8932cd5638fd6c6d0205cfbd52c772c9fa4ad) · [DropItLikeItsHot `48e671e`](https://github.com/RicerBoy/DropItLikeItsHot/commit/48e671eecb16a3a145dd4d89cd32e7bcff9a16bb)
+  while preserving the passes that produce their render targets. Affected shaders have separate
+  cache entries for each mode.
+  [Darner `4da8932`](https://git.gtahub.st/trustno1/Darner/commit/4da8932cd5638fd6c6d0205cfbd52c772c9fa4ad) · [DropItLikeItsHot `48e671e`](https://github.com/RicerBoy/DropItLikeItsHot/commit/48e671eecb16a3a145dd4d89cd32e7bcff9a16bb)
 - Reduced cold shader translation work by reusing lowering analysis, indexing descriptor readers,
   and reducing control-flow table overhead. CNF measured 78.9 seconds less wall time on wave32
   and 91.2 seconds less on wave64 in its 19,077-shader benchmark. [CNF `dc8fb7b`](https://github.com/gamingwithhomie/larp/commit/dc8fb7bd8181ce2e423822327d975658b69e911e)
@@ -152,16 +166,22 @@ Merged selected performance, stability, visual, audio, and upscaling/frame-gener
 
 ### 2026-12-07 RDNA 3 imports
 
-- Improved RDNA 3 descriptor joins, integer texture loads and atomics, wave32 rules, and the DXIL
-  optimizer. Added natural-loop LICM and the water tile shader replacement. [CNF #2191](https://github.com/gamingwithhomie/larp/pull/2191)
+- Widened eligible RDNA 3 descriptor joins, improved integer image loads and heap-selected integer
+  atomics, and refined wave32 rules. Reduced allocations in GVN. Added natural-loop LICM and the
+  water tile shader replacement. [CNF #2191](https://github.com/gamingwithhomie/larp/pull/2191)
 - Added opt-in AMD Anti-Lag 2 and its F10 control, native upscaler scale, and the single-CCD
-  placement choice on symmetric multi-CCD systems.
-- Reduced CPU work in copy submission, descriptor retirement, heap lookups, and pipeline catalog
-  decoding. Added Windows commit-pressure throttling and ten-run drawn-pipeline history aging.
+  placement choice on symmetric multi-CCD systems. The Ryzen 7 7800X3D keeps its V-Cache CCD
+  under the default placement policy.
+- Overlapped GPU copies with recording and submission. Reduced CPU work in copy submission,
+  descriptor retirement, heap lookups, and pipeline catalog decoding. Pipeline warmup shares a
+  graphics-state cache and throttles under Windows commit pressure. Set
+  `LARP_PIPELINE_COMMIT_BRAKE=0` to disable throttling. Drawn-pipeline history ages over ten runs
+  by default.
   [ReVictory-RDNA3 #105](https://github.com/VGLALALA/ReVictory-RDNA3/pull/105), [#107](https://github.com/VGLALALA/ReVictory-RDNA3/pull/107)
-- Bounded DirectStorage staging bypass, reused XMA, Opus, and DSP scratch storage, and kept old
-  save data in place when a blob cannot be read. Fixed async cancellation, input script parsing,
-  F10 input release, and duplicate diagnostic archive names.
+- Bounded DirectStorage staging bypass and capped the default decompression worker count by
+  installed RAM. Reused XMA, Opus, and DSP scratch storage and kept old save data in place when
+  a blob cannot be read. Fixed async cancellation, input script parsing, F10 input release, and
+  duplicate diagnostic archive names.
 - On the first launch after replacing the executable and shaders, start with fresh
   `Larp\cache\shaders` and `Larp\cache\pipelines`. Keep the title saves and storage.
 
@@ -184,7 +204,8 @@ Merged selected performance, stability, visual, audio, and upscaling/frame-gener
 - `LARP_UPSCALER_SCALE` accepts named modes such as `quality` alongside numeric scales.
   Release builds honor explicit debug logging through `LARP_LOG` or `RUST_LOG`.
 - `LARP_FRAMETIMES` appends one interval in microseconds per measured title present to a
-  specified file. [ReVictory-RDNA3 `2034ae2`](https://github.com/VGLALALA/ReVictory-RDNA3/commit/2034ae274d89d66e2e3209eaa9001c57a0b46254)
+  specified file.
+  [ReVictory-RDNA3 `2034ae2`](https://github.com/VGLALALA/ReVictory-RDNA3/commit/2034ae274d89d66e2e3209eaa9001c57a0b46254) · [Donor RX 7900 XTX benchmarks](https://github.com/VGLALALA/ReVictory-RDNA3/blob/d66c8521f8b26535e9fc4bd1b4ae40fd7e39aab6/docs/bench-2026-12-06.md)
 
 ### Changed
 
@@ -233,6 +254,9 @@ Merged selected performance, stability, visual, audio, and upscaling/frame-gener
 - Command lists keep a sparse map of persistent descriptor tables, release oversized scratch
   vectors at reset, and retain up to eight recycled entries. Placed-texture diagnostics count
   cache hits with padding using a counter. [CNF `a3e5531`](https://github.com/gamingwithhomie/larp/commit/a3e55315a7ba6de5c9a5a74fd234fd92da6ddbb9)
+- Reclaim idle CPU-side persistent descriptor table allocations after 16 unused command-list
+  resets. The original cleanup came from the GIMZZY 2.0.0 snapshot.
+  [Local port](https://github.com/joojoooo/larp-slopsoup/commit/c18f1ce1b48f44b0932692fa8fbb7474adf4e994)
 - The inactive mip cache enforces its budget-derived ceiling on every insertion. Completed,
   idle upload arenas are reclaimed after five seconds. [CNF `e159429`](https://github.com/gamingwithhomie/larp/commit/e159429457f86462a432e2fb498d0993e58e4f87)
 - Idle title-memory windows use the lower of free physical RAM and estimated Windows commit
@@ -291,15 +315,21 @@ Merged selected performance, stability, visual, audio, and upscaling/frame-gener
   Compute shaders that combine view reads and writes with a group barrier mark their UAV
   handles globally coherent. [CNF `e63f5f1`](https://github.com/gamingwithhomie/larp/commit/e63f5f1334c8155674b6ccdfbea55508026c5145) · [CNF `df50774`](https://github.com/gamingwithhomie/larp/commit/df507746a09b9104db8ed216cef5c2cb89a68969)
 - APU heap range checks reject arithmetic overflow and accesses that extend beyond the allocation. [CNF `0d9d55f`](https://github.com/gamingwithhomie/larp/commit/0d9d55ffa14fa62aab1a6ad4c2c3e22123ca3591)
+- Restore missing phone-call audio with CNF's `DECODE_CONVERT_OPUS` and `CONVERT_PCM` fixes
+  and XMA2 overlap carry. [Local port](https://github.com/joojoooo/larp-slopsoup/commit/1250552dd9e17421011ba9d971f62dac247d30f4)
 - Pipeline streams reject truncated subobjects and accept final blend and sample descriptions without trailing alignment. [CNF `37f7cb9`](https://github.com/gamingwithhomie/larp/commit/37f7cb9b0478e7b56d9765da9172f38d604bb0a9) · [CNF `bd86052`](https://github.com/gamingwithhomie/larp/commit/bd86052916ca3dd28d3f9643d7f947ccd0c8e756)
 - `controls.ini` accepts UTF-16 LE and BE with a byte order mark. Legacy code-page bytes in comments no longer prevent loading valid bindings. [CNF `db2e75e`](https://github.com/gamingwithhomie/larp/commit/db2e75e97f88b36a0856bb29100409d6dc35a3d7)
 - `v_interp_p2_f16` now applies output scaling and clamp, and writes the selected
-  half of the destination register. [VIctory PR #1696](https://github.com/Marvisak/VIctory/pull/1696)
-- The GIMZZY 2.0.0 snapshot supplied the earlier idle descriptor-table reclamation.
+  half of the destination register. Calvix2k's VIctory fix also appeared in DelusionFix
+  and GIMZZY. [VIctory PR #1696](https://github.com/Marvisak/VIctory/pull/1696) · [DelusionFix](https://github.com/DelusionalWizard/DelusionFix)
+- On AMD GPUs, translated BVH builder atomics issue a UAV memory fence. Use
+  `LARP_BVH_FENCES=0|1` to override the default.
+  [Local port](https://github.com/joojoooo/larp-slopsoup/commit/19bb0d2696b3648099bbeecfa7e0e063ef9e2410)
 - Shader loads and stores spanning a guest page boundary use the mappings for
   both pages. [CNF `9150c78`](https://github.com/gamingwithhomie/larp/commit/9150c78a553b7499f9f2f13399a0dca5af51291a)
 - On the verified 1.0.2.1 retail executable, the range allocator serializes slot
-  updates and rejects reserved and out-of-range free-node indices. [CNF PR #709](https://github.com/gamingwithhomie/larp/pull/709)
+  updates and rejects reserved and out-of-range free-node indices.
+  [deebsy's CNF port](https://github.com/gamingwithhomie/larp/pull/709) · [vMohammad24's VIctory-xmem fix](https://gf.openbay.app/lobomfz/VIctory-xmem/pulls/466)
 - **Boat mission.** After the binoculars scene, the view job skips entries whose objects are
   missing from the frame's instance map and restores the original list when it returns.
   The diagnostic lookup uses the object's own pool. [CNF PR #103](https://github.com/gamingwithhomie/larp/pull/103)
@@ -319,6 +349,8 @@ Merged selected performance, stability, visual, audio, and upscaling/frame-gener
 
 ### Notes
 
+- The maintainer's Jason house test recorded **+8 FPS** on the reference RX 7800 XT system.
+  [Before `a2674ee`](https://github.com/joojoooo/larp-slopsoup/commit/a2674eefdcf2403122d6174eb616d188a544fa44) · [After `b43ac65`](https://github.com/joojoooo/larp-slopsoup/commit/b43ac654ab32cb26ef37f595fb4fd463837837ec)
 - The 2026-12-07 performance import brings in CNF #1686 (`ecf0a4b`, `b9e23f8`), CNF #1481
   (`a1b9178`), the thread-priority portion of larp-amd #248 (`097d39f`, excluding `RUST_FRAME_TIMES`
   and `RUST_HEAP_DEDUP`), and ReVictory-RDNA3's empty-command-list skipping (`f4643bd`) with the
