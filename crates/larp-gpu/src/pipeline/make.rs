@@ -30,7 +30,7 @@
 //! made makes it itself, and a dispatch dropped meanwhile loses what later
 //! passes and frames read ([`Pending::lasting`]).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -310,6 +310,15 @@ impl Pending {
     /// Whether it is a compute pipeline.
     fn computes(&self) -> bool {
         matches!(self.shaders.as_slice(), [only] if only.stage == "compute")
+    }
+
+    /// The shader table keeps the shared containers alive. A quad variant's
+    /// pixel program gets a separate key from the unmasked translation.
+    fn stage_keys(&self) -> impl Iterator<Item = usize> + '_ {
+        let quad = self.base.is_some();
+        self.shaders.iter().map(move |shader| {
+            Arc::as_ptr(shader) as usize | usize::from(quad && shader.stage == "pixel")
+        })
     }
 
     /// Whether what a draw or dispatch with it would have written can be
@@ -1564,9 +1573,15 @@ const QUEUED: u8 = 1;
 const REQUESTED: u8 = 2;
 const MAKING: u8 = 3;
 
+/// Maximum number of entries to check for graphics work that can compile in parallel.
+const GRAPHICS_SCAN: usize = 256;
+
 struct Queue {
     queued: VecDeque<Arc<Pending>>,
     requested: VecDeque<Arc<Pending>>,
+    started_shaders: BTreeSet<usize>,
+    /// Shaders making their first pipeline, by worker.
+    compiling_shaders: Vec<(usize, usize)>,
 }
 
 impl Queue {
@@ -1574,7 +1589,13 @@ impl Queue {
         Self {
             queued: VecDeque::new(),
             requested: VecDeque::new(),
+            started_shaders: BTreeSet::new(),
+            compiling_shaders: Vec::new(),
         }
+    }
+
+    fn finished(&mut self, worker: usize) {
+        self.compiling_shaders.retain(|&(owner, _)| owner != worker);
     }
 
     /// Queues a pipeline, or puts a queued one among those asked for.
@@ -1597,13 +1618,36 @@ impl Queue {
         // A requested entry can have been claimed by a title thread ([`claim`]).
         let requested = std::iter::from_fn(|| self.requested.pop_front())
             .find(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED);
-        // A queued entry can have been asked for since, and claimed.
-        let p = requested.or_else(|| {
-            std::iter::from_fn(|| self.queued.pop_front()).find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
-        })?;
+        let p = requested.or_else(|| self.pop_queued())?;
+        for key in p.stage_keys() {
+            if self.started_shaders.insert(key) {
+                self.compiling_shaders.push((worker, key));
+            }
+        }
         p.queue_state.store(MAKING, Ordering::Relaxed);
         p.maker.store(worker_id(worker), Ordering::Release);
         Some(p)
+    }
+
+    fn pop_queued(&mut self) -> Option<Arc<Pending>> {
+        // A queued entry can have been promoted to requested or claimed.
+        while self.queued.front().is_some_and(|p| p.queue_state.load(Ordering::Relaxed) != QUEUED) {
+            self.queued.pop_front();
+        }
+        if self.compiling_shaders.is_empty() {
+            return self.queued.pop_front();
+        }
+        let queued = |p: &Pending| p.queue_state.load(Ordering::Relaxed) == QUEUED;
+        // Keep compute entries in their existing order. Within a run of graphics work,
+        // choose a pipeline the driver can compile without duplicating another worker's shaders.
+        let index = self.queued.iter()
+            .take(GRAPHICS_SCAN)
+            .take_while(|p| !queued(p) || !p.computes())
+            .position(|p| {
+                queued(p) && !p.stage_keys().any(|key| self.compiling_shaders.iter().any(|&(_, active)| active == key))
+            })
+            .unwrap_or(0);
+        self.queued.remove(index)
     }
 }
 
@@ -1637,6 +1681,7 @@ fn start(p: &Arc<Pending>, priority: u8) {
 
 fn next(worker: usize) -> Arc<Pending> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    queue.finished(worker);
     loop {
         memory_line(&queue);
         if braking(&queue) {
@@ -2237,6 +2282,56 @@ mod tests {
 
     fn pending(stage: &'static str, data: &[u8]) -> Arc<Pending> {
         Arc::new(Pending::new(vec![super::super::shader(stage, data)], None))
+    }
+
+    #[test]
+    fn graphics_queue_skips_shaders_a_worker_already_started() {
+        let mesh = |name| super::super::shader("mesh", name);
+        let pixel = |name| super::super::shader("pixel", name);
+        let a = mesh(b"queue mesh a");
+        let b = mesh(b"queue mesh b");
+        let ma = |pixels| Arc::new(Pending::new(vec![a.clone(), pixel(pixels)], None));
+        let first = ma(b"queue pixel 0");
+        let shared = ma(b"queue pixel 1");
+        let draw = ma(b"queue pixel 2");
+        let unrelated = Arc::new(Pending::new(vec![b, pixel(b"queue pixel 3")], None));
+        let compute = pending("compute", b"queue compute");
+        let mut queue = Queue::new();
+        for p in [&first, &shared, &unrelated, &compute] {
+            queue.push(p, QUEUED);
+        }
+
+        assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &first));
+        assert!(Arc::ptr_eq(&queue.pop(1).unwrap(), &unrelated));
+        queue.push(&draw, REQUESTED);
+        assert!(Arc::ptr_eq(&queue.pop(2).unwrap(), &draw));
+        queue.finished(0);
+        assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &shared));
+        assert!(Arc::ptr_eq(&queue.pop(1).unwrap(), &compute));
+        assert!(queue.pop(2).is_none());
+
+        let quad = Pending::quad_of(&first);
+        let base: Vec<_> = first.stage_keys().collect();
+        let variant: Vec<_> = quad.stage_keys().collect();
+        assert_eq!(base[0], variant[0]);
+        assert_ne!(base[1], variant[1]);
+    }
+
+    #[test]
+    fn shader_scan_preserves_compute_order_and_can_fall_back() {
+        let shader = super::super::shader("mesh", b"queue ordering shared");
+        let first = Arc::new(Pending::new(vec![shader.clone()], None));
+        let same = Arc::new(Pending::new(vec![shader], None));
+        let compute = pending("compute", b"queue ordering compute");
+        let other = pending("mesh", b"queue ordering unrelated");
+        let mut queue = Queue::new();
+        for p in [&first, &same, &compute, &other] {
+            queue.push(p, QUEUED);
+        }
+        assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &first));
+        assert!(Arc::ptr_eq(&queue.pop(1).unwrap(), &same));
+        assert!(Arc::ptr_eq(&queue.pop(2).unwrap(), &compute));
+        assert!(Arc::ptr_eq(&queue.pop(3).unwrap(), &other));
     }
 
     #[test]
