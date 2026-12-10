@@ -6,6 +6,15 @@ RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the upstream contributors
 credited in the [README](README.md#recent-imports).
 
+### 2026-12-10 Live vignette toggle
+
+- Add **F10 → Graphics → Vignette** for game build 1.0.2.1. It defaults to On. Off removes the
+  post-processing vignette and screen gradient live, and Larp saves the choice in `settings.ini`.
+- Restore both vignette tables and the time-of-day values after each post-processing update so
+  switching back to On restores the effect. Existing caches can be reused.
+  [PsyX84's vignette toggle](https://github.com/larpcity/larp/pull/3953)
+  [CNF AMD restoration fix](https://github.com/larpcity/larp/commit/0154d7f897cb2bfea2c457a773b08a27d1ad83e5)
+
 ### 2026-12-10 Opt-in legacy shader multiply
 
 - Add ReVictory's legacy multiply optimization behind `LARP_LEGACY_MUL=data`. Exact console

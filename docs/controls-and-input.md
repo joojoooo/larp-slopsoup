@@ -25,8 +25,10 @@ or **L1 + R1 + Create/Share**. With native PlayStation HID input, a touchpad cli
 
 **General → Performance overlay (F9)** cycles through detailed stats, FPS only, and hidden.
 Select it and press **A**, **Cross**, or **Enter**. Output, frame pacing, and upscaling
-settings are in **Graphics**. **Gameplay → Depth of field** defaults to Off and takes
-effect on restart. **Experimental → Legacy shader multiply** also takes effect on restart.
+settings are in **Graphics**. Set **Graphics → Vignette** to **Off** to remove the
+post-processing vignette and screen gradient immediately on game build 1.0.2.1.
+**Gameplay → Depth of field** defaults to Off and takes effect on restart.
+**Experimental → Legacy shader multiply** also takes effect on restart.
 Larp saves these preferences in the title's `settings.ini`.
 
 | Action | Keyboard | Controller |

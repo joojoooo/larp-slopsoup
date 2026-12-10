@@ -84,6 +84,11 @@ preceding Git history. The four PRs imported in this pass are recorded in the [c
 
 ### Recent imports
 
+- **F10 → Graphics → Vignette → Off** removes the post-processing vignette and screen gradient
+  immediately on game build 1.0.2.1. The setting defaults to On and is saved in `settings.ini`.
+  Keep the existing shader and pipeline caches.
+  [PsyX84's vignette toggle](https://github.com/larpcity/larp/pull/3953)
+  [CNF AMD restoration fix](https://github.com/larpcity/larp/commit/0154d7f897cb2bfea2c457a773b08a27d1ad83e5)
 - **F10 → Experimental → Legacy shader multiply.** Choose **Data** and restart Larp to
   try the approximation. **Exact** is the default and uses the console's multiply semantics.
   Remove any `LARP_LEGACY_MUL` assignment from `bin/launch.ps1` to let the menu control the

@@ -196,6 +196,8 @@ pub fn run(
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    // SAFETY: this is the mapped title image, and its code is not running yet.
+    unsafe { larp_hle::vignette::install(&hash, image.base()) };
     if build.is_some() {
         // SAFETY: the identified Xbox Series master image is not executing yet.
         unsafe { larp_hle::mapmouse::install(image.base()) };

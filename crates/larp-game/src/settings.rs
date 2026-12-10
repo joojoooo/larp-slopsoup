@@ -45,6 +45,8 @@ pub enum Target {
     Exposure,
     /// The title's depth-of-field blur: 0 off, 1 on.
     DepthOfField,
+    /// The title's vignette and screen gradient: 0 off, 1 on.
+    Vignette,
     /// The window as a borderless one over its monitor (`larp_gpu::host::ask_borderless`):
     /// 0 off, 1 on.
     Borderless,
@@ -96,6 +98,7 @@ impl Target {
             Target::Sharpening => Some("off"),
             Target::Exposure => Some("0.0 EV"),
             Target::DepthOfField => Some("off"),
+            Target::Vignette => Some("on"),
             Target::Borderless => Some("as the window is (Alt+Enter switches)"),
             Target::Reflex => Some("on"),
             Target::AntiLag2 => Some("off"),
@@ -126,6 +129,7 @@ impl Target {
             | Target::Sharpening
             | Target::Exposure
             | Target::DepthOfField
+            | Target::Vignette
             | Target::Borderless
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -643,6 +647,16 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x4CC, Kind::I32),
         choices: &[c("0", 0.0), c("1", 1.0), c("2", 2.0)],
         when: When::Reset,
+        env: None,
+    },
+    Setting {
+        key: "vignette",
+        page: Page::Graphics,
+        label: "Vignette",
+        about: "Darkens the corners and edges of the picture. Applies immediately on game build 1.0.2.1.",
+        target: Target::Vignette,
+        choices: SWITCH,
+        when: When::Now,
         env: None,
     },
     Setting {

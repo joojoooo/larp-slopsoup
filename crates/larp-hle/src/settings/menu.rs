@@ -93,6 +93,9 @@ fn on_page(s: &State, page: Page) -> Vec<Item> {
         items.push(Item::CyclePerformanceOverlay);
     }
     items.extend(s.opts.iter().enumerate().filter_map(|(i, opt)| {
+        if opt.def.target == Target::Vignette && !crate::vignette::available() {
+            return None;
+        }
         (opt.def.page == page).then_some(Item::Setting(i))
     }));
     items
