@@ -5,6 +5,44 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### 2026-12-11 RDNA 3 source update
+
+- Add two pixel shader workarounds from Jaxe 10.1 for descriptor loops identified in RX 7900 XT
+  device-loss reports. The shaders use live lanes after a discard. Texture filtering near the discard
+  edges can differ. The existing per-program keys retranslate the affected shaders.
+  [Jaxe source snapshot](https://git.gtahub.st/MrEikka/jaxe/commit/a11cc8da37f162d697e423912ecd00cb8cfd2ea3)
+- A positive launcher cap above 60 FPS can now replace the 60 Hz interval requested by the title.
+  Slower intervals requested by the title still take effect. For example, set `frame_rate = 120`
+  in `options.ini` to request 120 FPS on the next launch.
+  [Jaxe 10.1](https://github.com/JaxeMaster/Jaxe/releases/tag/v2026.12.10.1)
+- Order ray-tracing copies against prior uses of the destination and the positions pool. Order ray-tracing
+  reads and writes across the graphics and compute queues when either queue writes. Add numeric guards
+  to five replacement shaders to avoid invalid ray, decal, and tonemapping inputs.
+  [Sousa RC3](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.3)
+- Retry save operations briefly on sharing errors. Record the blob count beside each new save
+  manifest so a truncated manifest cannot displace the last complete version. Existing saves
+  can still be read. Non-finite audio samples are treated as silence before convolution.
+  [Sousa RC3](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.3)
+  [CNF convolution fix](https://github.com/larpcity/larp/commit/5ef4c229e819cb30f08625a156aff0ea856368f8)
+- Copy small, tightly packed linear texture slices in one operation. The DirectStorage decoded cache
+  stops taking new entries when it reaches the cap or needs to leave 10 GiB free on the cache drive.
+  [CNF texture copy](https://git.larpcity.xyz/larpcity/larp/pulls/4169)
+  [CNF DirectStorage cache guard](https://github.com/larpcity/larp/commit/0f50bf7b181a9df3f3ea5a0bbdb8998d8486cccc)
+- Keep the runtime caches. The changed shaders and their dependent pipelines may compile on the first
+  run. Keep both save directories and replace the executable and replacement shader directory together.
+
+#### Source review
+
+| Source | Checked tips and releases | Decision |
+|---|---|---|
+| Sousa | `main` `dd0b6e02`, AMD full `b99615de`, [RC3](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.3) `a7541028`, [RC4](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.4) `0d6c6566`, [RC5](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.5) `f2000215` | Selected RC3 fixes from the history after RC2 `85764dda`. RC4 ray regeneration targets RDNA 4. RC5 reactive masks, RC3 root signature and memory changes, and launcher defaults need an RX 7800 XT comparison. Full-core preload is already available through `LARP_PRELOAD_THREADS=max`. |
+| Jaxe | [10.1](https://github.com/JaxeMaster/Jaxe/releases/tag/v2026.12.10.1) GTAHub `a11cc8da`; [10.2](https://git.gtahub.st/MrEikka/jaxe/releases/tag/v2026.12.10.2) GTAHub `9625d99d` and GitHub `b44ad92c` | Compared both snapshots against `66e37da7` and verified the GitHub mirror runtime source matches the GTAHub releases. Ported two shader fixes and the higher launcher cap. The wider shader batch and live renderer changes need a separate comparison. The 10.2 hotfix changes multiplayer downloads and the updater. |
+| CNF | New upstream `main` `fda23670`, GitHub mirror `85a8a209`, [AMD rc.4](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.4) `2554c234` | Selected shared fixes. The main and AMD histories were compared from `bf9ae05f` and `d61fde28`, respectively. |
+| larp-amd | `main` `6b5c936a`, `strides-keep` `b5eeab8b`, [4.6.1](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6.1) | Both watched branches match the previous review. |
+| Darner | `main` `2d530f88`, [December 10.05](https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.10.05) `4c2f121d` | The old tip `35006bc3` is on `pre-rebase`. The current branch's latest commits focus on Darner's preload and launcher. Darner reverted the separate pool for heavy pipelines after it slowed cold preload. |
+| Darp | `main` `6778ad2a`, [1.2.4-darp.4](https://git.gtahub.st/Dankster/Darp/releases/tag/v1.2.4-darp.4) `63e97e5e` | New commits include launcher changes and F10 apply and pacing behavior that would change this branch's settings precedence. |
+| ReVictory-RDNA3 | `main` `c223e9c3`, [3.8.1](https://github.com/VGLALALA/ReVictory-RDNA3/releases/tag/v3.8.1) `5dafa2ad` | The only new main commit since `d05a2a25` updates the benchmark write-up. |
+
 ### 2026-12-11 Kerosene story-mode menu
 
 - Add **F10 → Gameplay → Kerosene mod menu**. It defaults to Off and takes
