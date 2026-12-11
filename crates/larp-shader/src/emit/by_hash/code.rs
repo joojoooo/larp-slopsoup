@@ -843,5 +843,28 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0x041D_0506,
         ],
     },
+    // Jaxe 10.1 recorded an RX 7900 XT hang in an indirect draw of pixel shader
+    // 59b1ba494f18c894. Its post-discard whole-quad mask prevents the translator
+    // from proving three per-lane descriptor loops. Copy the live mask at that
+    // instruction so the loops can lower per lane. Implicit derivatives near
+    // the discard edge can differ because killed lanes no longer help.
+    Code {
+        len: 4480,
+        fnv: 0x0114_740c_fc2b_567d,
+        from: 0x3a8,
+        to: 0x3ac,
+        every_host: true,
+        words: &[0xBE84_042C], // s_mov_b64 s[4:5], s[44:45]
+    },
+    // Pixel shader b8ca32a6899b87fb uses the same post-discard mask pattern
+    // and appeared in the same submission as 59b1ba494f18c894 in a later hang.
+    Code {
+        len: 4608,
+        fnv: 0xc6c7_88c4_a9e3_a691,
+        from: 0x3b0,
+        to: 0x3b4,
+        every_host: true,
+        words: &[0xBE84_0434], // s_mov_b64 s[4:5], s[52:53]
+    },
 ]
 }

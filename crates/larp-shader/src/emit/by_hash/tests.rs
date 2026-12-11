@@ -242,3 +242,20 @@ fn shadow_atlas_keeps_the_visibility_in_the_high_bits() {
         assert!(!class_at_6, "{hash} reads the class at bit 6");
     }
 }
+
+#[test]
+fn jaxe_pixel_workarounds_copy_the_live_lane_mask() {
+    for (fnv, expected) in [
+        (0x0114_740c_fc2b_567d, "s_mov_b64 s[4:5], s[44:45]"),
+        (0xc6c7_88c4_a9e3_a691, "s_mov_b64 s[4:5], s[52:53]"),
+    ] {
+        let rule = CODE.iter().find(|r| r.fnv == fnv).expect("pixel shader rule");
+        assert!(rule.to <= rule.len && rule.from.is_multiple_of(4));
+        assert_eq!(rule.to - rule.from, 4);
+        let mut bytes = code(rule.words);
+        bytes.extend(END.to_le_bytes());
+        let instructions = gfx10::decode(&bytes).unwrap();
+        assert_eq!(instructions.len(), 2);
+        assert_eq!(instructions[0].text(false), expected);
+    }
+}
