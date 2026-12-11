@@ -31,6 +31,11 @@ post-processing vignette and screen gradient immediately on game build 1.0.2.1.
 **Experimental → Legacy shader multiply** also takes effect on restart.
 Larp saves these preferences in the title's `settings.ini`.
 
+Use **F10 → Gameplay → Weather fix** to recover stuck weather on game build 1.0.2.1.
+It defaults to Off. Switch it On and restart Larp to let the weather follow its normal
+schedule and the seasons follow the story. Subsequent saves can retain the new season.
+
+
 | Action | Keyboard | Controller |
 |---|---|---|
 | Move between settings | `Up` / `Down` | D-pad or left stick up/down |

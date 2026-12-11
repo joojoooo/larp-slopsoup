@@ -62,7 +62,8 @@ shell before running `larp.exe run` directly. Boolean switches in the table acce
 | `LARP_JOIN_EDGES` | `0`, `1` | `1` on AMD with native Windows, `0` elsewhere | Removes empty shader control-flow blocks to reduce register pressure. The shader cache accounts for this setting. |
 | `LARP_LOOP_EXIT` | `0`, `1` | `1` on AMD with native Windows, `0` elsewhere | Lets eligible shader loops take their own exit at the iteration limit. The shader cache accounts for this setting. |
 | `LARP_LEAVE_OUT` | `<hash1>,<hash2>` | unset | Comma-separated 16-hex-char shader hashes whose pipelines should be skipped. |
-| `LARP_PRELOAD_THREADS` | `low`, `medium`, `high`, `max`, `<1..32>` | `high` (75%) | Worker thread count for background shader/pipeline compilation. |
+| `LARP_PRELOAD_THREADS` | `low`, `medium`, `high`, `max`, `<1..32>` | `high` (75% of logical processors, 2 to 24) | Background shader and pipeline compilation workers. `max` uses the logical processor count, clamped to 2 through 32. |
+| `LARP_WEATHER_VERIFIED` | `0`, `1` | unset (uses F10 **Gameplay → Weather fix**, which defaults to Off) | Overrides weather recovery at startup for game build 1.0.2.1. |
 | `LARP_PIPELINE_WAIT_MS` | `<ms>` (e.g. `8`) | `0` (off) | Opt-in per-frame wait budget (ms) for non-lasting graphics pipelines to eliminate shader-compilation hitches while driving. |
 | `LARP_KEEP_DRAWN_PIPELINES` | `0`, `off`, `false`, `no` to disable | on | Retains graphics pipelines requested by earlier draws during warmup. History is collected in `cache\pipelines\drawn-pipelines.txt` in either mode. Retention stops for the run when available Windows commit drops below 4 GiB or cannot be measured. |
 | `LARP_FRAMETIMES` | `<file>` | unset | Appends intervals between title presents in microseconds, one per line. Use a separate output file for each benchmark run. Buffered output flushes about once a second during active presents. |

@@ -5,6 +5,20 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### 2026-12-11 Story weather and streaming follow-up
+
+- Add **F10 → Gameplay → Weather fix** for game build 1.0.2.1. It defaults to Off and
+  takes effect after a restart. It clears expired weather holds, releases weather locks
+  left behind by scripts, and advances the season with the story. Weather changes follow
+  the game's schedule. Subsequent game saves can retain the updated season.
+  [Sousa RC3](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.3)
+  [Source port](https://github.com/SousaTrashBin/larp/commit/9f4e6e6654171f609fa8620601d8096ad3abf855)
+- Remove an intermediate allocation when recording texture readbacks, and preserve the
+  console's real-time request class in the DirectStorage scheduler. These changes apply
+  without changing shader, pipeline, or DirectStorage cache formats.
+  [Sousa copyback port](https://github.com/SousaTrashBin/larp/commit/ca2c2677de4f7dc956747715385f1cc1ad811130)
+  [Sousa request priority port](https://github.com/SousaTrashBin/larp/commit/522bc20ec69c81b198d2c74bdbd44a768fab5e3b)
+
 ### 2026-12-11 RDNA 3 source update
 
 - Add two pixel shader workarounds from Jaxe 10.1 for descriptor loops identified in RX 7900 XT
