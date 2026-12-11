@@ -15908,9 +15908,9 @@ pub fn ask_borderless(on: Option<bool>) {
     }
 }
 
-/// The menu's line for the borderless option.
-pub fn borderless_status() -> String {
-    if BORDERLESS_NOW.load(Ordering::Relaxed) { "Borderless over the monitor.".to_owned() } else { "A window with its frame.".to_owned() }
+/// Whether the presentation window is currently borderless.
+pub fn borderless_now() -> bool {
+    BORDERLESS_NOW.load(Ordering::Relaxed)
 }
 
 /// Whether `hwnd` is the window [`switch_borderless`] made cover its

@@ -141,7 +141,7 @@ pub mod wcdemand;
 mod writers;
 
 pub use host::{
-    alt_enter, ask_borderless, borderless_status, erase_background, is_title_window, keep_borderless,
+    alt_enter, ask_borderless, borderless_now, erase_background, is_title_window, keep_borderless,
     on_alt_enter, on_every_report, on_failure, on_frame_thread, on_report, presentation_hwnd,
     window_destroyed,
 };

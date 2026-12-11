@@ -22,6 +22,10 @@ the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
   runtime folder defaults. The frame cap, intro, and mod loading settings are editable in F10.
 - **F10 → General → Reset settings to defaults** clears all preferences after confirmation.
   Larp asks for the game folder and console again on the next launch.
+- Move **Borderless fullscreen** to the top of **General**. Press **A**, **Cross**,
+  or **Enter** to switch modes and save the choice, just like **Alt+Enter**.
+- Move **Legacy shader multiply** to **Graphics** and remove the **Experimental**
+  tab. Existing settings under `[experimental]` still work.
 
 ### 2026-12-11 Ultimate Edition setting
 

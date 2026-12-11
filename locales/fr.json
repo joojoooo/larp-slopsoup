@@ -43,8 +43,6 @@
         "menu.page.graphics": "Graphismes",
         "menu.page.gameplay": "Jeu",
         "menu.page.controls": "Commandes",
-        "menu.page.experimental": "Expérimental",
-        "menu.page_about.experimental": "Les changements prennent effet au prochain lancement de Larp.",
         "menu.action.perf.label": "Performances (F9)",
         "menu.action.perf.cycle": "Basculer",
         "menu.action.perf.about": "Appuyez sur A ou Entrée pour afficher les détails, les FPS seuls ou masquer le panneau.",

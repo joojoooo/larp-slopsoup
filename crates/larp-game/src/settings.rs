@@ -200,19 +200,17 @@ pub enum Page {
     Graphics,
     Gameplay,
     Controls,
-    Experimental,
     /// Fields the title reads whose effect on this host is not known.
     Untested,
     Startup,
 }
 
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Graphics,
         Self::Gameplay,
         Self::Controls,
-        Self::Experimental,
         Self::Untested,
         Self::Startup,
     ];
@@ -302,6 +300,15 @@ const fn untested(
 /// resolutions, refresh rate, the window, triple buffering) and the HDR
 /// fields (the layer's swap chain is not an HDR one).
 pub const SETTINGS: &[Setting] = &[
+    Setting {
+        key: "borderless",
+        page: Page::General,
+        label: "Borderless fullscreen",
+        about: "Press A or Enter to switch between fullscreen and your previous window layout. Alt+Enter does the same.",
+        target: Target::Borderless,
+        choices: SWITCH,
+        when: When::Now,
+    },
     Setting {
         key: "language",
         page: Page::General,
@@ -419,15 +426,6 @@ pub const SETTINGS: &[Setting] = &[
             c("+1.5", 1.5),
             c("+2.0", 2.0),
         ],
-        when: When::Now,
-    },
-    Setting {
-        key: "borderless",
-        page: Page::Graphics,
-        label: "Borderless fullscreen",
-        about: "The window as a borderless one over its whole monitor (on), or a window with its frame (off). Alt+Enter switches too.",
-        target: Target::Borderless,
-        choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
     },
     Setting {
@@ -727,7 +725,7 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "legacy_mul",
-        page: Page::Experimental,
+        page: Page::Graphics,
         label: "Legacy shader multiply",
         about: "Data mode assumes finite shader inputs to skip some zero checks. Overflow and signed zero can change the results.",
         target: Target::LegacyMul,

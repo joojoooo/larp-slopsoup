@@ -39,8 +39,6 @@
         "menu.page.graphics": "Grafika",
         "menu.page.gameplay": "Rozgrywka",
         "menu.page.controls": "Sterowanie",
-        "menu.page.experimental": "Eksperymenty",
-        "menu.page_about.experimental": "Zapisane zmiany zaczną działać po ponownym uruchomieniu Larp.",
         "menu.action.perf.label": "Panel wydajności (F9)",
         "menu.action.perf.cycle": "Przełącz",
         "menu.action.perf.about": "Naciśnij A lub Enter, aby przełączyć szczegóły, sam FPS lub ukryć panel.",

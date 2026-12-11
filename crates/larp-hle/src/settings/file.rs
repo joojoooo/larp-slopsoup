@@ -8,7 +8,6 @@ pub(super) fn section(page: Page) -> &'static str {
         Page::Graphics => "graphics",
         Page::Gameplay => "gameplay",
         Page::Controls => "controls",
-        Page::Experimental => "experimental",
         Page::Untested => "untested",
         Page::Startup => STARTUP_SECTION,
     }
@@ -119,12 +118,20 @@ mod tests {
     fn menu_changes_leave_launcher_and_binding_sections_intact() {
         let launch = "[LAUNCH] # before game start\nframe_rate = 120\n";
         let darner = "[darner_bindings]\nA = Space\n";
-        let mut file = Ini::parse(&format!("[picture]\nframe_rate = 40\n\n{launch}\n{darner}"));
+        let mut file = Ini::parse(&format!(
+            "[picture]\nframe_rate = 40\n\n[experimental]\nlegacy_mul = data\n\n{launch}\n{darner}"
+        ));
         let mut entries = file.entries().filter(|entry| is_menu_section(entry.section));
         let value = entries.next().unwrap().value();
         assert_eq!(value, "40");
+        let legacy = entries.next().unwrap();
+        assert_eq!((legacy.key, legacy.value()), ("legacy_mul", "data"));
         assert_eq!(entries.count(), 0);
         file.set_menu(section(Page::Graphics), "frame_rate", "60");
-        assert_eq!(file.text(), format!("[picture]\nframe_rate = 60\n\n{launch}\n{darner}"));
+        file.set_menu(section(Page::Graphics), "legacy_mul", "exact");
+        assert_eq!(
+            file.text(),
+            format!("[picture]\nframe_rate = 60\n\n[experimental]\nlegacy_mul = exact\n\n{launch}\n{darner}")
+        );
     }
 }

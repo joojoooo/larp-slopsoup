@@ -43,8 +43,6 @@
         "menu.page.graphics": "图形",
         "menu.page.gameplay": "玩法",
         "menu.page.controls": "操作",
-        "menu.page.experimental": "实验性",
-        "menu.page_about.experimental": "保存的更改将在下次启动 Larp 时生效。",
         "menu.action.perf.label": "性能面板 (F9)",
         "menu.action.perf.cycle": "切换",
         "menu.action.perf.about": "按 A 或回车，在详细信息、仅帧率和隐藏之间切换。",

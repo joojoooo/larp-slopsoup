@@ -24,7 +24,8 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 
 ### 3. How do I go Fullscreen?
 - Press **`Alt + Enter`** at any time in-game to toggle Borderless Fullscreen.
-- Set **Borderless fullscreen** in F10 to remember your choice.
+- Select **F10 → General → Borderless fullscreen** and press **A**, **Cross**, or
+  **Enter** to switch modes and save the choice.
 
 ---
 

@@ -23,12 +23,15 @@ On an Xbox controller, press **View + Menu** (Back + Start on older pads) or
 **LB + RB + View** to open or close the menu. On PlayStation, use **Create/Share + Options**
 or **L1 + R1 + Create/Share**. With native PlayStation HID input, a touchpad click can also serve as View.
 
+Select **General → Borderless fullscreen** and press **A**, **Cross**, or **Enter**
+to switch between fullscreen and the previous windowed layout. Larp saves the mode.
+
 **General → Performance overlay (F9)** cycles through detailed stats, FPS only, and hidden.
 Select it and press **A**, **Cross**, or **Enter**. Output, frame pacing, and upscaling
 settings are in **Graphics**. Set **Graphics → Vignette** to **Off** to remove the
 post-processing vignette and screen gradient immediately on game build 1.0.2.1.
 **Gameplay → Depth of field** defaults to Off and takes effect on restart.
-**Experimental → Legacy shader multiply** also takes effect on restart.
+**Graphics → Legacy shader multiply** also takes effect on restart.
 Larp saves these preferences in the runtime's `settings.ini`.
 
 Use **F10 → Gameplay → Weather fix** to recover stuck weather on game build 1.0.2.1.

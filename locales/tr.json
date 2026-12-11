@@ -40,8 +40,6 @@
         "menu.page.graphics": "Grafik",
         "menu.page.gameplay": "Oynanış",
         "menu.page.controls": "Kontroller",
-        "menu.page.experimental": "Deneysel",
-        "menu.page_about.experimental": "Kaydedilen değişiklikler Larp yeniden başlatıldığında uygulanır.",
         "menu.action.perf.label": "Performans paneli (F9)",
         "menu.action.perf.cycle": "Değiştir",
         "menu.action.perf.about": "A veya Enter ile ayrıntılar, yalnız FPS ve gizli görünümler arasında geçiş yapın.",

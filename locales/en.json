@@ -40,8 +40,6 @@
         "menu.page.graphics": "Graphics",
         "menu.page.gameplay": "Gameplay",
         "menu.page.controls": "Controls",
-        "menu.page.experimental": "Experimental",
-        "menu.page_about.experimental": "Saved changes apply the next time you start Larp.",
         "menu.action.perf.label": "Performance overlay (F9)",
         "menu.action.perf.cycle": "Cycle",
         "menu.action.perf.about": "Press A or Enter to cycle through detailed stats, FPS only, and hidden.",

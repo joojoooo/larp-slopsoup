@@ -43,8 +43,6 @@
         "menu.page.graphics": "Grafik",
         "menu.page.gameplay": "Spiel",
         "menu.page.controls": "Steuerung",
-        "menu.page.experimental": "Experimentell",
-        "menu.page_about.experimental": "Gespeicherte Änderungen gelten beim nächsten Start von Larp.",
         "menu.action.perf.label": "Leistungsanzeige (F9)",
         "menu.action.perf.cycle": "Wechseln",
         "menu.action.perf.about": "Mit A oder Enter zwischen Details, nur FPS und ausgeblendet wechseln.",

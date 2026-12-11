@@ -108,17 +108,18 @@ fn on_page(s: &State, page: Page) -> Vec<Item> {
             None => (0..startup::GROUPS.len()).map(Item::StartupGroup).collect(),
         };
     }
-    let mut items = Vec::new();
+    let mut items: Vec<_> = s.opts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, opt)| {
+            if opt.def.target == Target::Vignette && !crate::vignette::available() {
+                return None;
+            }
+            (opt.def.page == page).then_some(Item::Setting(i))
+        })
+        .collect();
     if page == Page::General {
         items.push(Item::CyclePerformanceOverlay);
-    }
-    items.extend(s.opts.iter().enumerate().filter_map(|(i, opt)| {
-        if opt.def.target == Target::Vignette && !crate::vignette::available() {
-            return None;
-        }
-        (opt.def.page == page).then_some(Item::Setting(i))
-    }));
-    if page == Page::General {
         items.push(Item::ResetSettings);
     }
     items
@@ -136,6 +137,13 @@ fn pick(index: usize) -> Option<usize> {
 /// Whether the menu is shown (mouse and keyboard lets the mouse go while it is).
 pub fn is_open() -> bool {
     super::menu_open()
+}
+
+fn confirm_key(previous: [u64; 4], current: [u64; 4]) -> bool {
+    const ENTER: u64 = 1 << 0x0D;
+    const ALT: u64 = 1 << 0x12;
+    const SIDE_ALT: u64 = (1 << (0xA4 % 64)) | (1 << (0xA5 % 64));
+    current[0] & !previous[0] & ENTER != 0 && current[0] & ALT == 0 && current[2] & SIDE_ALT == 0
 }
 
 /// The menu's share of a poll of the input: `held`, the actions held now,
@@ -189,6 +197,9 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
         return false;
     }
     let mut act = pressed;
+    if confirm_key(previous_keys, keys) {
+        act |= CONFIRM;
+    }
     match s.menu.repeat {
         _ if pressed & DIRECTIONS != 0 => {
             let d = pressed & DIRECTIONS;
@@ -343,7 +354,12 @@ fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
             }
             Item::Setting(o) => {
                 let opt = &s.opts[o];
-                if opt.def.key == "frame_rate" || matches!(opt.wanted, Some(Picked::Number(_))) {
+                if opt.def.target == Target::Borderless {
+                    let on = opt.wanted.map_or_else(larp_gpu::borderless_now, |pick| {
+                        pick.value(opt.def) == 1.0
+                    });
+                    change(s, o, Some(Picked::Choice(usize::from(!on))));
+                } else if opt.def.key == "frame_rate" || matches!(opt.wanted, Some(Picked::Number(_))) {
                     let value = opt.wanted.map(|value| value.text(opt.def)).unwrap_or_default();
                     s.menu.text = Some(TextEdit::new(TextOption::Menu(o), value));
                 } else {
@@ -530,7 +546,6 @@ fn page_name(page: Page) -> &'static str {
         Page::Graphics => "menu.page.graphics",
         Page::Gameplay => "menu.page.gameplay",
         Page::Controls => "menu.page.controls",
-        Page::Experimental => "menu.page.experimental",
         Page::Untested => "menu.page.untested",
         Page::Startup => return "Startup",
     })
@@ -546,7 +561,7 @@ fn typed_value(text: &TextEdit) -> String {
 }
 
 /// The panel for the menu as it stands, shown from the next present.
-fn show(s: &State) {
+pub(super) fn show(s: &State) {
     let page = s.menu.page;
     let list = on_page(s, Page::ALL[page]);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
@@ -576,7 +591,6 @@ fn show(s: &State) {
     }
     rows.push(row(Band::Plain, tabs));
     let about_page = match Page::ALL[page] {
-        Page::Experimental => larp_core::i18n::text("menu.page_about.experimental"),
         Page::Untested => larp_core::i18n::text("menu.page_about.untested"),
         Page::Startup => s.menu.startup_group.map_or("Settings applied when Larp starts", |group| startup::GROUPS[group]),
         _ => "",
@@ -742,6 +756,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn alt_enter_does_not_confirm_menu_actions() {
+        let enter = [1 << 0x0D, 0, 0, 0];
+        assert!(confirm_key([0; 4], enter));
+        for alt in [0x12, 0xA4, 0xA5] {
+            let mut chord = enter;
+            chord[alt / 64] |= 1 << (alt % 64);
+            assert!(!confirm_key([0; 4], chord));
+            assert!(!confirm_key(chord, enter));
+        }
+    }
+
+    #[test]
+    fn confirm_toggles_fullscreen_from_general() {
+        let path = std::env::temp_dir().join(format!("larp-fullscreen-{}.ini", std::process::id()));
+        std::fs::write(&path, "[picture]\nborderless = off\n").unwrap();
+        let def = larp_game::settings::SETTINGS
+            .iter()
+            .find(|def| def.target == Target::Borderless)
+            .unwrap();
+        let off = parse(def, "off").unwrap();
+        let on = parse(def, "on").unwrap();
+        let mut s = State {
+            file: SettingsFile::read(path).unwrap(),
+            startup: None,
+            opts: vec![Opt {
+                def,
+                wanted: off,
+                running: off,
+                queued: None,
+                title: None,
+            }],
+            menu: Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let current = ClosingInput { actions: CONFIRM, buttons: 0, keys: [0; 4] };
+        act_on(&mut s, CONFIRM, current, Instant::now());
+        assert!(s.menu.edit.is_none());
+        assert_eq!(s.opts[0].running, on);
+        assert_eq!(s.file.document().text(), "[picture]\nborderless = on\n");
+
+        act_on(&mut s, CONFIRM, current, Instant::now());
+        assert_eq!(s.opts[0].running, off);
+        assert_eq!(s.file.document().text(), "[picture]\nborderless = off\n");
+        std::fs::remove_file(s.file.path()).unwrap();
+    }
+
+    #[test]
     fn legacy_multiply_change_is_saved_for_next_start() {
         let path = std::env::temp_dir().join(format!("larp-settings-{}.ini", std::process::id()));
         let existing = "[picture]\nfirst_person = on\n\n[untested]\nlighting_quality = high\n";
@@ -775,7 +838,7 @@ mod tests {
         }
         let written = std::fs::read_to_string(s.file.path());
         std::fs::remove_file(s.file.path()).unwrap();
-        assert_eq!(written.unwrap(), format!("{existing}\n[experimental]\nlegacy_mul = data\n"));
+        assert_eq!(written.unwrap(), format!("{existing}\n[graphics]\nlegacy_mul = data\n"));
         assert_eq!(s.opts[0].wanted, parse(def, "data").unwrap());
         assert_eq!(s.opts[0].written(), None);
     }
@@ -824,11 +887,15 @@ mod tests {
             file: SettingsFile::read(path).unwrap(),
             opts: Vec::new(),
             startup: Some(startup::read_settings(&Ini::parse(configured))),
-            menu: Menu { cursor: [1, 0, 0, 0, 0, 0, 0], ..Menu::default() },
+            menu: Menu::default(),
             manager: None,
             live: false,
             applied: false,
         };
+        s.menu.cursor[0] = on_page(&s, Page::General)
+            .iter()
+            .position(|item| matches!(item, Item::ResetSettings))
+            .unwrap();
         let current = ClosingInput { actions: CONFIRM, buttons: 0, keys: [0; 4] };
         let now = Instant::now();
         act_on(&mut s, CONFIRM, current, now);

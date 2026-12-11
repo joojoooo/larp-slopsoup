@@ -120,6 +120,10 @@ impl Opt {
     fn display_text(&self, pick: Pick) -> String {
         match pick {
             Some(value) => display_choice(self.def.target, &value.text(self.def)),
+            None if self.def.target == Target::Borderless => {
+                let choice = self.def.choices[usize::from(larp_gpu::borderless_now())];
+                display_choice(self.def.target, choice.text)
+            }
             None if let Some(value) = self.default_number() => {
                 format!("{} ({value})", larp_core::i18n::text("menu.value.default"))
             }
@@ -350,11 +354,10 @@ fn ours_status(target: Target) -> String {
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
         Target::Sharpening => larp_gpu::sharpen::status(),
         Target::Exposure => larp_gpu::planes::exposure_status(),
-        Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::WeatherFix => crate::weather::status(),
-        Target::Language | Target::DepthOfField | Target::Vignette | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::UltimateEdition | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::Borderless | Target::DepthOfField | Target::Vignette | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::UltimateEdition | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -539,6 +542,9 @@ fn alt_enter_switched(borderless: bool) {
     let value = option.def.choices[usize::from(borderless)].text;
     if let Err(error) = save_setting(&mut s.file, option.def, value) {
         tracing::warn!(%error, "settings: could not save the window mode after Alt+Enter");
+    }
+    if menu_open() {
+        menu::show(s);
     }
 }
 

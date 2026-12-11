@@ -42,8 +42,6 @@
         "menu.page.graphics": "圖形",
         "menu.page.gameplay": "遊戲",
         "menu.page.controls": "操控",
-        "menu.page.experimental": "實驗性",
-        "menu.page_about.experimental": "儲存的變更將在下次啟動 Larp 時生效。",
         "menu.action.perf.label": "效能面板 (F9)",
         "menu.action.perf.cycle": "切換",
         "menu.action.perf.about": "按 A 或 Enter，在詳細資訊、僅顯示幀率和隱藏之間切換。",
