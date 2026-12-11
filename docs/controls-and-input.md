@@ -28,8 +28,8 @@ to switch between fullscreen and the previous windowed layout. Larp saves the mo
 
 **General → Performance overlay (F9)** cycles through detailed stats, FPS only, and hidden.
 Select it and press **A**, **Cross**, or **Enter**. Output, frame pacing, and upscaling
-settings are in **Graphics**. Set **Graphics → Vignette** to **Off** to remove the
-post-processing vignette and screen gradient immediately on game build 1.0.2.1.
+settings are in **Graphics**. **Graphics → Vignette** defaults to Off and can
+toggle the post-processing vignette and screen gradient live on game build 1.0.2.1.
 **Gameplay → Depth of field** defaults to Off and takes effect on restart.
 **Graphics → Legacy shader multiply** also takes effect on restart.
 Larp saves these preferences in the runtime's `settings.ini`.

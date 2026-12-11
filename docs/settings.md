@@ -31,12 +31,26 @@ name in F10 and its key in the file.
 
 | F10 | INI key | Default |
 |---|---|---|
+| General → Borderless fullscreen | `[general] borderless` | On |
+| Graphics → Resolution | `[graphics] resolution` | 2560×1440 after restart |
 | Graphics → Frame-rate cap | `[graphics] frame_rate` | 60 FPS |
+| Graphics → Upscaler | `[graphics] upscaler` | FSR |
+| Graphics → Upscaler mode | `[graphics] upscaler_mode` | Balanced |
+| Graphics → Upscaler sharpening | `[graphics] upscaler_sharpening` | 0.5 |
+| Graphics → Frame generation | `[graphics] frame_generation` | 2× |
+| Graphics → Frame generator | `[graphics] frame_generator` | XeSS |
+| Graphics → AMD Anti-Lag 2 | `[graphics] antilag2` | On. Pauses while frame generation is active. |
+| Graphics → Vignette | `[graphics] vignette` | Off on game build 1.0.2.1 |
+| Graphics → Motion blur | `[graphics] motion_blur` | Off |
+| Gameplay → Depth of field | `[gameplay] depth_of_field` | Off after restart |
+| Gameplay → Ultimate Edition | `[gameplay] ultimate_edition` | On after restart |
+| Gameplay → Weather fix | `[gameplay] weather_fix` | On after restart on game build 1.0.2.1 |
 | Startup → Launch & paths → Show intro | `[launch] show_intro` | Off. `start.cmd` skips to the title menu. |
 | Startup → Launch & paths → Disable generic mods | `[startup] no_mods` | On. Automatic DLL and ASI loading from the generic mod folders is disabled. |
 | Startup → Launch & paths → Streaming budget (MB) | `[launch] stream_budget` | The selected console's budget |
 | Startup → Launch & paths → Cache folder / Save and data folder | `[startup] cache_dir` / `data_dir` | `cache\` and `data\` next to `settings.ini` |
 | Startup → Launch & paths → SDK folders | `[startup] dlss_path`, `fsr_path`, `xess_path` | `bin/dlss`, `bin/fsr`, and `bin/xess` when present. XeSS falls back to `bin`. |
+| Startup → Performance → Pipeline preload workers | `[startup] preload_threads` | `max` (2 to 32 workers, based on available logical processors) |
 | Startup → Shaders → Shader wave width | `[launch] wave_lanes` | Automatic |
 | Controls → Darner mouse | `[controls] darner_mouse` | Off |
 | Startup → Display → FSR frame generation version | `[launch] fsr_fg_version` | Automatic |

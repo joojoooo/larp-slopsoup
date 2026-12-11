@@ -93,30 +93,31 @@ pub enum Target {
 }
 
 impl Target {
-    /// The text of what the layer does with one of its own options left
-    /// at default; `None` for a field of the title's, whose default is the
-    /// title's value.
+    /// Describes defaults that the settings editor does not supply as values.
     pub const fn layer_default(self) -> Option<&'static str> {
         match self {
-            Target::Field { .. } | Target::OutputSize { .. } => None,
-            Target::Upscaler => Some("DLSS where the card has it, else FSR"),
-            Target::UpscalerScale => Some("performance"),
-            Target::Sharpening => Some("off"),
+            Target::Field { .. }
+            | Target::OutputSize { .. }
+            | Target::DepthOfField
+            | Target::Vignette
+            | Target::UltimateEdition
+            | Target::Upscaler
+            | Target::UpscalerScale
+            | Target::Sharpening
+            | Target::Borderless
+            | Target::AntiLag2
+            | Target::FrameGeneration
+            | Target::FrameGenerator => None,
             Target::Exposure => Some("0.0 EV"),
-            Target::DepthOfField => Some("off"),
-            Target::Vignette => Some("on"),
-            Target::Borderless => Some("as the window is (Alt+Enter switches)"),
             Target::Reflex => Some("on"),
-            Target::AntiLag2 => Some("off"),
-            Target::FrameGeneration => Some("off"),
-            Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("title"),
             Target::FirstPersonVehicleFov => Some("same as 1P FOV"),
             Target::Hdr => Some("off"),
-            Target::WorldSmith | Target::Kerosene | Target::WeatherFix | Target::UltimateEdition => Some("off"),
+            Target::WeatherFix => Some("on"),
+            Target::WorldSmith | Target::Kerosene => Some("off"),
             Target::LegacyMul => Some("exact"),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),

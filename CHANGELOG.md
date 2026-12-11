@@ -26,11 +26,17 @@ the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
   or **Enter** to switch modes and save the choice, just like **Alt+Enter**.
 - Move **Legacy shader multiply** to **Graphics** and remove the **Experimental**
   tab. Existing settings under `[experimental]` still work.
+- Default pipeline preload workers to `max`, using the available logical processors
+  within a range of 2 to 32 workers. Explicit `preload_threads` settings still apply.
+- Default vignette and motion blur to Off. Depth of field defaults to Off.
+- Default to borderless fullscreen at 2560×1440, with FSR Balanced, 0.5 upscaler
+  sharpening, and 2× XeSS frame generation. Anti-Lag 2 defaults to On and pauses
+  while frame generation is active, including with XeSS.
 
 ### 2026-12-11 Ultimate Edition setting
 
 - Add **F10 → Gameplay → Ultimate Edition** for offline play with the Ultimate Edition Upgrade.
-  The switch defaults to Off and takes effect on the next launch. It controls only the upgrade's
+  The switch defaults to On and takes effect on the next launch. It controls only the upgrade's
   durable licence and keeps the existing story save paths. Existing saves can be loaded after
   restarting. How individual bonuses appear on a late-game save still needs in-game verification.
   [LarpCity gameplay report](https://github.com/larpcity/larp/discussions/1370)
@@ -45,7 +51,7 @@ the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
 ### 2026-12-11 Story weather and streaming follow-up
 
-- Add **F10 → Gameplay → Weather fix** for game build 1.0.2.1. It defaults to Off and
+- Add **F10 → Gameplay → Weather fix** for game build 1.0.2.1. It defaults to On and
   takes effect after a restart. It clears expired weather holds, releases weather locks
   left behind by scripts, and advances the season with the story. Weather changes follow
   the game's schedule. Subsequent game saves can retain the updated season.
@@ -116,7 +122,7 @@ the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
 ### 2026-12-10 Live vignette toggle
 
-- Add **F10 → Graphics → Vignette** for game build 1.0.2.1. It defaults to On. Off removes the
+- Add **F10 → Graphics → Vignette** for game build 1.0.2.1. Off removes the
   post-processing vignette and screen gradient live, and Larp saves the choice in `settings.ini`.
 - Restore both vignette tables and the time-of-day values after each post-processing update so
   switching back to On restores the effect. Existing caches can be reused.

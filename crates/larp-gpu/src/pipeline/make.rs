@@ -1815,11 +1815,11 @@ fn memory_line(queue: &Queue) {
     );
 }
 
-/// How many workers make pipelines: three quarters of the logical
-/// processors, 2 to 24. A worker is busy for the whole of a compile (the
-/// driver's compiler runs on the calling thread), and the whole set is
-/// made while the title stands at its menu ([`holding_input`]), where it
-/// has little to do itself. On a 32-thread PC (16 cores) the
+/// How many workers make pipelines: by default, one per available logical
+/// processor, with a minimum of 2 and a maximum of 32. A worker is busy for
+/// the whole of a compile (the driver's compiler runs on the calling thread),
+/// and the whole set is made while the title stands at its menu
+/// ([`holding_input`]), where it has little to do itself. On a 32-thread PC (16 cores) the
 /// driver's compiles run side by side, at a cost each: the 176 compute
 /// pipelines over 0.2 s that one run made one or two at a time took 344 s
 /// there, 427 s with eight in flight (1.24 times as long each)
@@ -1829,15 +1829,14 @@ fn memory_line(queue: &Queue) {
 /// 83,579 listed pipelines anew in 253 s.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let env_val = larp_core::startup::read("preload_threads")
-        .ok();
-    let workers = match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    let max_workers = logical.clamp(2, 32);
+    let setting = larp_core::startup::value("preload_threads");
+    let workers = match setting.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("low") => (logical / 4).max(1),
         Some("medium" | "med") => (logical / 2).max(2),
         Some("high") => (logical * 3 / 4).clamp(2, 24),
-        Some("max" | "full") => logical.clamp(2, 32),
-        Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)).unwrap_or((logical * 3 / 4).clamp(2, 24)),
-        None => (logical * 3 / 4).clamp(2, 24),
+        Some("max" | "full") | None => max_workers,
+        Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)).unwrap_or(max_workers),
     };
     tracing::info!(workers, "host pipeline workers: started");
     workers

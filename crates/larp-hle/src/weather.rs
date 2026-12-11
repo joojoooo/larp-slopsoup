@@ -1,5 +1,4 @@
-//! The title's stuck weather, build 1.0.2.1 only: the settings'
-//! `weather_fix` row (`LARP_WEATHER_VERIFIED`).
+//! The title's stuck weather, build 1.0.2.1 only: the `weather_fix` setting.
 //!
 //! From LarpCity v1.3.1 via Sousa RC3.
 //!
@@ -66,10 +65,8 @@ use std::time::{Duration, Instant};
 
 use larp_loader::callhook::{self, Regs};
 
-/// Whether the fix is on where the settings file and `LARP_WEATHER_VERIFIED`
-/// say nothing. Off: no run on a save that has the stuck weather is known
-/// yet.
-pub const DEFAULT_ON: bool = false;
+/// Whether the fix is enabled when the settings file leaves it at default.
+pub const DEFAULT_ON: bool = true;
 
 /// The retail build these offsets are for (1.0.2.1, the BLAKE3 of the exe).
 const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
@@ -172,9 +169,8 @@ static SAVES: AtomicU64 = AtomicU64::new(0);
 
 static STATE: Mutex<State> = Mutex::new(State::new());
 
-/// The option's value as the run starts (`crate::settings`: the file, or
-/// `LARP_WEATHER_VERIFIED`, which wins); `None` is its default. The hook is
-/// placed at start only, so a change in the menu is for the next start.
+/// Sets the startup choice from the settings file. The hook is installed
+/// once at launch, so menu changes take effect after a restart.
 pub fn set(on: Option<bool>) {
     ON.store(on.unwrap_or(DEFAULT_ON), Relaxed);
 }
@@ -228,7 +224,7 @@ pub unsafe fn install(blake3_hex: &str, base: usize, size: usize) {
 /// As [`install`].
 unsafe fn place(wanted: bool, blake3_hex: &str, base: usize, size: usize) -> u8 {
     if !wanted {
-        tracing::debug!("weather fix: off (the weather_fix option or LARP_WEATHER_VERIFIED=1 turns it on), nothing placed");
+        tracing::debug!("weather fix: off in settings.ini");
         return PLACED_NOT_ASKED;
     }
     if !blake3_hex.eq_ignore_ascii_case(RETAIL_BUILD) {
@@ -247,7 +243,7 @@ unsafe fn place(wanted: bool, blake3_hex: &str, base: usize, size: usize) -> u8 
     match placed {
         Ok(()) => {
             tracing::info!(
-                "weather fix: on for build 1.0.2.1 (expired weather holds, weather locks left behind, the season of the story's chapter); weather_fix = off or LARP_WEATHER_VERIFIED=0 turns it off"
+                "weather fix: on for build 1.0.2.1 (expired weather holds, weather locks left behind, the season of the story's chapter). Set weather_fix = off to disable it."
             );
             PLACED_YES
         }

@@ -84,7 +84,23 @@ impl Opt {
     }
 
     fn default_number(&self) -> Option<f64> {
-        (self.def.key == "frame_rate").then_some(f64::from(DEFAULT_FRAME_RATE))
+        let label = match self.def.key {
+            "frame_rate" => return Some(f64::from(DEFAULT_FRAME_RATE)),
+            "vignette" | "motion_blur" | "depth_of_field" => "off",
+            "ultimate_edition" | "antilag2" | "borderless" => "on",
+            "upscaler" => "fsr",
+            "upscaler_mode" => "balanced",
+            "upscaler_sharpening" => "0.5",
+            "frame_generation" => "2x",
+            "frame_generator" => "xess",
+            "resolution" => "2560x1440",
+            _ => return None,
+        };
+        self.def
+            .choices
+            .iter()
+            .find(|choice| choice.text == label)
+            .map(|choice| choice.value)
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -104,7 +120,9 @@ impl Opt {
     fn text(&self, pick: Pick) -> String {
         match pick {
             Some(value) => value.text(self.def),
-            None if let Some(value) = self.default_number() => format!("default ({value})"),
+            None if let Some(value) = self.default_number() => {
+                format!("default ({})", self.number(value))
+            }
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
             None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
                 "default (0)".to_owned()
@@ -120,21 +138,14 @@ impl Opt {
     fn display_text(&self, pick: Pick) -> String {
         match pick {
             Some(value) => display_choice(self.def.target, &value.text(self.def)),
-            None if self.def.target == Target::Borderless => {
-                let choice = self.def.choices[usize::from(larp_gpu::borderless_now())];
-                display_choice(self.def.target, choice.text)
-            }
             None if let Some(value) = self.default_number() => {
-                format!("{} ({value})", larp_core::i18n::text("menu.value.default"))
+                let default_word = larp_core::i18n::text("menu.value.default");
+                let label = display_choice(self.def.target, &self.number(value));
+                format!("{default_word} ({label})")
             }
             None if let Some(ours) = self.def.target.layer_default() => {
                 let default_word = larp_core::i18n::text("menu.value.default");
-                let ours_label = match self.def.target {
-                    Target::Upscaler | Target::FrameGenerator => {
-                        larp_core::i18n::text("menu.default.dlss_or_fsr").to_owned()
-                    }
-                    _ => display_choice(self.def.target, ours),
-                };
+                let ours_label = display_choice(self.def.target, ours);
                 format!("{default_word} ({ours_label})")
             }
             None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
@@ -395,8 +406,7 @@ fn save_startup(file: &mut SettingsFile, setting: &startup::Setting, value: &str
     file.update(|document, _| document.set(setting.section, setting.key, value))
 }
 
-/// Returns the explicitly requested output resolution `(width, height)` from
-/// `settings.ini`, or `None` when left at default.
+/// Returns the output resolution `(width, height)` to apply at startup.
 pub fn requested_resolution() -> Option<(u32, u32)> {
     let guard = state();
     let s = guard.as_ref()?;
@@ -512,7 +522,7 @@ pub fn load() {
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
         let given = match o.running {
             Some(value) => format!("{} from {}", value.text(o.def), path.display()),
-            None => "the title's own, its saved setting".to_owned(),
+            None => o.text(None),
         };
         println!("resolution     the title's output size this run: {given}");
     }
@@ -944,20 +954,16 @@ fn thread() -> String {
 }
 #[cfg(test)]
 mod tests {
-    use larp_game::settings::{BLOCK_SIZE, SETTINGS, Target};
+    use larp_game::settings::{BLOCK_SIZE, SETTINGS, Setting, Target, When, size};
 
     use super::{
         Opt, Pick, Picked, SettingsFile, State, applying, get, menu, parse, put, state,
     };
 
 
-    /// The title's first [`applying`] of a block holding its own `taa`:
-    /// with `taa` at default the block keeps the title's value (nothing of
-    /// ours goes in); an explicit 0, 1 or 2 is written over it. Either way
-    /// the title's value is read first. The only test of this module that
-    /// sets [`super::STATE`].
+    /// The only test of this module that sets [`super::STATE`].
     #[test]
-    fn taa_at_default_leaves_the_titles_value_untouched() {
+    fn applying_uses_packaged_defaults_for_motion_blur_and_resolution() {
         let taa = SETTINGS
             .iter()
             .find(|s| s.key == "taa")
@@ -966,14 +972,13 @@ mod tests {
         assert_eq!(values, [0.0, 1.0, 2.0]);
         // Non-zero title value (`1` or `2` depending on profile).
         const TITLE: f64 = 2.0;
-        // With `taa` at `pick`: the block's `taa` after the apply, and the
-        // title's value as read.
-        let apply = |pick: Pick| {
+        // The value after applying settings, and the title's value as read.
+        let apply = |def: &'static Setting, pick: Pick, title_value| {
             *state() = Some(State {
-                file: SettingsFile::read(std::env::temp_dir().join("larp-settings-taa-test.ini")).unwrap(),
+                file: SettingsFile::read(std::env::temp_dir().join("larp-settings-block-test.ini")).unwrap(),
                 startup: None,
                 opts: vec![Opt {
-                    def: taa,
+                    def,
                     wanted: pick,
                     running: pick,
                     queued: None,
@@ -988,28 +993,72 @@ mod tests {
             let block = copy.as_mut_ptr().cast::<u8>();
             // SAFETY: our copy, BLOCK_SIZE bytes, on this thread only.
             let after = unsafe {
-                put(block, taa.target, TITLE);
+                put(block, def.target, title_value);
                 applying(block);
-                get(block, taa.target)
+                get(block, def.target)
             };
             let title = state().take().and_then(|s| s.opts[0].title);
             (after, title)
         };
-        assert_eq!(apply(None), (Some(TITLE), Some(TITLE)));
+        assert_eq!(apply(taa, None, TITLE), (Some(TITLE), Some(TITLE)));
         for (i, c) in taa.choices.iter().enumerate() {
-            assert_eq!(apply(Some(Picked::Choice(i))), (Some(c.value), Some(TITLE)), "taa {}", c.text);
+            assert_eq!(
+                apply(taa, Some(Picked::Choice(i)), TITLE),
+                (Some(c.value), Some(TITLE)),
+                "taa {}",
+                c.text
+            );
+        }
+        let blur = SETTINGS.iter().find(|setting| setting.key == "motion_blur").unwrap();
+        assert_eq!(apply(blur, parse(blur, "default").unwrap(), 1.0), (Some(0.0), Some(1.0)));
+        assert_eq!(apply(blur, parse(blur, "on").unwrap(), 0.0), (Some(1.0), Some(0.0)));
+
+        let resolution = SETTINGS.iter().find(|setting| setting.key == "resolution").unwrap();
+        let title_size = size(3840, 2160);
+        assert_eq!(
+            apply(resolution, None, title_size),
+            (Some(size(2560, 1440)), Some(title_size))
+        );
+        assert_eq!(
+            apply(resolution, parse(resolution, "1920x1080").unwrap(), title_size),
+            (Some(size(1920, 1080)), Some(title_size))
+        );
+    }
+
+    #[test]
+    fn graphics_defaults_match_the_presets_and_allow_overrides() {
+        for (key, preset, override_value) in [
+            ("borderless", "on", "off"),
+            ("resolution", "2560x1440", "1920x1080"),
+            ("upscaler", "fsr", "off"),
+            ("upscaler_mode", "balanced", "quality"),
+            ("upscaler_sharpening", "0.5", "off"),
+            ("frame_generation", "2x", "off"),
+            ("frame_generator", "xess", "fsr"),
+            ("antilag2", "on", "off"),
+        ] {
+            let def = SETTINGS.iter().find(|setting| setting.key == key).unwrap();
+            let mut opt = Opt { def, wanted: None, running: None, queued: None, title: None };
+            let expected = parse(def, preset).flatten().unwrap().value(def);
+            assert_eq!(opt.written(), Some(expected), "{key}");
+            assert_eq!(opt.text(None), format!("default ({preset})"), "{key}");
+            opt.running = parse(def, override_value).unwrap();
+            assert_ne!(opt.written(), Some(expected), "{key}");
+            opt.running = parse(def, "default").unwrap();
+            assert_eq!(opt.written(), Some(expected), "{key}");
         }
     }
 
     #[test]
-    fn gameplay_startup_switches_require_an_explicit_opt_in() {
-        use larp_game::settings::{Page, When};
-
-        for target in [Target::Kerosene, Target::UltimateEdition] {
-            let def = SETTINGS.iter().find(|s| s.target == target).unwrap();
-            assert_eq!(def.page, Page::Gameplay);
-            assert_eq!(def.target.layer_default(), Some("off"));
-
+    fn switch_defaults_and_saved_overrides() {
+        for (key, default, label, restart) in [
+            ("vignette", Some(0.0), "off", false),
+            ("motion_blur", Some(0.0), "off", false),
+            ("depth_of_field", Some(0.0), "off", true),
+            ("ultimate_edition", Some(1.0), "on", true),
+            ("kerosene", None, "off", true),
+        ] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
             let on = parse(def, "on").unwrap();
             let off = parse(def, "off").unwrap();
             let mut opt = Opt {
@@ -1019,8 +1068,9 @@ mod tests {
                 queued: None,
                 title: None,
             };
-            assert!(matches!(opt.when(true), When::Start(_)));
-            assert_eq!(opt.written(), None);
+            assert_eq!(matches!(opt.when(true), When::Start(_)), restart, "{key}");
+            assert_eq!(opt.written(), default, "{key}");
+            assert_eq!(opt.text(None), format!("default ({label})"), "{key}");
             opt.running = on;
             opt.wanted = off;
             assert_eq!(opt.written(), Some(1.0));

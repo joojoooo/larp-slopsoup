@@ -1,7 +1,6 @@
-//! AMD Radeon Anti-Lag 2 (the F10 menu's option, or `LARP_ANTILAG2=1`; off
-//! by default): asks the AMD driver (`amdxc64.dll`,
-//! `AmdExtD3DCreateInterface`) to pace each frame's game tick right before
-//! the title reads input.
+//! AMD Radeon Anti-Lag 2 is on by default in F10. It asks the AMD driver
+//! (`amdxc64.dll`, `AmdExtD3DCreateInterface`) to pace each frame's game tick
+//! right before the title reads input.
 //!
 //! Ported from `eikkapine/jaxe` snapshot `amd` `09023980`, via RedHex
 //! `9ef8e0d3`.
@@ -16,15 +15,13 @@
 //! no tick runs and the driver is not called: the last mode it was given
 //! stands until the next tick.
 //!
-//! - Off by default: nothing is looked for, loaded or called until the
-//!   option is asked for ([`set`], from the settings at start or from the
-//!   menu while the title runs). The ask reaches the driver at the next
-//!   game tick; turning it off gives the driver `MODE_OFF` at that tick,
+//! - The driver interface is loaded when the option is enabled ([`set`]).
+//!   The request reaches the driver at the next game tick. Turning it
+//!   off gives the driver `MODE_OFF` at that tick,
 //!   once, and then nothing more (the interface stays, unused).
 //! - Automatically off while frame generation runs (Anti-Lag 2 and
 //!   generated frames both pace the queue): the driver is told off once as
-//!   soon as [`crate::dlssfg`] or Streamline's DLSS-G generates, and on
-//!   again once it stops.
+//!   soon as frame generation starts, and on again once it stops.
 //! - A silent no-op, logged once, when the AMD driver extension is
 //!   unavailable: a card of another make (`amdxc64.dll` not loaded) or a
 //!   driver that does not export `AmdExtD3DCreateInterface`/refuses the
@@ -107,8 +104,7 @@ impl Drop for Api {
     }
 }
 
-/// What the layer's settings ask for: off until they give a value (the
-/// file, `LARP_ANTILAG2`, or the F10 menu, through `larp_hle::settings`).
+/// What the layer's settings ask for, through `larp_hle::settings`.
 static WANTED: AtomicBool = AtomicBool::new(false);
 /// The mode last given to the driver ([`MODE_ON`] or [`MODE_OFF`]),
 /// [`NONE`] before the first tick that gave one.
@@ -165,11 +161,9 @@ fn wanted() -> bool {
     WANTED.load(Relaxed)
 }
 
-/// Whether frames are being generated: the same condition `crate::dlssfg`
-/// takes its generation gate by, so Anti-Lag yields exactly while a
-/// generated frame is pacing the queue (`generated_each() != 0`).
+/// Whether frame generation is pacing the queue.
 fn fg_enabled() -> bool {
-    crate::dlssfg::generated_each() != 0
+    crate::dlssfg::generated_each() != 0 || crate::xefg::shown_per_frame() > 1
 }
 
 /// The driver's interface, or why there is none; looked for at the first

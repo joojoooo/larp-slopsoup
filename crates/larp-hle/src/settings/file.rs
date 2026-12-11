@@ -74,14 +74,13 @@ fn localize_start_reason(why: &str) -> &str {
     larp_core::i18n::text(key)
 }
 
-/// The file as it is written when there is none: every option at its
-/// default, which leaves the title's own values.
+/// A fresh settings file with every option set to its default.
 pub(super) fn default_text() -> String {
     let mut out = String::from(
         "; The compatibility layer's settings for this title: the title's graphics settings, which the
 ; console build has no menu for, and the layer's own options.
 ;
-; `default` uses the title's value for its options and the layer's value for its own options.
+; `default` uses Larp's default for the option. F10 shows the effective value.
 ; The F10 menu writes changes here. Start Larp again to apply changes marked Restart.
 ; Unknown keys and values are reported in the log.
 ",

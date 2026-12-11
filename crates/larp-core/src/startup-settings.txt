@@ -63,7 +63,7 @@ Audio|dsp_gain|float,0,4|Audio output gain|Multiplies DSP output before playback
 Audio|voice_log|int,0,2147483647|Voice log interval (ms)|Logs active audio voices at this interval. 0 disables the report.
 Audio|xma_dump|path|XMA dump folder|Writes XMA packets and decoder contexts to this folder in a diagnostics build.
 
-Performance|preload_threads|threads|Pipeline preload workers|Enter low, medium, high, max or 1 to 32. Default is high, up to 24 logical processors.
+Performance|preload_threads|threads|Pipeline preload workers|Enter low, medium, high, max or 1 to 32. Default is max, with one worker per available logical processor and a range of 2 to 32.
 Performance|pipeline_wait_ms|int,0,60000|Pipeline wait budget (ms)|Allows a per-frame stall up to this limit for a newly requested graphics pipeline.
 Performance|pipeline_commit_brake|switch|Pipeline memory brake|Pauses background compile jobs when estimated Windows commit headroom is low.
 Performance|keep_drawn_pipelines|switch|Keep drawn pipelines|Retains pipelines requested by previous draws while Windows commit headroom permits.
