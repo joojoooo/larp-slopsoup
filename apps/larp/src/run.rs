@@ -227,7 +227,7 @@ pub fn run(
     larp_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
-    if larp_hle::settings::trainer_requested(Target::WorldSmith) {
+    if larp_hle::settings::enabled_at_start(Target::WorldSmith) {
         let started = if build.is_some() {
             crate::mods::start_worldsmith()
         } else {
@@ -238,7 +238,7 @@ pub fn run(
             eprintln!("WorldSmith     {error:#}");
         }
     }
-    if larp_hle::settings::trainer_requested(Target::Kerosene) {
+    if larp_hle::settings::enabled_at_start(Target::Kerosene) {
         let started = if build.is_some() {
             crate::mods::start_kerosene(image.base())
         } else {

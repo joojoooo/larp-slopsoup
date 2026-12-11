@@ -1,11 +1,14 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
-//! needs the store service (catalog, consumables, purchase and update
+//! local and active (a full, owned game); the optional Ultimate Edition
+//! Upgrade licence follows the startup setting. Anything that needs
+//! the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
+
+use larp_game::settings::Target;
 
 use super::xasync::{self, AsyncBlock, E_ILLEGAL_METHOD_CALL};
 use super::xgameruntime::{
@@ -89,7 +92,7 @@ extern "system" fn associated_products_async(
     offline(block, "associated products")
 }
 
-/// The user owns no add-ons: an empty query.
+/// Offline entitled-products queries return an empty result.
 extern "system" fn entitled_products_async(
     _: This,
     _: Handle,
@@ -141,18 +144,29 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// The user owns no durables: their licences are not valid.
+const ULTIMATE_EDITION_ID: &str = "9PN4LLBR8RCH";
+
+fn owns_durable(store_id: Option<&str>, ultimate_edition: bool) -> bool {
+    ultimate_edition && store_id.is_some_and(|id| id.eq_ignore_ascii_case(ULTIMATE_EDITION_ID))
+}
+
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
     store_id: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        store_id = text(store_id).unwrap_or_default(),
-        "store: durable not owned"
+    let id = text(store_id);
+    let owned = owns_durable(
+        id.as_deref(),
+        crate::settings::enabled_at_start(Target::UltimateEdition),
     );
-    license_for(false, block)
+    tracing::debug!(
+        store_id = id.as_deref().unwrap_or_default(),
+        owned,
+        "store: durable license query"
+    );
+    license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -410,3 +424,19 @@ static VTABLE: Methods<76> = Methods([
     missing::<74> as *const (),              // 0x250
     product_page_ui_async as *const (),      // 0x258
 ]);
+
+#[cfg(test)]
+mod tests {
+    use super::{ULTIMATE_EDITION_ID, owns_durable};
+
+    #[test]
+    fn only_ultimate_edition_is_licensed_when_enabled() {
+        assert!(!owns_durable(Some(ULTIMATE_EDITION_ID), false));
+        assert!(owns_durable(Some(ULTIMATE_EDITION_ID), true));
+        assert!(owns_durable(Some("9pn4llbr8rch"), true));
+        assert!(!owns_durable(Some("9PLVSSH8849X"), true));
+        assert!(!owns_durable(Some("9PN4LLBR8RC"), true));
+        assert!(!owns_durable(Some(""), true));
+        assert!(!owns_durable(None, true));
+    }
+}

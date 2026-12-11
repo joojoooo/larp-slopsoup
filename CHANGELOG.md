@@ -5,6 +5,22 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### 2026-12-11 Ultimate Edition setting
+
+- Add **F10 → Gameplay → Ultimate Edition** for offline play with the Ultimate Edition Upgrade.
+  The switch defaults to Off and takes effect on the next launch. It controls only the upgrade's
+  durable licence and keeps the existing story save paths. Existing saves can be loaded after
+  restarting. How individual bonuses appear on a late-game save still needs in-game verification.
+  [LarpCity gameplay report](https://github.com/larpcity/larp/discussions/1370)
+- Adapt the restart-only menu design from Mythical Larp `09da18b1052615da370e0219a46ff8588349090a`
+  and its offline durable query from `8c32f20bd4a92812294d56d38ffe042bfc920757`.
+  Jaxe `2b12920cca10b77292a1c30baa9a7e69457bdb83` enables two add-ons by default, while
+  Gimzzy `489c750e1497844fa950f1bd60bf5502d5ef03f9` defaults to an empty environment allowlist.
+  This port uses the existing per-title setting and a single Store ID.
+  [Mythical Larp](https://radicle.network/nodes/oak.radicle.garden/rad:z2tadPKSM3uTodtWFW6Fxwco7aksS)
+  [Jaxe source](https://git.gtahub.st/MrEikka/jaxe/commit/2b12920cca10b77292a1c30baa9a7e69457bdb83)
+  [Gimzzy source](https://git.gtahub.st/gimzzy/GimzzyLarp/commit/489c750e1497844fa950f1bd60bf5502d5ef03f9)
+
 ### 2026-12-11 Story weather and streaming follow-up
 
 - Add **F10 → Gameplay → Weather fix** for game build 1.0.2.1. It defaults to Off and

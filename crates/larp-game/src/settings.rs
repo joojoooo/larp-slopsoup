@@ -49,6 +49,8 @@ pub enum Target {
     Vignette,
     /// Experimental recovery for stuck title weather, enabled at launch.
     WeatherFix,
+    /// Offline XStore licence for the Ultimate Edition Upgrade.
+    UltimateEdition,
     /// The window as a borderless one over its monitor (`larp_gpu::host::ask_borderless`):
     /// 0 off, 1 on.
     Borderless,
@@ -114,7 +116,7 @@ impl Target {
             Target::FirstPersonFov => Some("title"),
             Target::FirstPersonVehicleFov => Some("same as 1P FOV"),
             Target::Hdr => Some("off"),
-            Target::WorldSmith | Target::Kerosene | Target::WeatherFix => Some("off"),
+            Target::WorldSmith | Target::Kerosene | Target::WeatherFix | Target::UltimateEdition => Some("off"),
             Target::LegacyMul => Some("exact"),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),
@@ -135,6 +137,7 @@ impl Target {
             | Target::DepthOfField
             | Target::Vignette
             | Target::WeatherFix
+            | Target::UltimateEdition
             | Target::Borderless
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -570,6 +573,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Start("the weather hook is installed before the title starts"),
         env: Some("LARP_WEATHER_VERIFIED"),
+    },
+    Setting {
+        key: "ultimate_edition",
+        page: Page::Gameplay,
+        label: "Ultimate Edition",
+        about: "Enable the Ultimate Edition Upgrade you own for offline play. Restart Larp to apply this setting.",
+        target: Target::UltimateEdition,
+        choices: SWITCH,
+        when: When::Start("the title checks add-on licences at startup"),
+        env: None,
     },
     Setting {
         key: "worldsmith",
