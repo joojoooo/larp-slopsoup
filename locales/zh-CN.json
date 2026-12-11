@@ -256,6 +256,8 @@
         "setting.texture_detail.label": "纹理细节",
         "setting.vignette.about": "使画面四角和边缘变暗。在游戏 1.0.2.1 版本中立即生效。",
         "setting.vignette.label": "暗角",
+        "setting.weather_fix.about": "实验性：修复游戏中卡住的天气：已过期的天气保持、脚本遗留的天气锁定，以及已到达剧情章节对应的季节。天气仍会按游戏自身的日程缓慢变化。仅限游戏版本 1.0.2.1。",
+        "setting.weather_fix.label": "天气修复",
         "setting.texture_quality.about": "纹理品质，未发现读取方。",
         "setting.texture_quality.label": "纹理品质",
         "setting.texture_streaming_quality.about": "纹理流式加载品质。",

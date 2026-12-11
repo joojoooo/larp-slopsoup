@@ -253,6 +253,8 @@
         "setting.texture_detail.label": "Doku ayrıntısı",
         "setting.vignette.about": "Görüntünün köşelerini ve kenarlarını karartır. Oyunun 1.0.2.1 sürümünde hemen uygulanır.",
         "setting.vignette.label": "Vinyet",
+        "setting.weather_fix.about": "Deneysel: oyunun takılı kalan hava durumunu düzeltir: süresi dolmuş hava beklemeleri, betiklerin geride bıraktığı hava kilitleri ve ulaşılan hikâye bölümünün mevsimi. Hava yine yavaş, oyunun kendi takvimine göre değişir. Yalnızca oyun sürümü 1.0.2.1.",
+        "setting.weather_fix.label": "Hava durumu düzeltmesi",
         "setting.texture_quality.about": "Doku kalitesi; okuyucu bulunamadı.",
         "setting.texture_quality.label": "Doku kalitesi",
         "setting.texture_streaming_quality.about": "Doku akışı kalitesi.",

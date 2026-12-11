@@ -199,6 +199,8 @@ pub fn run(
     crate::hooks::first_person(&hash, image.base());
     // SAFETY: this is the mapped title image, and its code is not running yet.
     unsafe { larp_hle::vignette::install(&hash, image.base()) };
+    // SAFETY: the mapped title image is readable and its code is still idle.
+    unsafe { larp_hle::weather::install(&hash, image.base(), image.info().size_of_image as usize) };
     if build.is_some() {
         // SAFETY: the identified Xbox Series master image is not executing yet.
         unsafe { larp_hle::mapmouse::install(image.base()) };

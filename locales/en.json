@@ -253,6 +253,8 @@
         "setting.texture_detail.label": "Texture detail",
         "setting.vignette.about": "Darkens the corners and edges of the picture. Applies immediately on game build 1.0.2.1.",
         "setting.vignette.label": "Vignette",
+        "setting.weather_fix.about": "Experimental: puts right the title's stuck weather: expired weather holds, weather locks that scripts leave behind, and the season of the story chapter reached. Weather still changes slowly, by the title's own schedule. Game build 1.0.2.1 only.",
+        "setting.weather_fix.label": "Weather fix",
         "setting.texture_quality.about": "Texture quality; no reader of it was found.",
         "setting.texture_quality.label": "Texture quality",
         "setting.texture_streaming_quality.about": "Quality of texture streaming.",

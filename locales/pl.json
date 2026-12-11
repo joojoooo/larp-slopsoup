@@ -252,6 +252,8 @@
         "setting.texture_detail.label": "Szczegóły tekstur",
         "setting.vignette.about": "Przyciemnia rogi i krawędzie obrazu. Zmiana działa od razu w wersji gry 1.0.2.1.",
         "setting.vignette.label": "Winietowanie",
+        "setting.weather_fix.about": "Eksperymentalne: naprawia zablokowaną pogodę w grze: wygasłe wstrzymania pogody, blokady pogody pozostawione przez skrypty oraz porę roku osiągniętego rozdziału fabuły. Pogoda nadal zmienia się powoli, według harmonogramu gry. Tylko wersja gry 1.0.2.1.",
+        "setting.weather_fix.label": "Poprawka pogody",
         "setting.texture_quality.about": "Jakość tekstur; brak znalezionego czytelnika.",
         "setting.texture_quality.label": "Jakość tekstur",
         "setting.texture_streaming_quality.about": "Jakość strumieniowania tekstur.",

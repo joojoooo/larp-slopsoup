@@ -38,6 +38,7 @@ pub mod rainrange;
 pub mod runtime;
 pub mod settings;
 pub mod vignette;
+pub mod weather;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};

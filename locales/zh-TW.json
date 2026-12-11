@@ -255,6 +255,8 @@
         "setting.texture_detail.label": "紋理細節",
         "setting.vignette.about": "使畫面四角和邊緣變暗。在遊戲 1.0.2.1 版本中立即生效。",
         "setting.vignette.label": "暗角",
+        "setting.weather_fix.about": "實驗性：修正遊戲中卡住的天氣：已過期的天氣保持、腳本遺留的天氣鎖定，以及已到達劇情章節對應的季節。天氣仍會依遊戲本身的排程緩慢變化。僅限遊戲版本 1.0.2.1。",
+        "setting.weather_fix.label": "天氣修正",
         "setting.texture_quality.about": "紋理品質，未發現讀取方。",
         "setting.texture_quality.label": "紋理品質",
         "setting.texture_streaming_quality.about": "紋理串流載入品質。",

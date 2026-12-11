@@ -256,6 +256,8 @@
         "setting.texture_detail.label": "Détail des textures",
         "setting.vignette.about": "Assombrit les coins et les bords de l’image. S’applique immédiatement avec la version 1.0.2.1 du jeu.",
         "setting.vignette.label": "Vignettage",
+        "setting.weather_fix.about": "Expérimental : corrige la météo bloquée du jeu : maintiens de météo expirés, verrous de météo laissés par les scripts et saison du chapitre de l'histoire atteint. La météo change toujours lentement, selon le calendrier du jeu. Version 1.0.2.1 du jeu uniquement.",
+        "setting.weather_fix.label": "Correctif météo",
         "setting.texture_quality.about": "Qualité des textures ; aucun lecteur trouvé.",
         "setting.texture_quality.label": "Qualité textures",
         "setting.texture_streaming_quality.about": "Qualité du streaming de textures.",

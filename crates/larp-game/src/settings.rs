@@ -47,6 +47,8 @@ pub enum Target {
     DepthOfField,
     /// The title's vignette and screen gradient: 0 off, 1 on.
     Vignette,
+    /// Experimental recovery for stuck title weather, enabled at launch.
+    WeatherFix,
     /// The window as a borderless one over its monitor (`larp_gpu::host::ask_borderless`):
     /// 0 off, 1 on.
     Borderless,
@@ -112,7 +114,7 @@ impl Target {
             Target::FirstPersonFov => Some("title"),
             Target::FirstPersonVehicleFov => Some("same as 1P FOV"),
             Target::Hdr => Some("off"),
-            Target::WorldSmith | Target::Kerosene => Some("off"),
+            Target::WorldSmith | Target::Kerosene | Target::WeatherFix => Some("off"),
             Target::LegacyMul => Some("exact"),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),
@@ -132,6 +134,7 @@ impl Target {
             | Target::Exposure
             | Target::DepthOfField
             | Target::Vignette
+            | Target::WeatherFix
             | Target::Borderless
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -557,6 +560,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Start("the swap chain's color space is chosen once, at start"),
         env: Some("LARP_HDR"),
+    },
+    Setting {
+        key: "weather_fix",
+        page: Page::Gameplay,
+        label: "Weather fix",
+        about: "Experimental fix for expired weather holds and weather locks left by scripts. Seasons follow story progress. Game build 1.0.2.1 only.",
+        target: Target::WeatherFix,
+        choices: SWITCH,
+        when: When::Start("the weather hook is installed before the title starts"),
+        env: Some("LARP_WEATHER_VERIFIED"),
     },
     Setting {
         key: "worldsmith",

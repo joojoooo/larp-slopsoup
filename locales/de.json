@@ -256,6 +256,8 @@
         "setting.texture_detail.label": "Texturdetail",
         "setting.vignette.about": "Dunkelt die Ecken und Ränder des Bildes ab. Wirkt sofort in Spielversion 1.0.2.1.",
         "setting.vignette.label": "Vignette",
+        "setting.weather_fix.about": "Experimentell: behebt das festhängende Wetter des Spiels: abgelaufene Wetter-Haltezeiten, von Skripten zurückgelassene Wettersperren und die Jahreszeit des erreichten Story-Kapitels. Das Wetter wechselt weiterhin langsam, nach dem Zeitplan des Spiels. Nur Spielversion 1.0.2.1.",
+        "setting.weather_fix.label": "Wetter-Korrektur",
         "setting.texture_quality.about": "Texturqualität; kein Leser gefunden.",
         "setting.texture_quality.label": "Texturqualität",
         "setting.texture_streaming_quality.about": "Qualität des Textur-Streamings.",
