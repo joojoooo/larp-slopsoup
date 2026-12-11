@@ -82,7 +82,14 @@ fn cap_from(value: Option<&str>) -> Option<Duration> {
 }
 
 fn capped_interval(asked: Duration, cap: Option<Duration>) -> Duration {
-    cap.map_or(asked, |cap| asked.max(cap))
+    // At its fastest the title still asks for a 60 Hz clock. Honor an explicit
+    // faster launcher cap there and keep slower intervals the title requests.
+    const SIXTIETH_TO_NEAREST_NANOSECOND: Duration = Duration::from_nanos(16_666_667);
+    match cap {
+        Some(cap) if asked <= SIXTIETH && cap < SIXTIETH_TO_NEAREST_NANOSECOND => cap,
+        Some(cap) => asked.max(cap),
+        None => asked,
+    }
 }
 
 #[cfg(test)]
@@ -95,6 +102,16 @@ mod tests {
             assert_eq!(capped_interval(SIXTIETH, cap_from(Some(rate))), Duration::from_nanos(expected_ns));
         }
         assert_eq!(capped_interval(SIXTIETH, cap_from(Some("60"))), SIXTIETH);
+    }
+
+    #[test]
+    fn faster_launcher_caps_replace_the_titles_sixty_hz_interval() {
+        let cap = cap_from(Some("120"));
+        let faster = Duration::from_nanos(8_333_333);
+        assert_eq!(capped_interval(SIXTIETH, cap), faster);
+        assert_eq!(capped_interval(Duration::from_micros(16_666), cap), faster);
+        let slower = Duration::from_micros(33_333);
+        assert_eq!(capped_interval(slower, cap), slower);
     }
 
     #[test]
