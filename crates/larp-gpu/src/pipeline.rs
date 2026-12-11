@@ -165,9 +165,9 @@ impl Shader {
                     done = Ok(t);
                     without = true;
                 }
-                // `LARP_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as
+                // `shader_save=<dir>`: each shader as the title gave it (`.cdxil`) and as
                 // translated (`.dxil`), by the hash crash reports name it with
-                if let Some(dir) = std::env::var_os("LARP_SHADER_SAVE") {
+                if let Some(dir) = larp_core::startup::read_os("shader_save") {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
                     let stem = format!("{}.{}", self.hash, self.stage);
@@ -641,7 +641,7 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
             } else {
                 tracing::warn!(
                     hash,
-                    "LARP_SKIP_PIPELINES: expects 16-digit shader hashes, this one is ignored"
+                    "skip_pipelines: expects 16-digit shader hashes, this one is ignored"
                 );
                 None
             }
@@ -652,7 +652,7 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
 fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     let hashes = HASHES.get_or_init(|| {
-        let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
+        let value = larp_core::startup::read("skip_pipelines").unwrap_or_default();
         parse_skip_hashes(&value)
     });
     if hashes.is_empty() {

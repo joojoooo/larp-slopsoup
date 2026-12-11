@@ -1,7 +1,7 @@
 //! AMD's FidelityFX runtime on the host: the loader
 //! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
-//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
+//! from the folder `fsr_path` names. FSR upscaling ([`crate::dlss`])
 //! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
@@ -53,7 +53,7 @@ pub const STATE_COMPUTE_READ: u32 = 1 << 2;
 pub const STATE_PIXEL_COMPUTE_READ: u32 = (1 << 3) | (1 << 2);
 
 /// `ffxOverrideVersion`: forces a specific FidelityFX provider version ID
-/// (e.g. forcing FSR 3.1.x on RDNA 4 via `LARP_FSR_VERSION=3`).
+/// (e.g. forcing FSR 3.1.x on RDNA 4 via `fsr_version=3`).
 #[repr(C)]
 pub struct OverrideVersion {
     pub header: Header,
@@ -326,7 +326,7 @@ pub fn provider(context: &mut Context) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(q.name.cast()) }.to_string_lossy().into_owned())
 }
 
-/// Loads the runtime from `LARP_FSR_PATH` once the host device is made.
+/// Loads the runtime from `fsr_path` once the host device is made.
 /// Ok: the line to print, with the versions offered on this device; Err:
 /// why FSR is not there. Calling again returns the first answer.
 pub fn prepare() -> Result<String, String> {
@@ -337,17 +337,14 @@ pub fn prepare() -> Result<String, String> {
 fn load() -> Result<String, String> {
     use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     crate::host::host().ok_or("no host D3D12 device")?;
-    let folder = std::env::var("LARP_FSR_PATH")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-        .ok_or("LARP_FSR_PATH unset (the folder of amd_fidelityfx_loader_dx12.dll)")?;
-    let path = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
-    let w = wide(&path);
+    let folder = larp_core::config::sdk_folder("fsr_path", "fsr").map_err(|error| error.to_string())?;
+    let path = folder.join("amd_fidelityfx_loader_dx12.dll");
+    let w = wide(&path.to_string_lossy());
     // SAFETY: a terminated path. The altered search finds the effect
     // libraries the loader loads from its own folder.
     let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
     if module.is_null() {
-        return Err(format!("no FidelityFX loader at {path}"));
+        return Err(format!("no FidelityFX loader at {}", path.display()));
     }
     let module = module as usize;
     let (create, destroy, configure, query, dispatch) = (
@@ -374,5 +371,5 @@ fn load() -> Result<String, String> {
     };
     let upscaler = names(CREATE_UPSCALE);
     let framegeneration = names(CREATE_FRAMEGENERATION);
-    Ok(format!("FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"))
+    Ok(format!("FidelityFX loader {}; upscaler versions {upscaler}; frame generation versions {framegeneration}", path.display()))
 }

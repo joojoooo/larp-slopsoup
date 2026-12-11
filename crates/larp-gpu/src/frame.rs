@@ -10,8 +10,8 @@
 //! the clock to presentation if a title paces by them.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -34,6 +34,11 @@ struct Clock {
 
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
 static FRAME: AtomicU64 = AtomicU64::new(0);
+static FRAME_CAP: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_cap(rate: Option<u32>) {
+    FRAME_CAP.store(rate.unwrap_or(0), Ordering::Relaxed);
+}
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -54,8 +59,8 @@ pub(crate) extern "system" fn set_interval(
         us => Duration::from_micros(u64::from(us)),
     };
     // The title rounds its interval to a whole fraction of the display rate.
-    // A launcher cap of 40 FPS can otherwise become 60 FPS on a 60 Hz display.
-    let interval = capped_interval(asked, launcher_cap());
+    // A cap of 40 FPS can otherwise become 60 FPS on a 60 Hz display.
+    let interval = capped_interval(asked, cap_for(FRAME_CAP.load(Ordering::Relaxed)));
     tracing::info!(?asked, ?interval, "frame interval: asked by the title");
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
@@ -71,19 +76,18 @@ pub(crate) extern "system" fn set_interval(
     S_OK
 }
 
-fn launcher_cap() -> Option<Duration> {
-    static CAP: OnceLock<Option<Duration>> = OnceLock::new();
-    *CAP.get_or_init(|| cap_from(std::env::var("LARP_FRAME_RATE").ok().as_deref()))
+#[cfg(test)]
+fn cap_from(value: Option<&str>) -> Option<Duration> {
+    cap_for(value?.trim().parse().ok()?)
 }
 
-fn cap_from(value: Option<&str>) -> Option<Duration> {
-    let rate = value?.trim().parse::<u32>().ok().filter(|r| (1..=1000).contains(r))?;
-    Some(Duration::from_secs_f64(1.0 / f64::from(rate)))
+fn cap_for(rate: u32) -> Option<Duration> {
+    (1..=1000).contains(&rate).then(|| Duration::from_secs_f64(1.0 / f64::from(rate)))
 }
 
 fn capped_interval(asked: Duration, cap: Option<Duration>) -> Duration {
     // At its fastest the title still asks for a 60 Hz clock. Honor an explicit
-    // faster launcher cap there and keep slower intervals the title requests.
+    // faster cap there and keep slower intervals the title requests.
     const SIXTIETH_TO_NEAREST_NANOSECOND: Duration = Duration::from_nanos(16_666_667);
     match cap {
         Some(cap) if asked <= SIXTIETH && cap < SIXTIETH_TO_NEAREST_NANOSECOND => cap,

@@ -9,7 +9,7 @@
 //! better ones, and a host has kinds: cores with a larger shared cache, or
 //! cores of a faster class.
 //!
-//! `LARP_CORES` says what is done:
+//! `cores` says what is done:
 //! - `fast`, the default: the threads that run the title are bound to the
 //!   host's better cores ([`better`]), with the layer's threads that do a
 //!   frame's work beside them, and the title's masks are not passed on: the
@@ -181,7 +181,7 @@ fn classed_cores() -> Result<Vec<(u8, u64)>, NoCores> {
 /// The processors under the largest L3 cache(s), restricted to the fastest core class.
 ///
 /// On symmetric multi-CCD CPUs the equally sized L3 domains are unioned (the
-/// cores are all alike), unless `one_domain` (`LARP_CORES=ccd`): then the
+/// cores are all alike), unless `one_domain` (`cores=ccd`): then the
 /// lowest-numbered domain is picked when it can provide all console
 /// processors; otherwise the union is kept.
 fn largest_cache_mask(caches: &[(u64, u64)], fast: u64, one_domain: bool) -> u64 {
@@ -215,7 +215,7 @@ fn largest_cache_mask(caches: &[(u64, u64)], fast: u64, one_domain: bool) -> u64
 
 /// The host's better cores, as a mask of their processors: of its cores of
 /// the fastest class, those under the largest third-level cache where cache
-/// sizes differ (or, with `LARP_CORES=ccd`, one sufficiently large domain
+/// sizes differ (or, with `cores=ccd`, one sufficiently large domain
 /// when equal-sized L3 caches span multiple CCDs); otherwise all of that class. `None` where the host
 /// does not describe its cores or has several processor groups.
 fn better() -> Option<u64> {
@@ -237,7 +237,7 @@ fn better() -> Option<u64> {
     Some(if under & fast != 0 { under & fast } else { fast })
 }
 
-/// What `LARP_CORES` asks for (the module's text).
+/// What `cores` asks for (the module's text).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     Fast,
@@ -251,18 +251,18 @@ enum Mode {
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = parse_mode(std::env::var_os("LARP_CORES").as_deref());
+        let mode = parse_mode(larp_core::startup::read_os("cores").as_deref());
         if mode == Mode::Free {
-            tracing::info!("thread placement: LARP_CORES=free; nothing is bound");
+            tracing::info!("thread placement: cores=free; nothing is bound");
         }
         mode
     })
 }
 
-/// `LARP_CORES` (`fast`, `ccd`, `title` or `free`), as [`larp_core::switch::word`]
+/// `cores` (`fast`, `ccd`, `title` or `free`), as [`larp_core::switch::word`]
 /// reads it: anything else is [`Mode::Fast`].
 fn parse_mode(value: Option<&std::ffi::OsStr>) -> Mode {
-    match larp_core::switch::word_in("LARP_CORES", value, &["fast", "ccd", "title", "free"]) {
+    match larp_core::switch::word_in("cores", value, &["fast", "ccd", "title", "free"]) {
         Some("ccd") => Mode::Ccd,
         Some("title") => Mode::Title,
         Some("free") => Mode::Free,
@@ -546,13 +546,13 @@ const PRIORITY_HIGHEST: i32 = 2;
 static RAISED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// Whether threads are raised ([`recording_priority`], [`raise_frame_thread`]):
-/// unless `LARP_RECORD_PRIORITY=off`.
+/// unless `record_priority=off`.
 fn recording_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !matches!(std::env::var("LARP_RECORD_PRIORITY").as_deref().map(str::trim), Ok("off" | "0"));
+        let on = !matches!(larp_core::startup::read("record_priority").as_deref().map(str::trim), Ok("off" | "0"));
         if !on {
-            tracing::info!("recording and frame threads: LARP_RECORD_PRIORITY=off; their priority is as made");
+            tracing::info!("recording and frame threads: record_priority=off; their priority is as made");
         }
         on
     })
@@ -565,7 +565,7 @@ fn recording_on() -> bool {
 /// and the next frame's task workers, started while a frame's render phases
 /// are recorded, took the cores from the recording threads, which wait on
 /// the render thread's chain (kernel traces: a quarter of the recording
-/// threads' time runnable without a processor). `LARP_RECORD_PRIORITY=off`
+/// threads' time runnable without a processor). `record_priority=off`
 /// leaves them as the title has them.
 fn recording_priority(thread: *mut c_void, mask: u64) {
     if !recording_on() || mask == 0 || mask & !RECORDING_PROCESSORS != 0 {
@@ -581,7 +581,7 @@ fn recording_priority(thread: *mut c_void, mask: u64) {
     if RAISED[0].fetch_add(1, Relaxed) == 0 {
         tracing::info!(
             "recording threads: raised to the task workers' priority (highest) as the title places each on its \
-             recording processors (LARP_RECORD_PRIORITY=off leaves them)"
+             recording processors (record_priority=off leaves them)"
         );
     }
 }

@@ -1,5 +1,5 @@
 //! NVIDIA DLSS or AMD FSR in place of the title's FidelityFX upscaler
-//! (on by default; `LARP_UPSCALER=off` leaves the title as it is).
+//! (on by default; `upscaler=off` leaves the title as it is).
 //!
 //! The title calls FidelityFX through four imports of
 //! `amd_fidelityfx_loader_xbox.dll`; `apps/larp` puts [`create_context`],
@@ -53,10 +53,10 @@ use crate::object::This;
 
 /// The title's upscaler is answered by DLSS or FSR where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
-/// `LARP_UPSCALER=off` (or `0`, its number) leaves the title's own, unhooked.
+/// `upscaler=off` (or `0`, its number) leaves the title's own, unhooked.
 pub fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| wanted_for(std::env::var("LARP_UPSCALER").ok().as_deref()))
+    *ON.get_or_init(|| wanted_for(larp_core::startup::read("upscaler").ok().as_deref()))
 }
 
 /// [`wanted`] for the variable's value: every value but `off` or `0`, the
@@ -627,7 +627,7 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
     }
 }
 
-/// NGX's own log lines (`LARP_DLSS_LOG=1`).
+/// NGX's own log lines (`dlss_log=1`).
 unsafe extern "C" fn ngx_log(message: *const u8, _level: u32, _feature: i32) {
     if message.is_null() {
         return;
@@ -660,9 +660,9 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
     None
 }
 
-/// The preset asked (`LARP_DLSS_PRESET`: a letter or the number), else M.
+/// The preset asked (`dlss_preset`: a letter or the number), else M.
 fn preset() -> u32 {
-    match std::env::var("LARP_DLSS_PRESET") {
+    match larp_core::startup::read("dlss_preset") {
         Ok(v) => {
             let v = v.trim();
             match v.parse::<u32>() {
@@ -720,12 +720,13 @@ pub fn prepare() -> Result<String, String> {
         )
     };
     // The model's folder, searched after the program's own.
-    let model = std::env::var("LARP_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
+    let model = larp_core::config::sdk_folder("dlss_path", "dlss").ok()
+        .map(|path| path.to_string_lossy().into_owned());
     // Kept for the run: NGX may look in the folder after init returns.
     let paths: &'static [*const u16] = Box::leak(
         model.as_deref().map(|p| Box::leak(wide(p).into_boxed_slice()).as_ptr()).into_iter().collect(),
     );
-    let log = std::env::var_os("LARP_DLSS_LOG").is_some_and(|v| v == "1");
+    let log = larp_core::startup::read_os("dlss_log").is_some_and(|v| v == "1");
     let info: &'static CommonInfo = Box::leak(Box::new(CommonInfo {
         paths: if paths.is_empty() { std::ptr::null() } else { paths.as_ptr() },
         path_count: paths.len() as u32,
@@ -774,11 +775,11 @@ pub fn prepare() -> Result<String, String> {
         return Err(format!(
             "DLSS is not available (SuperSampling.Available {available:?}, FeatureInitResult {init_result:?}; \
              model folder {})",
-            model.as_deref().unwrap_or("none: LARP_DLSS_PATH unset")
+            model.as_deref().unwrap_or("none configured or installed")
         ));
     }
     let preset = preset();
-    let negate_jitter = parse_negate_jitter(std::env::var("LARP_DLSS_JITTER").ok().as_deref());
+    let negate_jitter = parse_negate_jitter(larp_core::startup::read("dlss_jitter").ok().as_deref());
     let _ = NGX.set(Ngx {
         capability: get_capability,
         allocate,
@@ -795,14 +796,14 @@ pub fn prepare() -> Result<String, String> {
         model.as_deref().unwrap_or("none (the program's own)"),
         preset_name(preset),
         layout.name,
-        if negate_jitter { ", jitter negated (LARP_DLSS_JITTER=negate)" } else { "" }
+        if negate_jitter { ", jitter negated (dlss_jitter=negate)" } else { "" }
     ))
 }
 
-/// `LARP_DLSS_JITTER=negate`, as [`larp_core::switch::word`] reads it.
+/// `dlss_jitter=negate`, as [`larp_core::switch::word`] reads it.
 fn parse_negate_jitter(value: Option<&str>) -> bool {
     let value = value.map(std::ffi::OsStr::new);
-    larp_core::switch::word_in("LARP_DLSS_JITTER", value, &["negate"]).is_some()
+    larp_core::switch::word_in("dlss_jitter", value, &["negate"]).is_some()
 }
 /// The title's mode pick went through the detour: `picked` is what the
 /// title's function gave, `answered` what the title is told.
@@ -1606,7 +1607,7 @@ pub(crate) fn report(frames: f64) {
     let pre = pre.map_or("none".to_owned(), |(p, bad)| format!("{}..{}, {bad} not finite", p[0], p[1]));
     let fsr = crate::fsr::report(frames);
     tracing::debug!(
-        "  upscaler (LARP_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
+        "  upscaler (upscaler) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
          with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; queries {:.2} \
          phase counts, {:.2} jitters, {:.2} memory, {:.2} other; jitter passed {jitter}; pre-exposure passed {pre}; \
          last render {}x{}, output {}x{}; since the start {} DLSS features made, {} released, {} mode picks answered \

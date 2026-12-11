@@ -13,7 +13,7 @@
 //!
 //! Windows grows a page file with a larger maximum, or a system-managed one,
 //! on demand instead of failing an allocation, so that growth counts as
-//! left (`LARP_COMMIT_GROWTH=0`: today's limit only). Without it caches were
+//! left (`commit_growth=0`: today's limit only). Without it caches were
 //! let go of while there was room, and remade: a stall every few seconds.
 
 use std::sync::{Mutex, OnceLock};
@@ -46,11 +46,11 @@ pub(crate) fn commit_left() -> Option<u64> {
     Some(m.ullAvailPageFile.saturating_add(grow))
 }
 
-/// Whether page-file growth counts as commit left (`LARP_COMMIT_GROWTH`;
+/// Whether page-file growth counts as commit left (`commit_growth`;
 /// `0`: not).
 fn growth_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_COMMIT_GROWTH").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| larp_core::startup::read_os("commit_growth").is_none_or(|v| v != "0"))
 }
 
 /// One page file as the registry names it: its drive letter (`None`: `?:`,

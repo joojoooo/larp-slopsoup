@@ -1,6 +1,6 @@
 //! A title bar that follows the Windows dark/light system theme.
 //!
-//! `LARP_DARK_TITLE`: unset or `auto` follows the system theme, `1` is always
+//! `dark_title`: unset or `auto` follows the system theme, `1` is always
 //! dark, `0` leaves the window alone. Ported from Darner (`theme.rs`, GPL-3.0-or-later).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +48,7 @@ mod imp {
 
     fn mode() -> Mode {
         *MODE.get_or_init(|| {
-            let setting = std::env::var("LARP_DARK_TITLE")
-                .or_else(|_| std::env::var("DARNER_DARK_TITLE"))
+            let setting = larp_core::startup::read("dark_title")
                 .ok();
             Mode::parse(setting.as_deref())
         })

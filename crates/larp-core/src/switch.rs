@@ -1,11 +1,9 @@
-//! On/off switches, and variables that take one of a few words, read from
-//! the environment.
+//! On/off switches and settings that take one of a few words.
 //!
 //! The switch words: `1`, `on`, `true` and `yes` turn a switch on; `0`,
 //! `off`, `false`, `no` and an empty value turn it off. Any other value turns
-//! the switch on, with a warning. A word variable ([`word`]) takes one of the
-//! words its reader lists. Both ignore case, and surrounding whitespace,
-//! which cmd keeps: `set LARP_X=0 && ...` stores `"0 "`.
+//! the switch on, with a warning. A word setting ([`word`]) takes one of the
+//! words its reader lists. Both ignore case and surrounding whitespace.
 
 use std::ffi::OsStr;
 
@@ -14,7 +12,7 @@ use std::ffi::OsStr;
 /// call reads the variable again and warns again, so a caller that needs a
 /// fixed answer caches it.
 pub fn on(name: &str) -> bool {
-    value_on(name, std::env::var_os(name).as_deref())
+    value_on(name, crate::startup::value(name).map(OsStr::new))
 }
 
 /// Read a switch from a value already read, as [`on`] does; `name` is only
@@ -35,7 +33,7 @@ fn value_on(name: &str, value: Option<&OsStr>) -> bool {
 /// any other value (the caller decides what `None` means). Each call reads the variable again and warns again, so
 /// a caller that needs a fixed answer caches it.
 pub fn word<'a>(name: &str, words: &[&'a str]) -> Option<&'a str> {
-    word_in(name, std::env::var_os(name).as_deref(), words)
+    word_in(name, crate::startup::value(name).map(OsStr::new), words)
 }
 
 /// Read a word variable from a value already read, as [`word`] does; `name`

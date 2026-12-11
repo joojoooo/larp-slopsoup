@@ -1,10 +1,10 @@
-//! Full Mouse & Keyboard support for `larp` (`LARP_CONTROLS=auto|mnk|pad`).
+//! Full Mouse & Keyboard support for `larp` (`controls=auto|mnk|pad`).
 //!
 //! - Raw Input (`WM_INPUT`) mouse look mapped smoothly to the right analog stick
 //! - Mouse buttons: LMB = Right Trigger (Shoot/Gas), RMB = Left Trigger (Aim/Brake),
 //!   MMB = Right Stick Click, XButton1 = LB, XButton2 = RB
-//! - Scroll wheel (`WM_MOUSEWHEEL`) for weapon/radio cycling (`LARP_WHEEL_SENS`, `LARP_WHEEL_SCROLL_INVERT`)
-//! - Natural PC GTA keybinds + customizable `controls.ini` beside `larp`
+//! - Scroll wheel (`WM_MOUSEWHEEL`) for weapon/radio cycling (`wheel_sens`, `wheel_scroll_invert`)
+//! - Natural PC GTA keybinds configurable in `settings.ini` under `[keyboard_mouse]`
 //! - Auto cursor capture on window click (when in `mnk` mode or no controller used),
 //!   auto release on focus loss, `F10` menu open, or `Alt+Tab`
 //! - In gamepad-only mode, hide the OS cursor only over the client area while
@@ -14,6 +14,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::Instant;
+
+use larp_core::config::KEYBOARD_SECTION;
+use larp_core::startup;
 
 use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK,
@@ -30,8 +33,7 @@ pub enum ControlsMode {
 pub fn controls_mode() -> ControlsMode {
     static MODE: OnceLock<ControlsMode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let v = std::env::var("LARP_CONTROLS")
-            .or_else(|_| std::env::var("DARNER_CONTROLS"))
+        let v = larp_core::startup::read("controls")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
@@ -155,22 +157,6 @@ fn parse_vk(name: &str) -> Option<u8> {
     }
 }
 
-/// Decode UTF-16 by its byte order mark. In other files, replace invalid UTF-8
-/// so a legacy code-page character in a comment cannot hide valid bindings.
-fn decode_controls(bytes: &[u8]) -> String {
-    let decode_utf16 = |rest: &[u8], word: fn([u8; 2]) -> u16| {
-        let words = rest.chunks_exact(2).map(|pair| word([pair[0], pair[1]]));
-        char::decode_utf16(words)
-            .map(|c| c.unwrap_or('\u{FFFD}'))
-            .collect()
-    };
-    match bytes {
-        [0xFF, 0xFE, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),
-        _ => String::from_utf8_lossy(bytes).into_owned(),
-    }
-}
-
 fn parse_ini_text(text: &str) -> HashMap<String, String> {
     let mut custom = HashMap::new();
     for line in text.trim_start_matches('\u{FEFF}').lines() {
@@ -203,72 +189,20 @@ fn key_held(keys: &[KeyState], vk: u8) -> bool {
 fn load_config() -> &'static Bindings {
     static CONFIG: OnceLock<Bindings> = OnceLock::new();
     CONFIG.get_or_init(|| {
-        let mut sens = std::env::var("LARP_MOUSE_SENS")
-            .or_else(|_| std::env::var("DARNER_MOUSE_SENS"))
+        let sens = startup::read("mouse_sens")
             .ok()
             .and_then(|s| s.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite() && *v > 0.05)
+            .filter(|v| v.is_finite() && *v >= 0.01)
             .unwrap_or(1.0);
-        let mut invert_y = std::env::var("LARP_MOUSE_INVERT_Y")
-            .or_else(|_| std::env::var("DARNER_MOUSE_INVERT_Y"))
+        let invert_y = startup::read("mouse_invert_y")
             .is_ok_and(|v| v.trim() == "1");
-        let mut wheel_inv = std::env::var("LARP_WHEEL_SCROLL_INVERT")
-            .or_else(|_| std::env::var("DARNER_WHEEL_SCROLL_INVERT"))
+        let wheel_inv = startup::read("wheel_scroll_invert")
             .is_ok_and(|v| v.trim() == "1");
-        let mut auto_center = std::env::var("LARP_VEHICLE_AUTO_CENTER")
-            .or_else(|_| std::env::var("DARNER_VEHICLE_AUTO_CENTER"))
+        let auto_center = startup::read("vehicle_auto_center")
             .map_or(true, |v| v.trim() != "0");
 
-        let mut custom: HashMap<String, String> = HashMap::new();
-        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(explicit) = std::env::var("LARP_CONTROLS_INI") {
-            let trimmed = explicit.trim();
-            if !trimmed.is_empty() {
-                candidates.push(std::path::PathBuf::from(trimmed));
-            }
-        }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(root) = exe.parent().and_then(|p| p.parent()) {
-                candidates.push(root.join("controls.ini"));
-                candidates.push(root.join("data").join("7952987A").join("controls.ini"));
-            }
-            if let Some(bin) = exe.parent() {
-                candidates.push(bin.join("controls.ini"));
-            }
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            candidates.push(cwd.join("controls.ini"));
-        }
-        for path in candidates {
-            if let Ok(bytes) = std::fs::read(&path) {
-                custom = parse_ini_text(&decode_controls(&bytes));
-                tracing::info!(
-                    path = %path.display(),
-                    entries = custom.len(),
-                    "loaded custom controls.ini"
-                );
-                break;
-            }
-        }
-
-        if let Some(v) = custom
-            .get("sensitivity")
-            .or_else(|| custom.get("mouse_sensitivity"))
-            .and_then(|s| s.parse::<f32>().ok())
-        {
-            if v.is_finite() && v >= 0.01 {
-                sens = v;
-            }
-        }
-        if let Some(v) = custom.get("invert_y") {
-            invert_y = v == "1" || v.eq_ignore_ascii_case("true");
-        }
-        if let Some(v) = custom.get("wheel_invert") {
-            wheel_inv = v == "1" || v.eq_ignore_ascii_case("true");
-        }
-        if let Some(v) = custom.get("vehicle_auto_center") {
-            auto_center = !(v == "0" || v.eq_ignore_ascii_case("false"));
-        }
+        let custom = startup::section_text(KEYBOARD_SECTION)
+            .map_or_else(HashMap::new, |section| parse_ini_text(&section));
 
         SENS_BITS.store(sens.to_bits(), Ordering::Relaxed);
         INVERT_Y.store(invert_y, Ordering::Relaxed);
@@ -290,8 +224,8 @@ fn load_config() -> &'static Bindings {
             vec![default]
         };
 
-        // Supports both larp controls.ini names (sprint, jump, enter_vehicle, ...)
-        // and Darner bindings.ini names (A, X, Y, B, LB, RB, LS, RS, Menu, View, DpadUp, MoveUp, ...),
+        // Supports action names (sprint, jump, enter_vehicle, ...)
+        // and pad names (A, X, Y, B, LB, RB, LS, RS, Menu, View, DpadUp, MoveUp, ...),
         // including comma-separated multi-key binds (e.g. `A = Shift, Enter`).
         let mut buttons: Vec<(u8, u32)> = Vec::new();
         let mut push_bind = |names: &[&str], default: u8, bit: u32| {
@@ -619,7 +553,7 @@ fn smooth_mouse_stick(dx: f32, dy: f32, sens: f32, invert_y: bool) -> (f32, f32)
         // Exponential smoothing (~20 ms tau, matching Darner's mnk.rs)
         let weight = 1.0 - (-dt / 0.020).exp();
         // Scale so `sensitivity = 1.0` maps ~800 counts/sec to full stick deflection
-        // (responsive PC-like feel; scales linearly with `sensitivity` in controls.ini).
+        // The movement scales linearly with the saved mouse sensitivity.
         let scale = sens * 0.00125 / dt;
         let y_sign = if invert_y { 1.0 } else { -1.0 };
         let target_x = dx * scale;
@@ -638,7 +572,7 @@ fn smooth_mouse_stick(dx: f32, dy: f32, sens: f32, invert_y: bool) -> (f32, f32)
     ((vx * gain).clamp(-1.0, 1.0), (vy * gain).clamp(-1.0, 1.0))
 }
 
-/// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
+/// Builds a `PadState` from PC Mouse & Keyboard when `controls=mnk` or mouse is captured.
 pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let cfg = load_config();
     let on = |vk: u8| -> f32 {
@@ -740,26 +674,10 @@ mod tests {
     #[test]
     fn ini_parses_with_utf8_bom_comments_and_sections() {
         let raw = "\u{FEFF}sensitivity = 2.5 ; fast\r\n[Controls]\r\njump = E # remap jump\r\nsprint = LSHIFT\r\n";
-        let map = parse_ini_text(&decode_controls(raw.as_bytes()));
+        let map = parse_ini_text(raw);
         assert_eq!(map.get("sensitivity").map(String::as_str), Some("2.5"));
         assert_eq!(map.get("jump").map(String::as_str), Some("E"));
         assert_eq!(map.get("sprint").map(String::as_str), Some("LSHIFT"));
-    }
-
-    #[test]
-    fn ini_parses_utf16_and_legacy_comment_bytes() {
-        let text = "; touche é\r\njump = E\r\nsensitivity = 2\r\n";
-        let mut le = vec![0xFF, 0xFE];
-        le.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        let mut be = vec![0xFE, 0xFF];
-        be.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
-        let legacy = b"; touche \xE9\r\njump = E\r\nsensitivity = 2\r\n";
-
-        for bytes in [le.as_slice(), be.as_slice(), legacy.as_slice()] {
-            let map = parse_ini_text(&decode_controls(bytes));
-            assert_eq!(map.get("jump").map(String::as_str), Some("E"));
-            assert_eq!(map.get("sensitivity").map(String::as_str), Some("2"));
-        }
     }
 
     #[test]

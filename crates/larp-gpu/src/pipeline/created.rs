@@ -737,7 +737,7 @@ pub(crate) fn drawn() -> HashSet<String> {
 const DRAWN_KEEP_RUNS: u64 = 10;
 
 fn drawn_keep_runs() -> u64 {
-    std::env::var("LARP_USED_PIPELINES_KEEP_RUNS").ok()
+    larp_core::startup::read("used_pipelines_keep_runs").ok()
         .and_then(|value| value.trim().parse().ok()).unwrap_or(DRAWN_KEEP_RUNS)
 }
 
@@ -1056,9 +1056,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "offline timing: LARP_LIST_BENCH_DIR is a private, populated pipeline cache"]
+    #[ignore = "offline timing: list_bench_dir is a private, populated pipeline cache"]
     fn compare_catalog_peak() {
-        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from) else { return };
+        let Some(dir) = larp_core::startup::read_os("list_bench_dir").map(std::path::PathBuf::from) else { return };
         let bytes = std::fs::read(dir.join(FILE)).unwrap();
         fn run_mode<'a>(
             bytes: &'a [u8],
@@ -1281,7 +1281,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "offline timing: LARP_LIST_BENCH_DIR is a private, populated pipeline cache; LARP_LIST_BENCH_MODE=parse_only|full"]
+    #[ignore = "offline timing: list_bench_dir is a private, populated pipeline cache; list_bench_mode=parse_only|full"]
     fn bench_listed_startup_separate_process() {
         use std::collections::HashMap;
         use std::time::Instant;
@@ -1302,8 +1302,8 @@ mod tests {
             (pmc.PrivateUsage as f64 / (1024.0 * 1024.0), pmc.PeakWorkingSetSize as f64 / (1024.0 * 1024.0))
         }
 
-        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from) else { return };
-        let mode = std::env::var("LARP_LIST_BENCH_MODE").unwrap_or_else(|_| "full".to_owned());
+        let Some(dir) = larp_core::startup::read_os("list_bench_dir").map(std::path::PathBuf::from) else { return };
+        let mode = larp_core::startup::read("list_bench_mode").unwrap_or_else(|_| "full".to_owned());
         let share_states = mode != "parse_only";
         let io_start = Instant::now();
         let shader_bytes = std::fs::read(dir.join(SHADERS_FILE)).unwrap();
@@ -1349,10 +1349,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "offline timing: LARP_LIST_BENCH_DIR is a private, populated pipeline cache"]
+    #[ignore = "offline timing: list_bench_dir is a private, populated pipeline cache"]
     fn compare_listed_shader_resolution() {
         use std::time::Instant;
-        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from) else { return };
+        let Some(dir) = larp_core::startup::read_os("list_bench_dir").map(std::path::PathBuf::from) else { return };
         let list_bytes = std::fs::read(dir.join(FILE)).unwrap();
         let recipes = parse(&list_bytes).0;
         let bytes = std::fs::read(dir.join(SHADERS_FILE)).unwrap();

@@ -59,7 +59,7 @@ pub(crate) fn wheel(wparam: usize) -> bool {
         return false;
     }
     let delta = i32::from((wparam >> 16) as i16);
-    let invert = std::env::var("LARP_MAP_WHEEL_INVERT").is_ok_and(|v| v.trim() == "1");
+    let invert = larp_core::startup::read("map_wheel_invert").is_ok_and(|v| v.trim() == "1");
     if delta != 0 {
         map.trigger[usize::from((delta > 0) != invert)] = Some(Instant::now());
     }
@@ -86,7 +86,7 @@ pub(crate) fn release() {
 /// # Safety
 /// `base` is the identified Xbox Series master image, mapped and not yet executing.
 pub unsafe fn install(base: usize) {
-    if !std::env::var("LARP_MAP_MOUSE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("wheel")) {
+    if !larp_core::startup::read("map_mouse").is_ok_and(|v| v.trim().eq_ignore_ascii_case("wheel")) {
         return;
     }
     let hooks: [(usize, &[u8], Before); 3] = [

@@ -75,7 +75,7 @@ fn submit_disposition_never_skips_own_or_non_skippable_lists() {
 #[test]
 #[ignore = "requires a D3D12 adapter with enhanced barriers"]
 fn own_and_must_run_raw_lists_are_never_skipped() {
-    if std::env::var("LARP_SKIP_EMPTY_LISTS").is_ok_and(|v| v.trim() == "0") || crate::cardzones::on() {
+    if larp_core::startup::read("skip_empty_lists").is_ok_and(|v| v.trim() == "0") || crate::cardzones::on() {
         return;
     }
     let host = host().expect("a D3D12 device with enhanced barriers");

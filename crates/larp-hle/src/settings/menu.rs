@@ -12,9 +12,11 @@ static SWALLOW: AtomicBool = AtomicBool::new(false);
 static TRIGGER_HELD: AtomicBool = AtomicBool::new(false);
 
 use larp_game::settings::{Page, Target, When};
+use larp_core::startup;
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
-use super::{Pick, QUEUED, State, file, save, state};
+use super::{Pick, Picked, QUEUED, State, file, reset_settings, save_setting, save_startup, state};
+use super::text_edit::{TextEdit, TextOption};
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -71,6 +73,10 @@ pub(super) struct Menu {
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default).
     edit: Option<usize>,
+    startup_group: Option<usize>,
+    confirm_reset: bool,
+    text: Option<TextEdit>,
+    previous_keys: [u64; 4],
     /// What was held at the last poll.
     held: u32,
     /// The direction repeating and when it repeats next.
@@ -84,10 +90,24 @@ pub(super) struct Menu {
 #[derive(Clone, Copy)]
 enum Item {
     Setting(usize),
+    StartupGroup(usize),
+    StartupOption(usize),
     CyclePerformanceOverlay,
+    ResetSettings,
 }
 
 fn on_page(s: &State, page: Page) -> Vec<Item> {
+    if page == Page::Startup {
+        if s.startup.is_none() {
+            return Vec::new();
+        }
+        return match s.menu.startup_group {
+            Some(group) => startup::SETTINGS.iter().enumerate()
+                .filter_map(|(i, opt)| (opt.group == group).then_some(Item::StartupOption(i)))
+                .collect(),
+            None => (0..startup::GROUPS.len()).map(Item::StartupGroup).collect(),
+        };
+    }
     let mut items = Vec::new();
     if page == Page::General {
         items.push(Item::CyclePerformanceOverlay);
@@ -98,15 +118,18 @@ fn on_page(s: &State, page: Page) -> Vec<Item> {
         }
         (opt.def.page == page).then_some(Item::Setting(i))
     }));
+    if page == Page::General {
+        items.push(Item::ResetSettings);
+    }
     items
 }
 
 /// Where `pick` stands in an option's picks: the default first.
-fn index(pick: Pick) -> usize {
+fn index(pick: Option<usize>) -> usize {
     pick.map_or(0, |i| i + 1)
 }
 
-fn pick(index: usize) -> Pick {
+fn pick(index: usize) -> Option<usize> {
     index.checked_sub(1)
 }
 
@@ -134,12 +157,13 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
     };
     let pressed = held & !s.menu.held;
     s.menu.held = held;
+    let previous_keys = std::mem::replace(&mut s.menu.previous_keys, keys);
     TRIGGER_HELD.store((held & (TOGGLE | FIRST_PERSON)) != 0, Ordering::Release);
-    if pressed & FIRST_PERSON != 0
+    if pressed & FIRST_PERSON != 0 && s.menu.text.is_none()
         && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
     {
         // Its choices are off, on.
-        change(s, o, Some(usize::from(!crate::firstperson::on())));
+        change(s, o, Some(Picked::Choice(usize::from(!crate::firstperson::on()))));
         if s.menu.open {
             show(s);
         }
@@ -177,11 +201,12 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
         }
         _ => {}
     }
+    let typed = s.menu.text.as_mut().is_some_and(|text| text.keyboard(previous_keys, keys));
     if act != 0 {
         act_on(s, act, current, now);
-        if s.menu.open {
-            show(s);
-        }
+    }
+    if s.menu.open && (act != 0 || typed) {
+        show(s);
     }
     true
 }
@@ -190,6 +215,8 @@ fn close(s: &mut State, current: ClosingInput, now: Instant) {
     s.menu.open = false;
     super::set_menu_open(false);
     s.menu.edit = None;
+    s.menu.text = None;
+    s.menu.confirm_reset = false;
     s.menu.repeat = None;
     s.menu.note = None;
     s.menu.swallow = Some((current, now + SWALLOW_MAX));
@@ -202,15 +229,85 @@ fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
     let list = on_page(s, Page::ALL[page]);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     s.menu.note = None;
+    if s.menu.confirm_reset {
+        if act & CONFIRM != 0 {
+            s.menu.confirm_reset = false;
+            s.menu.note = Some(match reset_settings(s) {
+                Ok(()) => "Defaults saved. Restart to choose the game folder and console.".to_owned(),
+                Err(error) => {
+                    tracing::warn!(%error, "settings could not be reset");
+                    larp_core::i18n::text("menu.note.save_failed").to_owned()
+                }
+            });
+        } else if act & BACK != 0 {
+            s.menu.confirm_reset = false;
+        }
+        return;
+    }
+    if let Some(text) = &mut s.menu.text {
+        if act & CONFIRM != 0 {
+            let option = text.option;
+            let value = text.value.clone();
+            let saved = match option {
+                TextOption::Startup(i) => change_startup(s, i, &value),
+                TextOption::Menu(i) => {
+                    let value = if value.trim().is_empty() { "default" } else { value.trim() };
+                    if let Some(rate) = super::parse(s.opts[i].def, value) {
+                        change(s, i, rate)
+                    } else {
+                        let (min, max) = super::numeric_range(s.opts[i].def).expect("numeric editor");
+                        s.menu.note = Some(format!("Enter a value from {min} to {max}, or clear it for Default."));
+                        false
+                    }
+                }
+            };
+            if saved {
+                s.menu.text = None;
+            }
+        } else if act & BACK != 0 {
+            s.menu.text = None;
+        } else if act & LEFT != 0 {
+            text.value.pop();
+        } else if act & RIGHT != 0 {
+            text.append();
+        } else if act & (UP | DOWN) != 0 {
+            text.cycle(act & UP != 0);
+        }
+        return;
+    }
     if let (Some(e), Some(&Item::Setting(o))) = (s.menu.edit, list.get(at)) {
-        let n = s.opts[o].def.choices.len() + 1;
+        let definition = s.opts[o].def;
+        let custom = definition.choices.len() + 1;
+        let n = custom + usize::from(super::numeric_range(definition).is_some());
         if act & (UP | LEFT) != 0 {
             s.menu.edit = Some((e + n - 1) % n);
         } else if act & (DOWN | RIGHT) != 0 {
             s.menu.edit = Some((e + 1) % n);
         } else if act & CONFIRM != 0 {
             s.menu.edit = None;
-            change(s, o, pick(e));
+            if e == custom {
+                let value = s.opts[o].wanted.map(|choice| choice.value(definition).to_string()).unwrap_or_default();
+                s.menu.text = Some(TextEdit::new(TextOption::Menu(o), value));
+            } else {
+                change(s, o, pick(e).map(Picked::Choice));
+            }
+        } else if act & BACK != 0 {
+            s.menu.edit = None;
+        }
+        return;
+    }
+    if let (Some(e), Some(&Item::StartupOption(o))) = (s.menu.edit, list.get(at)) {
+        let choices = startup::SETTINGS[o].input.choices().expect("choice editor");
+        let n = choices.len() + 1;
+        if act & (UP | LEFT) != 0 {
+            s.menu.edit = Some((e + n - 1) % n);
+        } else if act & (DOWN | RIGHT) != 0 {
+            s.menu.edit = Some((e + 1) % n);
+        } else if act & CONFIRM != 0 {
+            let value = pick(e).map_or(startup::DEFAULT, |i| choices[i]);
+            if change_startup(s, o, value) {
+                s.menu.edit = None;
+            }
         } else if act & BACK != 0 {
             s.menu.edit = None;
         }
@@ -227,16 +324,44 @@ fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
     } else if act & CONFIRM != 0 && let Some(&item) = list.get(at) {
         match item {
             Item::CyclePerformanceOverlay => overlay::perf::toggle(),
-            Item::Setting(o) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-                Some(var) => {
-                    s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var]));
+            Item::ResetSettings => s.menu.confirm_reset = true,
+            Item::StartupGroup(group) => {
+                s.menu.startup_group = Some(group);
+                s.menu.cursor[page] = 0;
+                s.menu.top[page] = 0;
+            }
+            Item::StartupOption(i) => {
+                let def = &startup::SETTINGS[i];
+                let saved = startup_value(s, i);
+                if let Some(choices) = def.input.choices() {
+                    let value = def.input.value(saved).ok().flatten();
+                    s.menu.edit = Some(index(choices.iter().position(|choice| Some(*choice) == value)));
+                } else {
+                    let text = def.input.value(saved).unwrap_or(Some(saved)).unwrap_or_default();
+                    s.menu.text = Some(TextEdit::new(TextOption::Startup(i), text.to_owned()));
                 }
-                None => s.menu.edit = Some(index(s.opts[o].wanted)),
-            },
+            }
+            Item::Setting(o) => {
+                let opt = &s.opts[o];
+                if opt.def.key == "frame_rate" || matches!(opt.wanted, Some(Picked::Number(_))) {
+                    let value = opt.wanted.map(|value| value.text(opt.def)).unwrap_or_default();
+                    s.menu.text = Some(TextEdit::new(TextOption::Menu(o), value));
+                } else {
+                    s.menu.edit = Some(index(opt.wanted.and_then(|choice| match choice {
+                        Picked::Choice(i) => Some(i),
+                        Picked::Number(_) => None,
+                    })));
+                }
+            }
         }
     } else if act & BACK != 0 {
-        close(s, current, now);
-        return;
+        if Page::ALL[page] == Page::Startup && let Some(group) = s.menu.startup_group.take() {
+            s.menu.cursor[page] = group;
+            s.menu.top[page] = 0;
+        } else {
+            close(s, current, now);
+            return;
+        }
     }
     // The cursor's row stays in view.
     let page = s.menu.page;
@@ -249,28 +374,52 @@ fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
     }
 }
 
+fn startup_value(s: &State, setting: usize) -> &str {
+    s.startup.as_ref().and_then(|values| values[setting].as_deref()).unwrap_or(startup::DEFAULT)
+}
+
+fn change_startup(s: &mut State, option: usize, value: &str) -> bool {
+    let def = &startup::SETTINGS[option];
+    let value = match def.input.value(value) {
+        Ok(Some(value)) => value,
+        Ok(None) if def.key == "game_dir" => "",
+        Ok(None) => startup::DEFAULT,
+        Err(reason) => {
+            s.menu.note = Some(reason.to_owned());
+            return false;
+        }
+    };
+    if let Err(error) = save_startup(&mut s.file, def, value) {
+        tracing::warn!(%error, setting = %def.key, "startup setting could not be saved");
+        s.menu.note = Some(larp_core::i18n::text("menu.note.save_failed").to_owned());
+        return false;
+    }
+    if let Some(values) = &mut s.startup {
+        values[option] = Some(value.to_owned());
+    }
+    s.menu.note = Some("Saved. Restart Larp to apply this change.".to_owned());
+    true
+}
+
 /// The file's value of option `o` becomes `to`: written to the file at
 /// once, and given to the title at once or at the next start.
-fn change(s: &mut State, o: usize, to: Pick) {
+fn change(s: &mut State, o: usize, to: Pick) -> bool {
     let opt = &mut s.opts[o];
     if opt.wanted == to {
-        return;
+        return true;
     }
     let (was, def) = (opt.text(opt.wanted), opt.def);
-    let text = to.map_or("default", |i| def.choices[i].text);
-    let mut file = s.file.clone();
-    file.set(def.key, text, def.page);
-    if let Err(e) = save(&s.path, &file.text()) {
-        tracing::warn!("settings: {} could not be written ({e})", s.path.display());
+    let text = to.map_or_else(|| "default".to_owned(), |value| value.text(def));
+    if let Err(e) = save_setting(&mut s.file, def, &text) {
+        tracing::warn!("settings: {} could not be written ({e})", s.file.path().display());
         s.menu.note = Some(larp_core::i18n::text("menu.note.save_failed").to_owned());
-        return;
+        return false;
     }
-    s.file = file;
     opt.wanted = to;
     let when = match opt.when(s.live) {
         w @ (When::Now | When::Reset) if !def.target.in_block() => {
             opt.running = to;
-            super::ours(def.target, to.map(|i| def.choices[i].value));
+            super::ours(def.target, opt.written());
             if w == When::Now { "at once, by the layer" } else { "at the title's frame reset, which the layer asks for" }
                 .to_owned()
         }
@@ -286,8 +435,9 @@ fn change(s: &mut State, o: usize, to: Pick) {
         def.key,
         was,
         opt.text(to),
-        s.path.display(),
+        s.file.path().display(),
     );
+    true
 }
 
 /// Words / characters of `text` in lines of at most `width` display columns.
@@ -382,7 +532,17 @@ fn page_name(page: Page) -> &'static str {
         Page::Controls => "menu.page.controls",
         Page::Experimental => "menu.page.experimental",
         Page::Untested => "menu.page.untested",
+        Page::Startup => return "Startup",
     })
+}
+
+fn typed_value(text: &TextEdit) -> String {
+    let mut width = 0;
+    let tail: Vec<char> = text.value.chars().rev().take_while(|&ch| {
+        width += larp_core::i18n::char_width(ch);
+        width <= usize::from(WHEN_AT - VALUE_AT - 2)
+    }).collect();
+    format!("{}_", tail.into_iter().rev().collect::<String>())
 }
 
 /// The panel for the menu as it stands, shown from the next present.
@@ -418,13 +578,14 @@ fn show(s: &State) {
     let about_page = match Page::ALL[page] {
         Page::Experimental => larp_core::i18n::text("menu.page_about.experimental"),
         Page::Untested => larp_core::i18n::text("menu.page_about.untested"),
+        Page::Startup => s.menu.startup_group.map_or("Settings applied when Larp starts", |group| startup::GROUPS[group]),
         _ => "",
     };
     rows.push(row(
         Band::Plain,
         vec![
             span(1, about_page, Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
+            span(WHEN_AT + 6, format!("{}/{}", if list.is_empty() { 0 } else { at + 1 }, list.len()), Tone::Dim),
         ],
     ));
     rows.push(rule());
@@ -436,38 +597,68 @@ fn show(s: &State) {
         let selected = top + slot == at;
         let label_tone = if selected { Tone::Heading } else { Tone::Text };
         let band = if selected { Band::Selected } else { Band::Plain };
-        let Item::Setting(o) = item else {
-            rows.push(row(
-                band,
-                vec![
+        let o = match item {
+            Item::Setting(o) => o,
+            Item::CyclePerformanceOverlay => {
+                rows.push(row(band, vec![
                     span(LABEL_AT, larp_core::i18n::text("menu.action.perf.label"), label_tone),
                     span(VALUE_AT, larp_core::i18n::text("menu.action.perf.cycle"), Tone::Value),
-                ],
-            ));
-            continue;
+                ]));
+                continue;
+            }
+            Item::ResetSettings => {
+                rows.push(row(band, vec![
+                    span(LABEL_AT, "Reset settings to defaults", label_tone),
+                    span(VALUE_AT, if s.menu.confirm_reset { "Confirm reset" } else { "Reset" }, Tone::Later),
+                ]));
+                continue;
+            }
+            Item::StartupGroup(group) => {
+                rows.push(row(band, vec![span(LABEL_AT, startup::GROUPS[group], label_tone)]));
+                continue;
+            }
+            Item::StartupOption(option) => {
+                let def = &startup::SETTINGS[option];
+                let default = def.default.map_or_else(|| "Default".to_owned(), |value| format!("Default ({value})"));
+                let value = if let Some(text) = s.menu.text.as_ref().filter(|_| selected) {
+                    typed_value(text)
+                } else if let Some(edit) = s.menu.edit.filter(|_| selected) {
+                    let choices = def.input.choices().expect("choice editor");
+                    format!("< {} >", pick(edit).map_or(default.as_str(), |i| choices[i]))
+                } else {
+                    let saved = startup_value(s, option);
+                    let display = match def.input.value(saved) {
+                        Ok(Some(value)) => value,
+                        Ok(None) => &default,
+                        Err(_) => saved,
+                    };
+                    wrap(display, (WHEN_AT - VALUE_AT - 1) as usize).into_iter().next().unwrap_or_default()
+                };
+                let label = wrap(def.label, (VALUE_AT - LABEL_AT - 1) as usize).into_iter().next().unwrap_or_default();
+                rows.push(row(band, vec![
+                    span(LABEL_AT, label, label_tone),
+                    span(VALUE_AT, value, Tone::Value),
+                    span(WHEN_AT, larp_core::i18n::text("menu.when.start"), Tone::Later),
+                ]));
+                continue;
+            }
         };
         let opt = &s.opts[o];
         let mut spans = vec![span(LABEL_AT, setting_label(opt.def), label_tone)];
-        match (&opt.env, s.menu.edit.filter(|_| selected)) {
-            (Some((text, _)), _) => {
-                spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
-                spans.push(span(WHEN_AT, larp_core::i18n::text("menu.when.env"), Tone::Fixed));
+        let value = if let Some(text) = s.menu.text.as_ref().filter(|_| selected) {
+            typed_value(text)
+        } else if let Some(edit) = s.menu.edit.filter(|_| selected) {
+            if edit > opt.def.choices.len() {
+                "< Custom >".to_owned()
+            } else {
+                format!("< {} >", opt.display_text(pick(edit).map(Picked::Choice)))
             }
-            (None, Some(e)) => {
-                spans.push(span(
-                    VALUE_AT,
-                    format!("< {} >", opt.display_text(pick(e))),
-                    Tone::Value,
-                ));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-            (None, None) => {
-                spans.push(span(VALUE_AT, opt.display_text(opt.wanted), Tone::Value));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-        }
+        } else {
+            opt.display_text(opt.wanted)
+        };
+        spans.push(span(VALUE_AT, value, Tone::Value));
+        let (w, t) = when_text(opt.when(s.live));
+        spans.push(span(WHEN_AT, w, t));
         rows.push(row(band, spans));
     }
     rows.push(rule());
@@ -477,6 +668,9 @@ fn show(s: &State) {
     };
     let about = match list.get(at) {
         Some(Item::CyclePerformanceOverlay) => larp_core::i18n::text("menu.action.perf.about"),
+        Some(Item::ResetSettings) => "Resets game folder, console mode, bindings, and all options. Saves and caches stay on disk.",
+        Some(Item::StartupOption(i)) => startup::SETTINGS[*i].about,
+        Some(Item::StartupGroup(_)) => "Open this category to see its settings and what each option does.",
         _ => selected.map_or("", |o| setting_about(o.def)),
     };
     let mut about = wrap(about, (COLUMNS - 2) as usize);
@@ -485,13 +679,7 @@ fn show(s: &State) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
     }
     let (effect, effect_tone, state_line) = match selected {
-        Some(o) => match (&o.env, o.def.env) {
-            (Some((text, _)), Some(var)) => (
-                larp_core::i18n::format("menu.effect.env", &[&var, text]),
-                Tone::Fixed,
-                String::new(),
-            ),
-            _ => {
+        Some(o) => {
                 let when = o.when(s.live);
                 let tone = if matches!(when, When::Now | When::Reset) {
                     Tone::Now
@@ -504,9 +692,14 @@ fn show(s: &State) {
                     super::ours_status(o.def.target)
                 };
                 (file::when_localized(when), tone, running)
-            }
         },
-        None => (String::new(), Tone::Dim, String::new()),
+        None => match list.get(at) {
+            Some(Item::StartupOption(i)) => {
+                let def = &startup::SETTINGS[*i];
+                (format!("[{}] {}", def.section, def.key), Tone::Later, String::new())
+            }
+            _ => (String::new(), Tone::Dim, String::new()),
+        },
     };
     let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());
@@ -527,10 +720,14 @@ fn show(s: &State) {
         );
     }
     rows.push(rule());
-    let hints = if s.menu.edit.is_some() {
-        larp_core::i18n::text("menu.hints.edit")
+    let hints = if s.menu.confirm_reset {
+        "Enter / A resets all settings   Esc / B cancels".to_owned()
+    } else if let Some(text) = &s.menu.text {
+        format!("Type or use Up/Down [{}]   Right adds   Left erases   A saves   B cancels", text.character())
+    } else if s.menu.edit.is_some() {
+        larp_core::i18n::text("menu.hints.edit").to_owned()
     } else {
-        larp_core::i18n::text("menu.hints.browse")
+        larp_core::i18n::text("menu.hints.browse").to_owned()
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel {
@@ -541,7 +738,7 @@ fn show(s: &State) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Opt, parse};
+    use super::super::{Ini, Opt, SettingsFile, parse};
     use super::*;
 
     #[test]
@@ -555,30 +752,96 @@ mod tests {
             .unwrap();
         let page = Page::ALL.iter().position(|&page| page == def.page).unwrap();
         let mut s = State {
-            path,
-            file: file::File::parse(existing),
+            file: SettingsFile::read(path).unwrap(),
+            startup: None,
             opts: vec![Opt {
                 def,
                 wanted: None,
                 running: None,
                 queued: None,
                 title: None,
-                env: None,
             }],
             menu: Menu { page, ..Menu::default() },
             manager: None,
             live: false,
             applied: false,
         };
+        let existing = format!("{existing}\n[launch]\ngame_dir = A:\\Game\n\n[keyboard_mouse]\nlegacy_mul = W\n");
+        std::fs::write(s.file.path(), &existing).unwrap();
         let now = Instant::now();
         for action in [CONFIRM, DOWN, DOWN, CONFIRM] {
             let current = ClosingInput { actions: action, buttons: 0, keys: [0; 4] };
             act_on(&mut s, action, current, now);
         }
-        let written = std::fs::read_to_string(&s.path);
-        std::fs::remove_file(&s.path).unwrap();
+        let written = std::fs::read_to_string(s.file.path());
+        std::fs::remove_file(s.file.path()).unwrap();
         assert_eq!(written.unwrap(), format!("{existing}\n[experimental]\nlegacy_mul = data\n"));
         assert_eq!(s.opts[0].wanted, parse(def, "data").unwrap());
         assert_eq!(s.opts[0].written(), None);
+    }
+
+    #[test]
+    fn startup_editor_validates_and_saves_preload_workers() {
+        let path = std::env::temp_dir().join(format!("larp-startup-{}.ini", std::process::id()));
+        let existing = "[launch]\nframe_rate = 60\n\n[graphics]\nframe_rate = 40\n";
+        std::fs::write(&path, existing).unwrap();
+        let mut s = State {
+            file: SettingsFile::read(path).unwrap(),
+            opts: Vec::new(),
+            startup: Some(startup::read_settings(&Ini::parse(existing))),
+            menu: Menu { page: Page::ALL.iter().position(|&page| page == Page::Startup).unwrap(), ..Menu::default() },
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let setting = startup::SETTINGS.iter().position(|opt| opt.key == "preload_threads").unwrap();
+        let current = ClosingInput { actions: CONFIRM, buttons: 0, keys: [0; 4] };
+        let now = Instant::now();
+        s.menu.cursor[s.menu.page] = startup::SETTINGS[setting].group;
+        act_on(&mut s, CONFIRM, current, now);
+        assert_eq!(s.menu.startup_group, Some(startup::SETTINGS[setting].group));
+        s.menu.cursor[s.menu.page] = on_page(&s, Page::Startup).iter()
+            .position(|item| matches!(item, Item::StartupOption(i) if *i == setting)).unwrap();
+        act_on(&mut s, CONFIRM, current, now);
+        s.menu.text.as_mut().unwrap().value = "99".to_owned();
+        act_on(&mut s, CONFIRM, current, now);
+        assert!(s.menu.text.is_some());
+        assert_eq!(std::fs::read_to_string(s.file.path()).unwrap(), existing);
+        s.menu.text.as_mut().unwrap().value = "max".to_owned();
+        act_on(&mut s, CONFIRM, current, now);
+        assert!(s.menu.text.is_none());
+        let written = std::fs::read_to_string(s.file.path());
+        std::fs::remove_file(s.file.path()).unwrap();
+        assert_eq!(written.unwrap(), format!("{existing}\n[startup]\npreload_threads = max\n"));
+    }
+
+    #[test]
+    fn reset_requires_confirmation_and_clears_the_whole_ini() {
+        let path = std::env::temp_dir().join(format!("larp-reset-{}.ini", std::process::id()));
+        let configured = "[launch]\nconsole = series-s\ngame_dir = A:\\Game\n\n[startup]\npreload_threads = max\n\n[darner_bindings]\nA = Space\n";
+        std::fs::write(&path, configured).unwrap();
+        let mut s = State {
+            file: SettingsFile::read(path).unwrap(),
+            opts: Vec::new(),
+            startup: Some(startup::read_settings(&Ini::parse(configured))),
+            menu: Menu { cursor: [1, 0, 0, 0, 0, 0, 0], ..Menu::default() },
+            manager: None,
+            live: false,
+            applied: false,
+        };
+        let current = ClosingInput { actions: CONFIRM, buttons: 0, keys: [0; 4] };
+        let now = Instant::now();
+        act_on(&mut s, CONFIRM, current, now);
+        assert!(s.menu.confirm_reset);
+        assert_eq!(std::fs::read_to_string(s.file.path()).unwrap(), configured);
+        act_on(&mut s, BACK, current, now);
+        assert!(!s.menu.confirm_reset);
+        assert_eq!(std::fs::read_to_string(s.file.path()).unwrap(), configured);
+        act_on(&mut s, CONFIRM, current, now);
+        act_on(&mut s, CONFIRM, current, now);
+        let saved = std::fs::read_to_string(s.file.path());
+        std::fs::remove_file(s.file.path()).unwrap();
+        assert_eq!(saved.unwrap(), file::default_text());
+        assert!(s.startup.as_ref().unwrap().iter().all(Option::is_none));
     }
 }

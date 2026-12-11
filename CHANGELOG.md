@@ -5,6 +5,18 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### Unified runtime settings
+
+- Start Larp with `start.cmd`. Choose the game folder and console mode on first launch.
+  Change the console under **F10 → Startup → Launch & paths** and restart to apply it.
+- The runtime reads its options, keyboard bindings, and F10 preferences from
+  `settings.ini` once per process and caches the parsed configuration. F10 writes settings
+  from the cached document and merges changes made by another editor before saving.
+- Retain the package's 60 FPS default, intro skip, disabled generic mod loading, and
+  runtime folder defaults. The frame cap, intro, and mod loading settings are editable in F10.
+- **F10 → General → Reset settings to defaults** clears all preferences after confirmation.
+  Larp asks for the game folder and console again on the next launch.
+
 ### 2026-12-11 Ultimate Edition setting
 
 - Add **F10 → Gameplay → Ultimate Edition** for offline play with the Ultimate Edition Upgrade.

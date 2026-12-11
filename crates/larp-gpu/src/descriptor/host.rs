@@ -273,9 +273,9 @@ pub(crate) fn probe_view_limit() {
         // heap's slots built in (the null slot 999,999 that ends the heap, the null slot 606,782
         // that ends the title's slots and the heap view at 606,783 after it, `title_end`). With
         // [`UNCAPPED_VIEWS`] on AMD those slots held other views: the lighting and the ray-traced
-        // shadows read garbage and the picture came out black (AMD RDNA3). `LARP_VIEW_HEAP=uncapped`
+        // shadows read garbage and the picture came out black (AMD RDNA3). `view_heap=uncapped`
         // keeps the larger heap where the card takes it.
-        let uncapped = std::env::var("LARP_VIEW_HEAP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("uncapped"));
+        let uncapped = larp_core::startup::read("view_heap").is_ok_and(|v| v.trim().eq_ignore_ascii_case("uncapped"));
         let views = if uncapped && fits(UNCAPPED_VIEWS) {
             UNCAPPED_VIEWS
         } else {
@@ -484,7 +484,7 @@ impl HostHeap {
         let slots_end = if sampler { count } else { dynamic_base + SINGLES + STAGED };
         // The dynamic slots that are never handed out.
         let fixed = if cfg!(feature = "diagnostics") && larp_shader::emit::loop_report() { 2 } else { 1 };
-        let mode = std::env::var("LARP_DESCRIPTOR_STRIPES")
+        let mode = larp_core::startup::read("descriptor_stripes")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(0);
@@ -2108,7 +2108,7 @@ impl HostHeap {
     }
 
     /// What a shader that picks title slot `index` of this view heap reads
-    /// there, in a line (diagnostics, `LARP_DUMP_DRAW_BYTES` `slot@`):
+    /// there, in a line (diagnostics, `dump_draw_bytes` `slot@`):
     /// whether the host slot is null (it holds no resource: a null view,
     /// which reads zeros), else the resource it views (dimension, size,
     /// levels, format); the view it was made from, and whether that is the

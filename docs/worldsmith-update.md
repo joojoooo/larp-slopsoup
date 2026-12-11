@@ -16,20 +16,20 @@ repository-relative paths in any files that will be checked into Git.
 | Item | Location or value |
 |---|---|
 | `<LARP_REPO>` | Root of the source checkout containing `AGENTS.md` and `build-larp.cmd` |
-| `<LARP_RUNTIME>` | Active play folder containing `series-s.cmd`, `series-x.cmd`, and `bin\larp.exe` |
+| `<LARP_RUNTIME>` | Active play folder containing `start.cmd` and `bin\larp.exe` |
 | `<WORK_ROOT>` | Writable work directory outside the source checkout and play folder. Follow any local requirement for the work drive. |
 | Supported game | GTA VI Xbox Series 1.0.2.1, story mode, title ID `7952987A` |
-| Game executable | Read `<LARP_RUNTIME>\game-dir.txt` and use `game_scarlett_master.exe` in that folder |
+| Game executable | Read `game_dir` under `[launch]` in `<LARP_RUNTIME>\settings.ini` and use `game_scarlett_master.exe` in that folder |
 | Current WorldSmith source | `third-party/worldsmith`, a submodule of [WorldSmith on GTAHub](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) |
 | Current reviewed pin | `ef4f3ca9a1dccbc6b03efbc39118f0f6408de1dc` |
 | Original review baseline | GitHub `v2026.12.06` at `994e3f07716ba1d6e956091bc7924fbbd9152bb0` |
 | Integration patch | [tools/worldsmith-larp.patch](../tools/worldsmith-larp.patch) |
 | Installed core and WorldSmith data | `<LARP_RUNTIME>\bin\worldsmith\worldsmith_core.dll` with settings, log, and outfit restoration records beside it |
 | Installed build record | `<LARP_RUNTIME>\bin\worldsmith\build-info.txt` |
-| Larp's on/off setting | `<LARP_RUNTIME>\data\7952987A\settings.ini`, key `worldsmith` |
+| Larp's on/off setting | `<LARP_RUNTIME>\settings.ini`, key `worldsmith` |
 
 The paths below use the standard launcher's `data` and `cache` directories.
-For a custom launcher, use the effective `LARP_DATA_DIR` and `LARP_CACHE_DIR`
+If customized, use the `data_dir` and `cache_dir` settings
 where the guide refers to those directories.
 
 Build the Windows x64 `worldsmith-core` package from reviewed source with
@@ -40,9 +40,8 @@ in `<LARP_RUNTIME>\bin\worldsmith\`. The update must avoid writing to
 the old `<LARP_RUNTIME>\data\7952987A\worldsmith\` directory.
 
 Larp calls the core's `ws_start` export directly. Keep the upstream wrapper,
-injector scripts, and release DLL out of the installation. Keep
-`LARP_NO_MODS=1` in the installed launch scripts so the generic `mods`
-folders stay disabled. Preserve the WorldSmith opt-in and its restart
+injector scripts, and release DLL out of the installation. Keep generic
+mod loading disabled in Larp settings. Preserve the WorldSmith opt-in and its restart
 behavior. The launch path is in [mods.rs](../apps/larp/src/mods.rs) and
 [run.rs](../apps/larp/src/run.rs).
 
@@ -261,8 +260,7 @@ verify their copies beside the DLL, and archive the legacy folder under
 on the current runtime.
 
 Keep the game saves and storage together under `<LARP_RUNTIME>\data\7952987A\`.
-Keep `settings.ini`, the configured `game-dir.txt`, and customized
-`options.ini`, `bindings.ini`, or `controls.ini`. A WorldSmith-only update
+Keep `<LARP_RUNTIME>\settings.ini`. A WorldSmith-only update
 can reuse the `shaders`, `pipelines`, `images`, and `dstorage` folders under
 `<LARP_RUNTIME>\cache\`.
 The next launch uses those existing caches. If Larp also changes, assess

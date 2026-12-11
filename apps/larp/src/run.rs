@@ -100,8 +100,7 @@ pub fn run(
         inner: &resolver,
         dlls: &dlls,
     };
-    // The title's Bink exports go through the movie skipper when
-    // LARP_SKIP_BINK / LARP_SKIP_INTRO ask for it (bound as before otherwise).
+    // The title's Bink exports go through the movie skipper when skip_bink asks for it.
     let with_dlls = larp_hle::modules::bink::SkipMovies { inner: &with_dlls };
     let show = |name: &str, report: BindReport| {
         println!(
@@ -126,12 +125,12 @@ pub fn run(
     }
     // Native PlayStation button prompts (Cross / Circle / Square / Triangle / L1-R2 / Touchpad)
     // and PC Keyboard key-cap prompts:
-    //   LARP_PROMPTS=auto (default): PlayStation prompts if a DualSense/DS4 pad is connected
-    //   LARP_PROMPTS=playstation|ps|dualsense: force PlayStation prompts
-    //   LARP_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
-    //   LARP_PROMPTS=xbox: keep stock Xbox prompts
+    //   prompts=auto (default): PlayStation prompts if a DualSense/DS4 pad is connected
+    //   prompts=playstation|ps|dualsense: force PlayStation prompts
+    //   prompts=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
+    //   prompts=xbox: keep stock Xbox prompts
     {
-        let style = match prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref()) {
+        let style = match prompts_asked(larp_core::startup::read_os("prompts").as_deref()) {
             PromptsAsked::Auto => {
                 if larp_hle::modules::gameinput::playstation_pad_present() {
                     Some(larp_game::prompts::Style::PlayStation)
@@ -159,7 +158,7 @@ pub fn run(
     // Which processors title threads run on, before anything starts one.
     larp_hle::modules::placement::start();
     // The settings file before the hooks that read it.
-    larp_hle::settings::load(larp_hle::runtime::title().settings_file());
+    larp_hle::settings::load();
     if let Some(res) = larp_hle::settings::requested_resolution() {
         crate::hooks::ui_pool_for_resolution(
             &hash,
@@ -213,7 +212,7 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
-    // Mouse and keyboard (`LARP_MNK=1`): the mouse camera hook, before the title runs.
+    // Mouse and keyboard (`darner_mouse=1`): the mouse camera hook, before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::mousehook::install(image.base()) };
     let late = LateDlls {
@@ -298,7 +297,7 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
     Ok(())
 }
 
-/// Unless `LARP_UPSCALER=off` (or `0`): the title's FidelityFX upscaler is answered
+/// Unless `upscaler=off` (or `0`): the title's FidelityFX upscaler is answered
 /// by DLSS or FSR (`larp_gpu::dlss`, `larp_gpu::fsr`): the four
 /// FidelityFX imports go to the layer and the title's upscaler pick is
 /// detoured to the FidelityFX path. Everything is checked first (the build's
@@ -355,7 +354,7 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
     // never called.
     for (symbol, entry) in imports {
         image.hook_import(DLL, symbol, entry)?;
-        tracing::debug!("hook: {symbol} (LARP_UPSCALER)");
+        tracing::debug!("hook: {symbol} (upscaler)");
     }
     if crate::hooks::upscaler_mode(image.base(), &mode) {
         // Frame generation goes by the upscaler dispatch's inputs.
@@ -503,7 +502,7 @@ impl LoaderLock {
         result
     }
 }
-/// What `LARP_PROMPTS` asks for.
+/// What `prompts` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PromptsAsked {
     /// `auto`, and unset, empty or unknown: chosen at start.
@@ -514,7 +513,7 @@ enum PromptsAsked {
     Forced(larp_game::prompts::Style),
 }
 
-/// `LARP_PROMPTS`, as [`larp_core::switch::word`] reads it.
+/// `prompts`, as [`larp_core::switch::word`] reads it.
 fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
     use larp_game::prompts::Style;
     let words = [
@@ -528,7 +527,7 @@ fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
         "kb",
         "xbox",
     ];
-    match larp_core::switch::word_in("LARP_PROMPTS", value, &words) {
+    match larp_core::switch::word_in("prompts", value, &words) {
         Some("xbox") => PromptsAsked::Xbox,
         Some("playstation" | "ps" | "dualsense") => PromptsAsked::Forced(Style::PlayStation),
         Some("keys" | "keycaps" | "keyboard" | "kb") => PromptsAsked::Forced(Style::KeyCaps),

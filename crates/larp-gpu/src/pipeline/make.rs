@@ -464,7 +464,7 @@ fn keep_drawn_enabled(value: Option<&str>) -> bool {
 fn drawn_pipelines() -> &'static HashSet<String> {
     static DRAWN: OnceLock<HashSet<String>> = OnceLock::new();
     DRAWN.get_or_init(|| {
-        if keep_drawn_enabled(std::env::var("LARP_KEEP_DRAWN_PIPELINES").ok().as_deref()) {
+        if keep_drawn_enabled(larp_core::startup::read("keep_drawn_pipelines").ok().as_deref()) {
             super::created::drawn()
         } else {
             HashSet::new()
@@ -605,7 +605,7 @@ enum BudgetedWait {
 }
 
 /// A quad mask variant that is not lasting is never waited for unless
-/// `LARP_QUAD_VARIANT_WAIT=1` ([`quad_variant_waits`]), with or without a
+/// `quad_variant_wait=1` ([`quad_variant_waits`]), with or without a
 /// wait budget: its draw has the base pipeline meanwhile
 /// (`draw::State::quad_pipeline`). A lasting one (its pixel program bakes
 /// into a target kept across frames) keeps the default wait: drawn whole
@@ -630,7 +630,7 @@ fn budgeted_wait(
 }
 
 /// Whether a draw waits for its quad mask variant (`Pending::quad_of`)
-/// being made, `LARP_QUAD_VARIANT_WAIT=1` (the earlier behaviour). By
+/// being made, `quad_variant_wait=1` (the earlier behaviour). By
 /// default it does not: a variant not made yet is made on the thread that
 /// waits for it, the title's, a graphics compile of up to 2.7 s in one run
 /// at sea with the whole frame held. Drawn with its base pipeline meanwhile,
@@ -639,9 +639,9 @@ fn budgeted_wait(
 fn quad_variant_waits() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("LARP_QUAD_VARIANT_WAIT").as_deref() == Ok("1");
+        let on = larp_core::startup::read("quad_variant_wait").as_deref() == Ok("1");
         if on {
-            tracing::info!("pipelines: draws wait for their quad mask variant being made (LARP_QUAD_VARIANT_WAIT)");
+            tracing::info!("pipelines: draws wait for their quad mask variant being made (quad_variant_wait)");
         }
         on
     })
@@ -652,16 +652,16 @@ fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// Opt-in per-frame wait budget (`LARP_PIPELINE_WAIT_MS=<ms>`) for
+/// Opt-in per-frame wait budget (`pipeline_wait_ms=<ms>`) for
 /// non-lasting graphics pipelines. Unset or 0 keeps the default wait path.
 fn pipeline_wait_budget() -> Option<Duration> {
     static BUDGET: OnceLock<Option<Duration>> = OnceLock::new();
     *BUDGET.get_or_init(|| {
-        let budget = parse_wait_budget(std::env::var("LARP_PIPELINE_WAIT_MS").ok().as_deref());
+        let budget = parse_wait_budget(larp_core::startup::read("pipeline_wait_ms").ok().as_deref());
         if let Some(d) = budget {
             tracing::info!(
                 budget_ms = d.as_millis() as u64,
-                "pipelines: graphics pipelines use opt-in per-frame wait budget (LARP_PIPELINE_WAIT_MS)"
+                "pipelines: graphics pipelines use opt-in per-frame wait budget (pipeline_wait_ms)"
             );
         }
         budget
@@ -706,7 +706,7 @@ pub(crate) fn feed_watchdog_at(at: usize) {
 
 /// Whether the watchdog is fed for the whole run and not only while a title
 /// thread waits for a pipeline: with GPU-based validation on
-/// (`LARP_D3D12_GBV` with the debug layer; [`crate::host::d3d12_gbv_on`]). Validation
+/// (`d3d12_gbv` with the debug layer; [`crate::host::d3d12_gbv_on`]). Validation
 /// patches every shader, a pipeline's first use then takes a third of a
 /// second to a second with no title thread in [`wait_for`], and the
 /// world's first frame outlasts the watchdog's 30 seconds (one run
@@ -1139,7 +1139,7 @@ pub(crate) fn shared(p: Pending) -> Arc<Pending> {
 }
 
 /// Hands `p` to the workers unless it is queued or made, or one of its
-/// shaders is skipped (`LARP_SKIP_PIPELINES`).
+/// shaders is skipped (`skip_pipelines`).
 fn queue(p: &Arc<Pending>) {
     // One made and released already has its blob: its first draw makes it,
     // unless the title created it during its world's load: a blob on disk
@@ -1166,7 +1166,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
     // The world's load (after the menu's hold, before the render phases):
-    // kept once made (`LARP_KEEP_WORLD_LOAD=1`, opt-in). Otherwise these
+    // kept once made (`keep_world_load=1`, opt-in). Otherwise these
     // are made and let go with nothing asking, and the world's first frames
     // make them again at their draws (139 in the first second of one run, a
     // 1.6 s frame).
@@ -1217,7 +1217,7 @@ fn world_load_may_mark(marked: u64, commit_low: bool) -> bool {
     marked < WORLD_LOAD_MAX && !commit_low
 }
 
-/// Whether `LARP_KEEP_WORLD_LOAD` keeps the pipelines made for the world's
+/// Whether `keep_world_load` keeps the pipelines made for the world's
 /// load: opt-in, only when it is `1`.
 fn parse_keep_world_load(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "1")
@@ -1225,7 +1225,7 @@ fn parse_keep_world_load(value: Option<&str>) -> bool {
 
 fn keep_world_load() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_keep_world_load(std::env::var("LARP_KEEP_WORLD_LOAD").ok().as_deref()))
+    *ON.get_or_init(|| parse_keep_world_load(larp_core::startup::read("keep_world_load").ok().as_deref()))
 }
 
 /// The detour of the title's render-phase build is placed
@@ -1241,7 +1241,7 @@ static HOLD_ENDED_MS: AtomicU64 = AtomicU64::new(0);
 const WORLD_LOAD_WINDOW_MS: u64 = 600_000;
 
 /// The menu's hold ended: opens the world-load window ([`in_world_load`]).
-/// The clock is read only with `LARP_KEEP_WORLD_LOAD=1`.
+/// The clock is read only with `keep_world_load=1`.
 fn note_hold_ended() {
     if keep_world_load() {
         HOLD_ENDED_MS.store(crate::host::now_ms().max(1), Ordering::Relaxed);
@@ -1384,7 +1384,7 @@ pub fn wait_until_all_made() {
         tracing::info!(
             world_load_kept = WORLD_LOAD_KEPT.load(Ordering::Relaxed),
             world_load_marked = WORLD_LOAD_MARKED.load(Ordering::Relaxed),
-            "pipelines (LARP_KEEP_WORLD_LOAD): the world's load is over"
+            "pipelines (keep_world_load): the world's load is over"
         );
     }
 }
@@ -1706,7 +1706,7 @@ fn next(worker: usize) -> Arc<Pending> {
 /// less than [`BRAKE_LOW`] is left to commit on the PC (page-file growth
 /// counted, `crate::commit`), until [`BRAKE_HIGH`] is again, for at most
 /// [`BRAKE_FOR`] a time. What is made is on disk: a start after a stop goes
-/// on from there. `LARP_PIPELINE_COMMIT_BRAKE=0` turns it off.
+/// on from there. `pipeline_commit_brake=0` turns it off.
 const BRAKE_LOW: u64 = 6 << 30;
 const BRAKE_HIGH: u64 = 10 << 30;
 const BRAKE_FOR: Duration = Duration::from_secs(60);
@@ -1759,7 +1759,7 @@ fn commit_left_now() -> Option<u64> {
 
 fn braking(queue: &Queue) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("LARP_PIPELINE_COMMIT_BRAKE").is_none_or(|v| v != "0"))
+    if !*ON.get_or_init(|| larp_core::startup::read_os("pipeline_commit_brake").is_none_or(|v| v != "0"))
         || queue.queued.is_empty()
     {
         return false;
@@ -1774,7 +1774,7 @@ fn braking(queue: &Queue) -> bool {
         BrakeEvent::Started => tracing::warn!(
             "host pipeline workers: {:.1} GB is left to commit on this PC; they make only what draws ask for until \
              {:.0} GB is again, at most {} s. If it stays this low, close the game: the pipelines made so far are on \
-             disk (LARP_PIPELINE_COMMIT_BRAKE=0 turns this off)",
+             disk (pipeline_commit_brake=0 turns this off)",
             gib(left),
             gib(BRAKE_HIGH),
             BRAKE_FOR.as_secs(),
@@ -1829,8 +1829,7 @@ fn memory_line(queue: &Queue) {
 /// 83,579 listed pipelines anew in 253 s.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let env_val = std::env::var("LARP_PRELOAD_THREADS")
-        .or_else(|_| std::env::var("LARP_PRELOAD_CPU"))
+    let env_val = larp_core::startup::read("preload_threads")
         .ok();
     let workers = match env_val.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("low") => (logical / 4).max(1),
@@ -2092,10 +2091,10 @@ fn say_drained() {
 
 /// Breakable-glass alpha prepass pixel shader that crashes AMD's `amdxc64`
 /// shader compiler on RX 9060 XT / 9070 XT (RDNA 3/4). Skipped automatically
-/// on AMD GPUs unless `LARP_AMD_GLASS_PREPASS=1`.
+/// on AMD GPUs unless `amd_glass_prepass=1`.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
-/// Parses `LARP_LEAVE_OUT` hashes (with an optional `0x` prefix) and invalid entries.
+/// Parses `leave_out` hashes (with an optional `0x` prefix) and invalid entries.
 fn parse_leave_out(value: Option<&str>) -> (Vec<String>, Vec<String>) {
     let mut hashes = Vec::new();
     let mut invalid = Vec::new();
@@ -2120,17 +2119,17 @@ fn parse_leave_out(value: Option<&str>) -> (Vec<String>, Vec<String>) {
     (hashes, invalid)
 }
 
-/// Shader hashes whose pipelines are skipped via `LARP_LEAVE_OUT=<hash>[,...]`.
+/// Shader hashes whose pipelines are skipped via `leave_out=<hash>[,...]`.
 fn leave_out() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     HASHES.get_or_init(|| {
-        let value = std::env::var("LARP_LEAVE_OUT").ok();
+        let value = larp_core::startup::read("leave_out").ok();
         let (hashes, invalid) = parse_leave_out(value.as_deref());
         if !invalid.is_empty() {
             tracing::warn!(
                 invalid = ?invalid,
                 valid = hashes.len(),
-                "LARP_LEAVE_OUT ignored invalid shader hash entries"
+                "leave_out ignored invalid shader hash entries"
             );
         }
         hashes
@@ -2139,7 +2138,7 @@ fn leave_out() -> &'static [String] {
 
 fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
     static KEEP: OnceLock<bool> = OnceLock::new();
-    if *KEEP.get_or_init(|| std::env::var_os("LARP_AMD_GLASS_PREPASS").is_some_and(|v| v == "1")) {
+    if *KEEP.get_or_init(|| larp_core::startup::read_os("amd_glass_prepass").is_some_and(|v| v == "1")) {
         return false;
     }
     static IS_AMD: OnceLock<bool> = OnceLock::new();
@@ -2149,10 +2148,10 @@ fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
 
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
-        return Some("named in LARP_LEAVE_OUT");
+        return Some("named in leave_out");
     }
     if amd_glass_left_out(shaders) {
-        return Some("AMD amdxc64 breakable-glass prepass crash workaround (LARP_AMD_GLASS_PREPASS=1 keeps it)");
+        return Some("AMD amdxc64 breakable-glass prepass crash workaround (amd_glass_prepass=1 keeps it)");
     }
     None
 }
@@ -2230,7 +2229,7 @@ mod tests {
     #[test]
     fn quad_mask_variants_skip_wait_while_normal_pipelines_keep_default_and_budget_guards() {
         let b = Some(Duration::from_millis(8));
-        // With LARP_QUAD_VARIANT_WAIT=1, an unset budget keeps the default path.
+        // With quad_variant_wait=1, an unset budget keeps the default path.
         for lasting in [false, true] {
             for is_quad in [false, true] {
                 for dropped_once in [false, true] {

@@ -237,8 +237,7 @@ extern "system" fn create_queue(
 fn staging_override() -> Option<u64> {
     static BYTES: OnceLock<Option<u64>> = OnceLock::new();
     *BYTES.get_or_init(|| {
-        std::env::var("LARP_DSTORAGE_STAGING_MB")
-            .or_else(|_| std::env::var("DARNER_DSTORAGE_STAGING_MB"))
+        larp_core::startup::read("dstorage_staging_mb")
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
             .map(|mb| mb.clamp(16, 512) << 20)
@@ -574,7 +573,7 @@ fn total_ram_gib() -> Option<u64> {
 
 /// Physical-RAM worker tiers matching `larp_gpu::pipeline::make::memory_cap`.
 ///
-/// Unset `LARP_DSTORAGE_WORKERS` shares system RAM with concurrent host
+/// Unset `dstorage_workers` shares system RAM with concurrent host
 /// D3D12 pipeline compilation (~400–600 MiB working set per compile worker,
 /// capped by the same tiers) and DirectStorage staging (`STAGING` = 32 MiB
 /// default, plus per-worker decode allocations and thread stacks). Bounding
@@ -583,7 +582,7 @@ fn total_ram_gib() -> Option<u64> {
 /// `GlobalMemoryStatusEx` rounds `ullTotalPhys >> 30` down, so 16/24/32/64 GiB
 /// hosts typically report 15/23/31/63 GiB) prevents thread/allocator pressure
 /// on high-core-count, 16–32 GiB PCs while workers run at
-/// `THREAD_PRIORITY_BELOW_NORMAL`. Explicit `LARP_DSTORAGE_WORKERS` /
+/// `THREAD_PRIORITY_BELOW_NORMAL`. Explicit `dstorage_workers` /
 /// `DARNER_DSTORAGE_WORKERS` stays uncapped by RAM (`clamp(1, 64)`).
 fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
@@ -629,8 +628,7 @@ fn scheduler() -> Option<&'static Scheduler> {
     STARTED.call_once(|| {
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
         let default_workers = dstorage_workers_for(total_ram_gib(), parallelism);
-        let workers = std::env::var("LARP_DSTORAGE_WORKERS")
-            .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
+        let workers = larp_core::startup::read("dstorage_workers")
             .ok()
             .and_then(|s| s.trim().parse::<usize>().ok())
             .map(|n| n.clamp(1, 64))
@@ -1929,14 +1927,14 @@ mod reader_tests {
     /// Random 48 KiB reads from every core for 5 s, through the one handle
     /// and through a handle per worker, each from its own half of the file
     /// (so neither finds the other's reads cached):
-    /// `LARP_READ_BENCH_FILE=<a large file> cargo test -p larp-hle --release read_bench -- --ignored --nocapture`.
+    /// `read_bench_file=<a large file> cargo test -p larp-hle --release read_bench -- --ignored --nocapture`.
     #[test]
     #[ignore = "benchmark"]
     fn read_bench() {
         const READ: u64 = 48 << 10;
         const SECONDS: u64 = 5;
-        let Some(path) = std::env::var_os("LARP_READ_BENCH_FILE") else {
-            println!("set LARP_READ_BENCH_FILE");
+        let Some(path) = larp_core::startup::read_os("read_bench_file") else {
+            println!("set read_bench_file");
             return;
         };
         let file = std::fs::File::open(&path).unwrap();

@@ -20,6 +20,34 @@ fn sanitize_text(input: &str) -> String {
     out
 }
 
+fn redact_config_paths(text: &str) -> String {
+    use larp_core::config::settings_header;
+    use larp_core::startup::{Input, SETTINGS};
+
+    let mut redacted = String::new();
+    let mut section = "";
+    for line in text.lines() {
+        let line = line.trim_start_matches('\u{feff}');
+        if let Some(header) = settings_header(line) {
+            section = header;
+        }
+        if let Some((key, _)) = line.split_once('=') {
+            let key = key.trim();
+            if SETTINGS.iter().any(|setting| {
+                matches!(setting.input, Input::Path) && setting.section.eq_ignore_ascii_case(section)
+                    && setting.key.eq_ignore_ascii_case(key)
+            }) {
+                redacted.push_str(key);
+                redacted.push_str(" = <redacted>\n");
+                continue;
+            }
+        }
+        redacted.push_str(line);
+        redacted.push('\n');
+    }
+    redacted
+}
+
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in data {
@@ -152,20 +180,22 @@ fn write_zip_unique_with(
     }
 }
 pub fn run() -> Result<()> {
-    let exe = std::env::current_exe().context("locating larp.exe")?;
-    let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));
-    let root = bin_dir.parent().unwrap_or(bin_dir);
+    let settings = larp_core::startup::settings_file().context("locating settings.ini")?;
+    let root = settings.path().parent().context("locating the runtime directory")?;
 
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    if settings.exists() {
+        let clean = sanitize_text(&redact_config_paths(&settings.document().text()));
+        entries.push(("settings.ini".to_owned(), clean.into_bytes()));
+    }
     let mut add_file = |zip_name: String, path: &Path| {
         if let Ok(text) = fs::read_to_string(path) {
-            let clean = sanitize_text(&text);
-            entries.push((zip_name, clean.into_bytes()));
+            entries.push((zip_name, sanitize_text(&text).into_bytes()));
         }
     };
 
     // 1. logs\*.log beside larp
-    for dir in [root.join("logs"), bin_dir.join("logs")] {
+    for dir in [root.join("logs"), root.join("bin").join("logs")] {
         if let Ok(rd) = fs::read_dir(&dir) {
             for ent in rd.flatten() {
                 let p = ent.path();
@@ -178,29 +208,13 @@ pub fn run() -> Result<()> {
         }
     }
 
-    // 2. options.ini & controls.ini
-    for name in ["options.ini", "controls.ini"] {
-        let p = root.join(name);
-        if p.is_file() {
-            add_file(name.to_owned(), &p);
-        }
-    }
-
-    // 3. data\*\crashes.log & settings.ini
-    let data_dir = std::env::var_os("LARP_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("data"));
+    let data_dir = larp_core::Config::load()?.data_dir;
     if let Ok(rd) = fs::read_dir(&data_dir) {
         for ent in rd.flatten() {
             let sub = ent.path();
             if sub.is_dir() {
                 let title_id = sub.file_name().unwrap_or_default().to_string_lossy();
-                for fname in ["crashes.log", "settings.ini"] {
-                    let p = sub.join(fname);
-                    if p.is_file() {
-                        add_file(format!("data/{title_id}/{fname}"), &p);
-                    }
-                }
+                add_file(format!("data/{title_id}/crashes.log"), &sub.join("crashes.log"));
             }
         }
     }
@@ -213,6 +227,7 @@ pub fn run() -> Result<()> {
     } else {
         root.to_path_buf()
     };
+    larp_core::ensure_outside_repo(&out_dir)?;
     let zip_path = write_zip_unique(&out_dir, stamp, &entries)?;
 
     for (name, _) in &entries {

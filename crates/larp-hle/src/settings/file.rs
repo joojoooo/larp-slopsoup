@@ -1,32 +1,5 @@
-//! The settings file: an ini of `key = value` lines under `[section]`
-//! headers, with `;` or `#` comments. Kept as its lines, so that a value
-//! changed from the menu replaces its one line and every comment stays.
-
+use larp_core::config::STARTUP_SECTION;
 use larp_game::settings::{Page, SETTINGS, Setting, When};
-
-#[derive(Clone)]
-pub(super) struct File {
-    lines: Vec<String>,
-}
-
-/// One `key = value` line: its number (from 1), the key and the value,
-/// trimmed, without an inline comment.
-pub(super) struct Entry<'a> {
-    pub(super) line: usize,
-    pub(super) key: &'a str,
-    pub(super) value: &'a str,
-}
-
-/// A line's key and value, if it is a `key = value` line.
-fn entry(line: &str) -> Option<(&str, &str)> {
-    let t = line.trim();
-    if t.is_empty() || t.starts_with([';', '#', '[']) {
-        return None;
-    }
-    let (key, value) = t.split_once('=')?;
-    let value = value.split([';', '#']).next().unwrap_or("");
-    Some((key.trim(), value.trim()))
-}
 
 /// The section a page's options are in.
 pub(super) fn section(page: Page) -> &'static str {
@@ -37,81 +10,15 @@ pub(super) fn section(page: Page) -> &'static str {
         Page::Controls => "controls",
         Page::Experimental => "experimental",
         Page::Untested => "untested",
-    }
-}
-
-impl File {
-    pub(super) fn parse(text: &str) -> File {
-        File {
-            lines: text.lines().map(str::to_owned).collect(),
-        }
-    }
-
-    /// Lines that are not entries, comments, blank or a section header.
-    pub(super) fn strays(&self) -> impl Iterator<Item = usize> + '_ {
-        self.lines.iter().enumerate().filter_map(|(i, l)| {
-            let t = l.trim();
-            let plain = t.is_empty()
-                || t.starts_with([';', '#'])
-                || (t.starts_with('[') && t.ends_with(']'));
-            (!plain && entry(l).is_none()).then_some(i + 1)
-        })
-    }
-
-    pub(super) fn entries(&self) -> impl Iterator<Item = Entry<'_>> {
-        self.lines.iter().enumerate().filter_map(|(i, l)| {
-            entry(l).map(|(key, value)| Entry {
-                line: i + 1,
-                key,
-                value,
-            })
-        })
-    }
-
-    /// `key = value` in place of the key's last line; a key the file does
-    /// not have goes at the end of its section, a section it does not have
-    /// at the end of the file.
-    pub(super) fn set(&mut self, key: &str, value: &str, page: Page) {
-        let line = format!("{key} = {value}");
-        if let Some(i) = self
-            .lines
-            .iter()
-            .rposition(|l| entry(l).is_some_and(|(k, _)| k == key))
-        {
-            self.lines[i] = line;
-            return;
-        }
-        let header = format!("[{}]", section(page));
-        match self.lines.iter().position(|l| l.trim() == header) {
-            Some(start) => {
-                // After the section's last entry, or its header.
-                let end = self.lines[start + 1..]
-                    .iter()
-                    .position(|l| l.trim().starts_with('['))
-                    .map_or(self.lines.len(), |n| start + 1 + n);
-                let after = (start + 1..end)
-                    .rev()
-                    .find(|&i| entry(&self.lines[i]).is_some())
-                    .unwrap_or(start);
-                self.lines.insert(after + 1, line);
-            }
-            None => {
-                self.lines.push(String::new());
-                self.lines.push(header);
-                self.lines.push(line);
-            }
-        }
-    }
-
-    pub(super) fn text(&self) -> String {
-        let mut text = self.lines.join("\n");
-        text.push('\n');
-        text
+        Page::Startup => STARTUP_SECTION,
     }
 }
 
 /// The values an option takes, for its comment and for a warning.
 pub(super) fn values(setting: &Setting) -> String {
+    if setting.key == "frame_rate" {
+        return format!("default ({} FPS) or 1 to 1000 FPS", super::DEFAULT_FRAME_RATE);
+    }
     let numbers: Vec<Option<i64>> = setting
         .choices
         .iter()
@@ -176,13 +83,14 @@ pub(super) fn default_text() -> String {
 ; console build has no menu for, and the layer's own options.
 ;
 ; `default` uses the title's value for its options and the layer's value for its own options.
-; The menu over the game (F10) shows the same options and writes
-; each change here at once, keeping these comments. An environment variable that sets the same thing
-; (each option's comment names it) wins over this file. Unknown keys and values not listed are
-; reported in the log and ignored.
+; The F10 menu writes changes here. Start Larp again to apply changes marked Restart.
+; Unknown keys and values are reported in the log.
 ",
     );
     for page in Page::ALL {
+        if page == Page::Startup {
+            continue;
+        }
         out.push('\n');
         if page == Page::Untested {
             out.push_str(
@@ -194,13 +102,29 @@ pub(super) fn default_text() -> String {
         for s in SETTINGS.iter().filter(|s| s.page == page) {
             out.push('\n');
             out.push_str(&format!("; {}. {}\n", s.label, s.about));
-            let mut tail = format!("Values: {}. {}", values(s), when(s.when));
-            if let Some(var) = s.env {
-                tail.push_str(&format!(" {var} wins over it."));
-            }
+            let tail = format!("Values: {}. {}", values(s), when(s.when));
             out.push_str(&format!("; {tail}\n"));
             out.push_str(&format!("{} = default\n", s.key));
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use larp_core::config::{Ini, is_menu_section};
+
+    #[test]
+    fn menu_changes_leave_launcher_and_binding_sections_intact() {
+        let launch = "[LAUNCH] # before game start\nframe_rate = 120\n";
+        let darner = "[darner_bindings]\nA = Space\n";
+        let mut file = Ini::parse(&format!("[picture]\nframe_rate = 40\n\n{launch}\n{darner}"));
+        let mut entries = file.entries().filter(|entry| is_menu_section(entry.section));
+        let value = entries.next().unwrap().value();
+        assert_eq!(value, "40");
+        assert_eq!(entries.count(), 0);
+        file.set_menu(section(Page::Graphics), "frame_rate", "60");
+        assert_eq!(file.text(), format!("[picture]\nframe_rate = 60\n\n{launch}\n{darner}"));
+    }
 }

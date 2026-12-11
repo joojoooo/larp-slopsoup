@@ -20,11 +20,13 @@
 
 mod file;
 mod menu;
+mod text_edit;
 
-use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use larp_core::config::{Ini, LAUNCH_SECTION, SettingsFile, is_menu_section};
+use larp_core::startup;
 use larp_game::hooks::SettingsManager;
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
 
@@ -34,7 +36,30 @@ pub use menu::{
 
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
-type Pick = Option<usize>;
+type Pick = Option<Picked>;
+const DEFAULT_FRAME_RATE: u32 = 60;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Picked {
+    Choice(usize),
+    Number(f64),
+}
+
+impl Picked {
+    fn value(self, def: &Setting) -> f64 {
+        match self {
+            Self::Choice(i) => def.choices[i].value,
+            Self::Number(value) => value,
+        }
+    }
+
+    fn text(self, def: &Setting) -> String {
+        match self {
+            Self::Choice(i) => def.choices[i].text.to_owned(),
+            Self::Number(value) => value.to_string(),
+        }
+    }
+}
 
 struct Opt {
     def: &'static Setting,
@@ -50,18 +75,16 @@ struct Opt {
     /// The title's own value as its blocks carry it where ours is not in
     /// them (read at its first apply for every option).
     title: Option<f64>,
-    /// The environment's value, when a variable fixes the option: its text
-    /// and the number.
-    env: Option<(String, f64)>,
 }
 
 impl Opt {
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
-        self.env
-            .as_ref()
-            .map(|e| e.1)
-            .or_else(|| self.running.map(|i| self.def.choices[i].value))
+        self.running.map(|value| value.value(self.def)).or_else(|| self.default_number())
+    }
+
+    fn default_number(&self) -> Option<f64> {
+        (self.def.key == "frame_rate").then_some(f64::from(DEFAULT_FRAME_RATE))
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -80,7 +103,8 @@ impl Opt {
 
     fn text(&self, pick: Pick) -> String {
         match pick {
-            Some(i) => self.def.choices[i].text.to_owned(),
+            Some(value) => value.text(self.def),
+            None if let Some(value) = self.default_number() => format!("default ({value})"),
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
             None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
                 "default (0)".to_owned()
@@ -95,7 +119,10 @@ impl Opt {
     /// Display text for the F10 overlay menu (localised, unlike [`Self::text`]).
     fn display_text(&self, pick: Pick) -> String {
         match pick {
-            Some(i) => display_choice(self.def.target, self.def.choices[i].text),
+            Some(value) => display_choice(self.def.target, &value.text(self.def)),
+            None if let Some(value) = self.default_number() => {
+                format!("{} ({value})", larp_core::i18n::text("menu.value.default"))
+            }
             None if let Some(ours) = self.def.target.layer_default() => {
                 let default_word = larp_core::i18n::text("menu.value.default");
                 let ours_label = match self.def.target {
@@ -134,9 +161,9 @@ impl Opt {
 }
 
 struct State {
-    path: PathBuf,
-    file: file::File,
+    file: SettingsFile,
     opts: Vec<Opt>,
+    startup: Option<Vec<Option<String>>>,
     menu: menu::Menu,
     /// The title's settings manager as the hooks found it, and whether its
     /// update is hooked (changes at once).
@@ -160,7 +187,7 @@ pub(super) fn menu_open() -> bool {
 fn keep_game_taa() -> bool {
     static KEEP: OnceLock<bool> = OnceLock::new();
     *KEEP.get_or_init(|| {
-        std::env::var("LARP_KEEP_GAME_TAA").is_ok_and(|v| {
+        larp_core::startup::read("keep_game_taa").is_ok_and(|v| {
             let trimmed = v.trim();
             trimmed == "1"
                 || trimmed.eq_ignore_ascii_case("true")
@@ -204,142 +231,29 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .iter()
         .position(|c| c.text.eq_ignore_ascii_case(value))
     {
-        return Some(Some(i));
+        return Some(Some(Picked::Choice(i)));
     }
     let n = value.parse::<f64>().ok()?;
-    s.choices
+    let preset = s.choices
         .iter()
         .position(|c| (c.value - n).abs() < 1e-4)
-        .map(Some)
+        .map(Picked::Choice);
+    if preset.is_some() {
+        return Some(preset);
+    }
+    let (min, max) = numeric_range(s)?;
+    ((min..=max).contains(&n) && (s.key != "frame_rate" || n.fract() == 0.0))
+        .then_some(Some(Picked::Number(n)))
 }
 
-/// The environment's value for `s`, if a variable fixes it.
-fn env(s: &Setting) -> Option<(String, f64)> {
-    let var = s.env?;
-    let text = std::env::var(var).ok()?;
-    let value = match s.target {
-        // One of the option's own values, by its text (as `settings.ini`
-        // takes it), or a part of the output's size.
-        Target::UpscalerScale => {
-            let t = text.trim();
-            s.choices
-                .iter()
-                .find(|c| c.text.eq_ignore_ascii_case(t))
-                .map(|c| c.value)
-                .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
-        }
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
-        // One of the option's own values, by its text, or its number; off
-        // (`off` or `0`) also leaves the title's upscaler unhooked
-        // (`larp_gpu::dlss::wanted`).
-        Target::Upscaler | Target::FrameGenerator => match text.trim() {
-            "0" if s.target == Target::Upscaler => Some(0.0),
-            "1" => Some(1.0),
-            "2" => Some(2.0),
-            "3" => Some(3.0),
-            "4" if s.target == Target::FrameGenerator => Some(4.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
-        },
-        // A strength from 0 to 1, or off.
-        Target::Sharpening => match text.trim() {
-            t if t.eq_ignore_ascii_case("off") => Some(0.0),
-            t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
-        },
-        Target::Borderless => match text.trim() {
-            "0" => Some(0.0),
-            "1" => Some(1.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
-        },
-        Target::Exposure => match text.trim() {
-            t if t.eq_ignore_ascii_case("off") => Some(0.0),
-            t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
-        },
-        Target::LegacyMul => s.choices.iter().find(|c| c.text == text.trim()).map(|c| c.value),
-        // One of the option's own values, by its text.
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
-        // Also the switch's old numbers, which the documented variable
-        // takes: 0 off, 1 on.
-        Target::AntiLag2 => match text.trim() {
-            "0" => Some(0.0),
-            "1" => Some(1.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
-        },
-        // The same, or the variable's numbers: 0 none, 1 or 2 one picture
-        // to each frame, 3 two, 4 three.
-        Target::FrameGeneration => match text.trim() {
-            "0" => Some(0.0),
-            "1" | "2" => Some(1.0),
-            "3" => Some(2.0),
-            "4" => Some(3.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
-        },
-        // One of the title's sizes, by its text (`2560x1440`).
-        Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
-        // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
-        // option's own values.
-        Target::TextureDetail | Target::DepthOfField | Target::Vignette | Target::WeatherFix | Target::UltimateEdition | Target::FirstPerson | Target::WorldSmith | Target::Kerosene | Target::DarnerMouse | Target::Hdr => match text.trim() {
-            "0" => Some(0.0),
-            "1" => Some(1.0),
-            "2" if s.target == Target::TextureDetail => Some(2.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
-        },
-        Target::FirstPersonFov => {
-            let trimmed = text.trim();
-            if trimmed.eq_ignore_ascii_case("title")
-                || trimmed.eq_ignore_ascii_case("default")
-                || trimmed.eq_ignore_ascii_case("off")
-                || trimmed == "0"
-            {
-                Some(0.0)
-            } else {
-                trimmed
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite() && (70.0..=120.0).contains(v))
-            }
-        }
-        Target::FirstPersonVehicleFov => {
-            let trimmed = text.trim();
-            if trimmed.eq_ignore_ascii_case("default")
-                || trimmed.eq_ignore_ascii_case("same")
-                || trimmed.eq_ignore_ascii_case("follow")
-            {
-                Some(-1.0)
-            } else if trimmed.eq_ignore_ascii_case("title")
-                || trimmed.eq_ignore_ascii_case("off")
-                || trimmed == "0"
-            {
-                Some(0.0)
-            } else {
-                trimmed
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite() && (70.0..=120.0).contains(v))
-            }
-        }
-        Target::RightStickKey(_) => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
-        Target::Language => {
-            let trimmed = text.trim();
-            if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
-                Some(-1.0)
-            } else {
-                larp_core::i18n::language_tag(trimmed)
-                    .and_then(|tag| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(tag)))
-                    .map(|c| c.value)
-            }
-        }
-    };
-    match value {
-        Some(v) => Some((text.trim().to_owned(), v)),
-        None => {
-            tracing::warn!("settings: {var}={text} is not a value this option takes, not used");
-            None
-        }
+fn numeric_range(setting: &Setting) -> Option<(f64, f64)> {
+    match (setting.key, setting.target) {
+        ("frame_rate", _) => Some((1.0, 1000.0)),
+        (_, Target::UpscalerScale) => Some((0.33, 1.0)),
+        (_, Target::Sharpening) => Some((0.0, 1.0)),
+        (_, Target::Exposure) => Some((-2.0, 2.0)),
+        (_, Target::FirstPersonFov | Target::FirstPersonVehicleFov) => Some((70.0, 120.0)),
+        _ => None,
     }
 }
 
@@ -446,29 +360,46 @@ fn ours_status(target: Target) -> String {
     }
 }
 
-/// Writes the file's text, through a new file put in its place.
-fn save(path: &Path, text: &str) -> std::io::Result<()> {
-    let new = path.with_extension("ini.new");
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)
+pub fn save_launch(game_dir: &str, console: &str) -> std::io::Result<()> {
+    let mut file = startup::settings_file().expect("settings initialized").clone();
+    file.update(|document, exists| {
+        if !exists {
+            *document = Ini::parse(&file::default_text());
+        }
+        document.set(LAUNCH_SECTION, "game_dir", game_dir);
+        document.set(LAUNCH_SECTION, "console", console);
+    })
 }
 
-/// Reads the settings file at `path`, writing it with its defaults first
-/// if there is none, and says in the log what it changes. Call before the
-/// title runs.
+fn reset_settings(s: &mut State) -> std::io::Result<()> {
+    s.file.replace(Ini::parse(&file::default_text()))?;
+    for opt in &mut s.opts {
+        opt.wanted = None;
+    }
+    if let Some(values) = &mut s.startup {
+        values.fill(None);
+    }
+    Ok(())
+}
+
+/// Apply a menu change to the current file so edits to launch options and
+/// bindings made while the game was open are preserved.
+fn save_setting(file: &mut SettingsFile, setting: &Setting, value: &str) -> std::io::Result<()> {
+    file.update(|document, _| document.set_menu(file::section(setting.page), setting.key, value))
+}
+
+fn save_startup(file: &mut SettingsFile, setting: &startup::Setting, value: &str) -> std::io::Result<()> {
+    file.update(|document, _| document.set(setting.section, setting.key, value))
+}
+
 /// Returns the explicitly requested output resolution `(width, height)` from
-/// `LARP_RESOLUTION` or `settings.ini`, or `None` when left at default.
+/// `settings.ini`, or `None` when left at default.
 pub fn requested_resolution() -> Option<(u32, u32)> {
     let guard = state();
     let s = guard.as_ref()?;
     for o in &s.opts {
         if matches!(o.def.target, Target::OutputSize { .. }) {
-            let val = o
-                .env
-                .as_ref()
-                .map(|(_, v)| *v)
-                .or_else(|| o.running.map(|i| o.def.choices[i].value));
-            if let Some(v) = val {
+            if let Some(v) = o.written() {
                 return Some(size_of(v));
             }
         }
@@ -489,36 +420,24 @@ pub fn trainer_unavailable(target: Target) {
     if let Some(opt) = guard.as_mut().and_then(|s| {
         s.opts.iter_mut().find(|o| o.def.target == target)
     }) {
-        opt.running = Some(0);
+        opt.running = Some(Picked::Choice(0));
     }
 }
 
-pub fn load(path: PathBuf) {
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let text = file::default_text();
-            match save(&path, &text) {
-                Ok(()) => println!(
-                    "settings       {} written with its defaults",
-                    path.display()
-                ),
-                Err(e) => tracing::warn!(
-                    "settings: {} not written ({e}), the defaults are used",
-                    path.display()
-                ),
+/// Applies the startup snapshot and prepares the F10 editor.
+pub fn load() {
+    let mut file = startup::settings_file().expect("settings initialized").clone();
+    if !file.exists() {
+        match file.update(|document, exists| {
+            if !exists {
+                *document = Ini::parse(&file::default_text());
             }
-            text
+        }) {
+            Ok(()) => println!("settings       {} written with its defaults", file.path().display()),
+            Err(error) => tracing::warn!(%error, path = %file.path().display(), "settings: using defaults"),
         }
-        Err(e) => {
-            tracing::warn!(
-                "settings: {} not read ({e}), the defaults are used",
-                path.display()
-            );
-            String::new()
-        }
-    };
-    let file = file::File::parse(&text);
+    }
+    let path = file.path();
     let mut opts: Vec<Opt> = SETTINGS
         .iter()
         .map(|def| Opt {
@@ -527,17 +446,16 @@ pub fn load(path: PathBuf) {
             running: None,
             queued: None,
             title: None,
-            env: env(def),
         })
         .collect();
-    for line in file.strays() {
+    for line in file.document().invalid_menu_lines() {
         tracing::warn!(
             "settings: {} line {line}: not a `key = value` line, ignored",
             path.display()
         );
     }
-    for e in file.entries() {
-        let Some(o) = opts.iter_mut().find(|o| o.def.key == e.key) else {
+    for e in file.document().entries().filter(|entry| is_menu_section(entry.section)) {
+        let Some(o) = opts.iter_mut().find(|o| o.def.key.eq_ignore_ascii_case(e.key)) else {
             tracing::warn!(
                 "settings: {} line {}: unknown key `{}`, ignored",
                 path.display(),
@@ -546,13 +464,13 @@ pub fn load(path: PathBuf) {
             );
             continue;
         };
-        match parse(o.def, e.value) {
+        match parse(o.def, e.value()) {
             Some(pick) => o.wanted = pick,
             None => tracing::warn!(
                 "settings: {} line {}: `{}` is not a value of {} ({}), ignored",
                 path.display(),
                 e.line,
-                e.value,
+                e.value(),
                 e.key,
                 file::values(o.def)
             ),
@@ -560,6 +478,9 @@ pub fn load(path: PathBuf) {
     }
     for o in &mut opts {
         o.running = o.wanted;
+        if o.def.key == "frame_rate" {
+            larp_gpu::frame::set_cap(o.written().map(|value| value as u32));
+        }
         if o.def.target == Target::LegacyMul {
             larp_gpu::shader_cache::set_legacy_mul_data(o.written() == Some(1.0));
         } else if o.def.target != Target::Language || o.written().is_some() {
@@ -571,19 +492,11 @@ pub fn load(path: PathBuf) {
         .filter(|o| o.wanted.is_some())
         .map(|o| format!("{}={}", o.def.key, o.text(o.wanted)))
         .collect();
-    let fixed: Vec<String> = opts
-        .iter()
-        .filter_map(|o| {
-            o.env
-                .as_ref()
-                .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or_default()))
-        })
-        .collect();
     println!(
-        "settings       {}: {}{}",
+        "settings       {}: {}",
         path.display(),
         if set.is_empty() {
-            "every option at default (the title's own values)".to_owned()
+            "using defaults".to_owned()
         } else {
             format!(
                 "{} of {} options set: {}",
@@ -591,25 +504,19 @@ pub fn load(path: PathBuf) {
                 opts.len(),
                 set.join(", ")
             )
-        },
-        if fixed.is_empty() {
-            String::new()
-        } else {
-            format!("; fixed by the environment: {}", fixed.join(", "))
         }
     );
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
-        let given = match (&o.env, o.running) {
-            (Some((_, v)), _) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
-            (None, Some(i)) => format!("{} from {}", o.def.choices[i].text, path.display()),
-            (None, None) => "the title's own, its saved setting".to_owned(),
+        let given = match o.running {
+            Some(value) => format!("{} from {}", value.text(o.def), path.display()),
+            None => "the title's own, its saved setting".to_owned(),
         };
         println!("resolution     the title's output size this run: {given}");
     }
     *state() = Some(State {
-        path,
         file,
         opts,
+        startup: Some(startup::saved().to_vec()),
         menu: menu::Menu::default(),
         manager: None,
         live: false,
@@ -623,17 +530,14 @@ fn alt_enter_switched(borderless: bool) {
     let mut guard = state();
     let Some(s) = guard.as_mut() else { return };
     let Some(option) = s.opts.iter_mut().find(|o| matches!(o.def.target, Target::Borderless)) else { return };
-    if option.env.is_some() || std::env::var("LARP_DISPLAY_MODE").is_ok_and(|v| !v.trim().is_empty()) {
-        return;
-    }
-    let to = Some(usize::from(borderless));
+    let to = Some(Picked::Choice(usize::from(borderless)));
     if option.wanted == to {
         return;
     }
     option.wanted = to;
     option.running = to;
-    s.file.set(option.def.key, option.def.choices[usize::from(borderless)].text, option.def.page);
-    if let Err(error) = save(&s.path, &s.file.text()) {
+    let value = option.def.choices[usize::from(borderless)].text;
+    if let Err(error) = save_setting(&mut s.file, option.def, value) {
         tracing::warn!(%error, "settings: could not save the window mode after Alt+Enter");
     }
 }
@@ -898,11 +802,6 @@ pub unsafe fn applying(block: *mut u8) {
                         o.number(was)
                     ));
                 }
-                if o.def.env == Some("LARP_FRAME_RATE") && o.env.is_some() && was != v {
-                    println!(
-                        "frame rate     the title's settings held a cap of {was} frames a second: made {v} (LARP_FRAME_RATE)"
-                    );
-                }
             }
         }
     }
@@ -985,10 +884,13 @@ pub unsafe fn asking(manager: usize) {
             continue;
         };
         o.running = pick;
+        if o.def.key == "frame_rate" {
+            larp_gpu::frame::set_cap(o.written().map(|value| value as u32));
+        }
         if o.def.target.in_block()
             && let Some(v) = effective_block_value(
                 o.def.key,
-                pick.map(|i| o.def.choices[i].value),
+                o.written(),
                 external_upscaler,
                 keep_taa,
             )
@@ -1036,12 +938,10 @@ fn thread() -> String {
 }
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use larp_game::settings::{BLOCK_SIZE, SETTINGS, Setting, Target};
+    use larp_game::settings::{BLOCK_SIZE, SETTINGS, Target};
 
     use super::{
-        Opt, Pick, State, applying, env, file, get, menu, parse, put, state,
+        Opt, Pick, Picked, SettingsFile, State, applying, get, menu, parse, put, state,
     };
 
 
@@ -1064,15 +964,14 @@ mod tests {
         // title's value as read.
         let apply = |pick: Pick| {
             *state() = Some(State {
-                path: PathBuf::new(),
-                file: file::File::parse(""),
+                file: SettingsFile::read(std::env::temp_dir().join("larp-settings-taa-test.ini")).unwrap(),
+                startup: None,
                 opts: vec![Opt {
                     def: taa,
                     wanted: pick,
                     running: pick,
                     queued: None,
                     title: None,
-                    env: None,
                 }],
                 menu: menu::Menu::default(),
                 manager: None,
@@ -1092,7 +991,7 @@ mod tests {
         };
         assert_eq!(apply(None), (Some(TITLE), Some(TITLE)));
         for (i, c) in taa.choices.iter().enumerate() {
-            assert_eq!(apply(Some(i)), (Some(c.value), Some(TITLE)), "taa {}", c.text);
+            assert_eq!(apply(Some(Picked::Choice(i))), (Some(c.value), Some(TITLE)), "taa {}", c.text);
         }
     }
 
@@ -1104,7 +1003,6 @@ mod tests {
             let def = SETTINGS.iter().find(|s| s.target == target).unwrap();
             assert_eq!(def.page, Page::Gameplay);
             assert_eq!(def.target.layer_default(), Some("off"));
-            assert_eq!(def.env, None);
 
             let on = parse(def, "on").unwrap();
             let off = parse(def, "off").unwrap();
@@ -1114,7 +1012,6 @@ mod tests {
                 running: parse(def, "default").unwrap(),
                 queued: None,
                 title: None,
-                env: None,
             };
             assert!(matches!(opt.when(true), When::Start(_)));
             assert_eq!(opt.written(), None);
@@ -1129,48 +1026,32 @@ mod tests {
     #[test]
     fn antilag2_takes_its_two_values_by_text_or_number() {
         let s = SETTINGS.iter().find(|s| s.key == "antilag2").expect("the anti-lag option");
-        assert_eq!(parse(s, "off"), Some(Some(0)));
-        assert_eq!(parse(s, "on"), Some(Some(1)));
-        assert_eq!(parse(s, "0"), Some(Some(0)));
-        assert_eq!(parse(s, "1"), Some(Some(1)));
+        assert_eq!(parse(s, "off"), Some(Some(Picked::Choice(0))));
+        assert_eq!(parse(s, "on"), Some(Some(Picked::Choice(1))));
+        assert_eq!(parse(s, "0"), Some(Some(Picked::Choice(0))));
+        assert_eq!(parse(s, "1"), Some(Some(Picked::Choice(1))));
         assert_eq!(parse(s, "boost"), None);
     }
 
-    /// `upscaler_mode` read from a variable of its own, so no other test
-    /// or the user's environment can race it.
-    fn scale_from_env(value: &str) -> Option<(String, f64)> {
-        const VAR: &str = "LARP_TEST_663_UPSCALER_SCALE";
-        let def = SETTINGS
-            .iter()
-            .find(|s| s.target == Target::UpscalerScale)
-            .unwrap();
-        let s = Setting {
-            env: Some(VAR),
-            ..*def
-        };
-        // SAFETY: only this test reads or writes this variable.
-        unsafe { std::env::set_var(VAR, value) };
-        let got = env(&s);
-        // SAFETY: as above.
-        unsafe { std::env::remove_var(VAR) };
-        got
+    #[test]
+    fn settings_file_accepts_custom_fps_and_scale() {
+        let frame_rate = SETTINGS.iter().find(|setting| setting.key == "frame_rate").unwrap();
+        let scale = SETTINGS.iter().find(|setting| setting.target == Target::UpscalerScale).unwrap();
+        assert_eq!(parse(frame_rate, "120"), Some(Some(Picked::Number(120.0))));
+        assert_eq!(parse(frame_rate, "120.5"), None);
+        assert_eq!(parse(scale, "0.75"), Some(Some(Picked::Number(0.75))));
+        assert_eq!(parse(scale, "0.2"), None);
     }
 
     #[test]
-    fn upscaler_scale_env_takes_the_choice_names() {
-        assert_eq!(
-            scale_from_env("quality"),
-            Some(("quality".to_owned(), 2.0 / 3.0))
-        );
-        assert_eq!(
-            scale_from_env(" Ultra Performance "),
-            Some(("Ultra Performance".to_owned(), 1.0 / 3.0))
-        );
-        assert_eq!(scale_from_env("NATIVE"), Some(("NATIVE".to_owned(), 1.0)));
-        // A number still works, in range only.
-        assert_eq!(scale_from_env("0.75"), Some(("0.75".to_owned(), 0.75)));
-        assert_eq!(scale_from_env("0.2"), None);
-        assert_eq!(scale_from_env("junk"), None);
+    fn frame_rate_uses_the_package_default_when_unset_or_reset() {
+        let def = SETTINGS.iter().find(|setting| setting.key == "frame_rate").unwrap();
+        let mut option = Opt { def, wanted: None, running: None, queued: None, title: None };
+        assert_eq!(option.written(), Some(60.0));
+        option.running = parse(def, "40").unwrap();
+        assert_eq!(option.written(), Some(40.0));
+        option.running = parse(def, "default").unwrap();
+        assert_eq!(option.written(), Some(60.0));
     }
 
     #[test]

@@ -4,8 +4,6 @@ use std::borrow::Cow;
 use std::fmt::Display;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const LANGUAGE: &str = "LARP_LANGUAGE";
-
 struct Catalog {
     tag: &'static str,
     name: &'static str,
@@ -74,9 +72,9 @@ fn select_index<T: AsRef<str>>(
 
 pub fn initialize(explicit: Option<&str>) {
     let specified = explicit.map(str::trim).filter(|tag| !tag.is_empty());
-    let env = specified.is_none().then(|| std::env::var(LANGUAGE).ok()).flatten();
+    let saved = crate::startup::value("language");
     let system = std::iter::once_with(system_languages).flatten();
-    let idx = select_index(specified, env.as_deref(), system);
+    let idx = select_index(specified, saved, system);
     SELECTED.store(idx, Ordering::Release);
 }
 

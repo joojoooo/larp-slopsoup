@@ -1,10 +1,10 @@
-//! Skipping the title's Bink movies (`LARP_SKIP_BINK`). The title's own
+//! Skipping the title's Bink movies (`skip_bink`). The title's own
 //! Bink DLL stays loaded and opens every movie as before, but a movie that is
 //! skipped is put on its last frame before its first one is shown and no
 //! frame of it is decoded, so the title's own end-of-movie check ends it at
 //! once. Off unless asked for: `1` skips the movies that do not loop (logos,
 //! intros), `all` those that loop too (menu backgrounds, which then stay
-//! dark). `LARP_SKIP_INTRO=1` skips only the intro, straight to the menu:
+//! dark). `skip_bink=intro` skips only the intro:
 //! the title opens its movies from memory, so no name reaches the DLL, and
 //! the intro is the first movie, skipped only when its size and length are
 //! the intro's ([`INTRO`]); no later movie is skipped.
@@ -59,11 +59,12 @@ fn parse_mode(value: Option<&OsStr>) -> Mode {
     match value.trim() {
         "" | "0" => Mode::Off,
         "1" => Mode::NotLooping,
+        v if v.eq_ignore_ascii_case("intro") => Mode::Intro,
         v if v.eq_ignore_ascii_case("all") => Mode::All,
         v => {
             tracing::warn!(
                 value = v,
-                "LARP_SKIP_BINK: expected 1 or all; not skipping"
+                "skip_bink: expected 1, intro, or all"
             );
             Mode::Off
         }
@@ -128,12 +129,9 @@ static MOVIES: Mutex<Option<HashMap<usize, bool>>> = Mutex::new(None);
 /// The address an import of `dll!name` found at `address` is bound to:
 /// a wrapper when movies are skipped and it is a wrapped Bink export.
 pub fn wrap(dll: &str, name: &str, address: usize) -> usize {
-    static FROM_ENV: OnceLock<Mode> = OnceLock::new();
-    let mode = *FROM_ENV.get_or_init(|| {
-        let mut mode = parse_mode(std::env::var_os("LARP_SKIP_BINK").as_deref());
-        if mode == Mode::Off && std::env::var("LARP_SKIP_INTRO").is_ok_and(|v| v.trim() == "1") {
-            mode = Mode::Intro;
-        }
+    static MODE: OnceLock<Mode> = OnceLock::new();
+    let mode = *MODE.get_or_init(|| {
+        let mode = parse_mode(larp_core::startup::read_os("skip_bink").as_deref());
         if mode != Mode::Off {
             tracing::info!(?mode, "Bink movies are skipped");
         }
@@ -252,7 +250,7 @@ wrapper!(next_frame, 7, 0);
 wrapper!(goto, 8, 0);
 
 /// Resolves through `inner`, binding the title's Bink exports to the
-/// wrappers above when `LARP_SKIP_BINK` asks for it.
+/// wrappers above when `skip_bink` asks for it.
 pub struct SkipMovies<'a> {
     pub inner: &'a dyn ImportResolver,
 }

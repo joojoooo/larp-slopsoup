@@ -1160,7 +1160,7 @@ fn read_late(late: &Late, by_drain: bool) {
     #[cfg(feature = "diagnostics")]
     late.hosted.read_for_copy(late.address, &late.shape, _missing);
     // (Bytes not there are counted in diagnostics builds only, and with
-    // `LARP_VANISH_LOG`.)
+    // `vanish_log`.)
     if _missing > 0 && vanish_on() {
         VANISH[V_MISSING].fetch_add(1, Relaxed);
         VANISH[V_MISSING_BYTES].fetch_add(_missing, Relaxed);
@@ -4362,13 +4362,13 @@ pub(crate) fn nulled() {
     }
 }
 
-/// `LARP_VANISH_LOG=1`: counts, in any build, of what can show a texture
+/// `vanish_log=1`: counts, in any build, of what can show a texture
 /// as nothing for a while (a slot made null, a view resolved to no
 /// texture, a texture read with levels not there), said every report
 /// ([`vanish_report`]): for objects that vanish for a moment.
 fn vanish_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_VANISH_LOG").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| larp_core::startup::read("vanish_log").is_ok_and(|v| v.trim() == "1"))
 }
 
 const V_NULLED: usize = 0;
@@ -4386,7 +4386,7 @@ pub(crate) fn vanish_report() {
     }
     let c: [u64; 6] = std::array::from_fn(|i| VANISH[i].swap(0, Relaxed));
     tracing::info!(
-        "vanish (LARP_VANISH_LOG): since the last line: slots made null after their texture's memory was released {}; views resolved to no texture: a mip handle with none yet {}, no entry at the address {}, another texture's entry {}; textures read with shown levels not there (zeros) {} ({:.2} MB)",
+        "vanish (vanish_log): since the last line: slots made null after their texture's memory was released {}; views resolved to no texture: a mip handle with none yet {}, no entry at the address {}, another texture's entry {}; textures read with shown levels not there (zeros) {} ({:.2} MB)",
         c[V_NULLED],
         c[V_CREATION],
         c[V_NO_ENTRY],

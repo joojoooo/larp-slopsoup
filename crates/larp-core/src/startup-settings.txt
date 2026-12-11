@@ -1,0 +1,173 @@
+# Group | key or @launch key | input | label | description
+
+Launch & paths|@game_dir|path|Game folder|Folder containing game_scarlett_master.exe. Clear it to choose the folder on the next launch.
+Launch & paths|@console|choice,series-s,series-x|Console mode|Selects the Series S or Series X title profile. Applied when Larp starts again.
+Launch & paths|@show_intro|switch,off|Show intro|Plays the game's normal intro when starting from start.cmd. Default skips to the title menu.
+Launch & paths|@stream_budget|int,1,9999999|Streaming budget (MB)|Lowers the selected console's texture and geometry streaming budget.
+Launch & paths|cache_dir|path|Cache folder|Stores derived shaders, pipelines, prepared images, and decoded assets. Default is cache next to settings.ini.
+Launch & paths|data_dir|path|Save and data folder|Defaults to data next to settings.ini. A different folder can make the game show an empty profile.
+Launch & paths|dlss_path|path|DLSS SDK folder|Location of the NVIDIA DLSS runtime DLLs. Default is bin/dlss.
+Launch & paths|fsr_path|path|FSR SDK folder|Location of the AMD FidelityFX runtime DLLs. Default is bin/fsr.
+Launch & paths|xess_path|path|XeSS SDK folder|Location of the Intel XeSS runtime DLLs. Uses bin/xess if present, otherwise bin.
+Launch & paths|sdl_path|path|SDL library folder|Location of SDL3.dll for host gamepad support.
+Launch & paths|no_mods|switch,on|Disable generic mods|Keeps .dll and .asi files in the generic mods folders from loading.
+Launch & paths|trainer|switch|Trainer controller hold|Enables the shared controller-hold flag used by compatible external trainers.
+Launch & paths|mfg_unlocker|switch|MFG unlocker|Enables loading an installed NVIDIA frame generation unlocker before D3D12 startup.
+Launch & paths|mfg_unlocker_dll|path|MFG unlocker DLL|Direct path to the unlocker's DLL. Providing a path requests loading it at startup.
+
+Input|controls|choice,auto,mnk,pad|Control mode|Auto selects mouse or gamepad. MNK forces mouse and keyboard. Pad disables mouse capture.
+Input|mouse_sens|float,0.000001,10000|Mouse sensitivity|Scales stick-emulation mouse look or sets radians per count in direct Darner mouse mode.
+Input|mouse_invert_y|switch|Invert mouse Y|Reverses the vertical mouse look direction.
+Input|wheel_scroll_invert|switch|Invert scroll wheel|Reverses weapon and radio cycling on the mouse wheel.
+Input|wheel_sens|float,0.000001,10000|Weapon wheel sensitivity|Scales the mouse's emulated right-stick movement in the weapon wheel.
+Input|vehicle_auto_center|switch|Vehicle camera auto-center|Enables the camera auto-center nudge in stick-emulation mode.
+Input|native_mouse|switch|Direct camera input|Allows Darner mode to move the game camera with raw mouse counts.
+Input|bindings_only|switch|Only use Darner bindings|Uses only the Darner binding table, without the built-in supplemental keys.
+Input|prompts|choice,auto,playstation,keys,xbox|Button prompts|Chooses Xbox, PlayStation, or keyboard icons. Auto detects a connected PlayStation controller.
+Input|dualsense|choice,0,1|PlayStation controller HID|Controls native PlayStation controller access. 0 disables it and 1 enables it.
+Input|ds_triggers|choice,0,1,2,3|DualSense adaptive triggers|0 is off, 1 forwards title effects, 2 tests strong feedback and 3 uses the preset demo.
+Input|ds_trigger_rumble|choice,wall|DualSense trigger rumble|Uses a resistance wall for trigger rumble with supported DualSense controllers.
+Input|ds_lightbar|text|DualSense lightbar color|Enter a six-digit RGB color such as FF0080, or off to disable the lightbar.
+Input|map_mouse|choice,off,wheel|Map mouse wheel zoom|Uses emulated triggers for wheel zoom on the in-game map in captured mouse mode.
+Input|map_wheel_invert|switch|Invert map wheel|Reverses zoom from the mouse wheel on the map.
+Input|input_script|path|Scripted controller input|Plays timed controller actions from a local file in diagnostics builds.
+
+Display|@fsr_fg_version|choice,3.1,4.0|FSR frame generation version|Forces FSR 3.1 or 4.0 frame generation. Default picks the version the GPU supports.
+Display|dpi_scaled|switch|Windows DPI scaling|Lets Windows scale the window instead of using physical pixels on each monitor.
+Display|window_sized|switch|Window-sized back buffers|Sizes swap-chain buffers from the client area, bounded by the largest game plane.
+Display|dark_title|choice,auto,0,1|Dark title bar|Auto follows Windows theme. 0 uses light and 1 uses dark.
+Display|stretch|switch|Stretch picture|Stretches the picture to fill the window instead of preserving the game's aspect ratio.
+Display|skip_bink|choice,0,intro,1,all|Skip Bink movies|0 plays Bink movies. Intro skips the opening movie. 1 skips one-shot movies and all skips loops too.
+Display|hdr_max_nits|int,200,10000|HDR peak brightness (nits)|Overrides the display's peak luminance reported to the game in HDR10.
+Display|hdr_paper_white|int,80,500|HDR UI brightness (nits)|Sets the SDR reference white brightness for HUD and UI in HDR10.
+Display|fsr_version|text|FSR upscaler version|Selects an advertised FSR upscaler version. Enter 3 or 4 for major-version selection.
+Display|fsr_auto_exposure|switch|FSR auto exposure|Off clears the auto-exposure flag when FSR creates its context. Default preserves game flags.
+Display|fsr_pre_exposure|float,0.000001,10000|FSR pre-exposure|Overrides the positive pre-exposure value supplied to FSR's upscale dispatch.
+Display|fg_car_fix|switch|FSR 3.1 car fix|Uses the shipped FSR 3.1 pass to reduce smearing behind the player car.
+Display|fg_car_shadow|switch|FSR 3.1 car shadow fix|Reduces shadow-edge flicker when the FSR 3.1 car fix is active.
+Display|fg_edge_fix|switch|FSR 3.1 screen edges|Fades to the current frame at screen edges to reduce smearing during camera motion.
+Display|fg_hudless|switch|Frame generation HUD capture|Allows frame generation to use the captured world image before the interface is added.
+Display|xess_fg|choice,0,2,3,4|XeSS frame generation override|0 disables XeSS frame generation. 2, 3 or 4 request that multiplier on a supported GPU.
+Display|xess_jitter|choice,negate|Negate XeSS jitter|Flips the jitter sign passed to XeSS Super Resolution.
+Display|dlss_jitter|choice,negate|Negate DLSS jitter|Flips the jitter sign passed to NVIDIA DLSS.
+Display|dlss_preset|text|DLSS model preset|Overrides the NVIDIA DLSS model preset with a preset letter or number.
+Display|mvfg_off|text|Disabled MVFG rules|Comma-separated names of motion-vector frame-generation rules to turn off for comparison.
+Display|keep_game_taa|switch|Keep game TAA with upscaler|Leaves the game's temporal antialiasing pass active with an external upscaler.
+Display|mip_bias|text|Sampler LOD bias|Enter auto, auto-soft, or a numeric bias from -16 to 16 to tune texture sampling detail.
+Display|perf_overlay|switch|Show performance panel|Opens the detailed F9 performance panel at startup.
+
+Audio|sound_threads|switch|Pro Audio scheduling|Registers audio decoder, mixer, APU and pacing threads with Windows Pro Audio scheduling.
+Audio|xma_priority|int,-2,2|XMA decoder priority|Overrides the Windows thread priority of the XMA decoder.
+Audio|dsp_convolve|switch|Audio convolution|Controls the software audio convolution used for reverb.
+Audio|dsp_gain|float,0,4|Audio output gain|Multiplies DSP output before playback. Default is 1. Lower it if loud voices clip.
+Audio|voice_log|int,0,2147483647|Voice log interval (ms)|Logs active audio voices at this interval. 0 disables the report.
+Audio|xma_dump|path|XMA dump folder|Writes XMA packets and decoder contexts to this folder in a diagnostics build.
+
+Performance|preload_threads|threads|Pipeline preload workers|Enter low, medium, high, max or 1 to 32. Default is high, up to 24 logical processors.
+Performance|pipeline_wait_ms|int,0,60000|Pipeline wait budget (ms)|Allows a per-frame stall up to this limit for a newly requested graphics pipeline.
+Performance|pipeline_commit_brake|switch|Pipeline memory brake|Pauses background compile jobs when estimated Windows commit headroom is low.
+Performance|keep_drawn_pipelines|switch|Keep drawn pipelines|Retains pipelines requested by previous draws while Windows commit headroom permits.
+Performance|keep_world_load|switch|Keep world-load pipelines|Keeps up to 256 pipelines made during first world load while commit headroom permits.
+Performance|quad_variant_wait|switch|Wait for quad-mask variants|Lets eligible draws wait within the pipeline wait budget for a missing quad-mask shader variant.
+Performance|used_pipelines_keep_runs|int,0,2147483647|Pipeline history age (runs)|Ages out old warmup entries. 0 keeps entries from all runs.
+Performance|warm_manifest|choice,off,on,verify|Pipeline warm manifest|Skips known compiled pipelines during preload. Verify translates them and checks the cached identities.
+Performance|pipeline_blobs_memory_mb|int,0,1048576|Memory pipeline blobs (MiB)|Limits compiled pipeline blobs retained in memory when there is no disk folder. 0 disables retention.
+Performance|dstorage_workers|int,1,64|DirectStorage workers|Overrides the number of workers used for asset decompression.
+Performance|dstorage_staging_mb|int,16,512|DirectStorage staging (MiB)|Changes the decoder's input staging capacity.
+Performance|dstorage_cache_gb|int,0,1048576|DirectStorage cache limit (GiB)|Sets the cap for storing decoded DirectStorage data.
+Performance|present_queue|switch|Dedicated presentation queue|Presents on a separate high-priority D3D12 queue when available.
+Performance|one_queue|switch|Route compute to graphics|Submits title compute work on the graphics queue.
+Performance|opt_copy_batch|switch|Batch GPU uploads|Combines and batches uploads where ordering allows it.
+Performance|copy_enhanced_barrier|switch|Copy queue enhanced barriers|Controls enhanced global barriers on the copy queue. Default disables these barriers on AMD.
+Performance|scoped_copy_barrier|switch|Scoped copy barriers|Narrows buffer-only copy synchronization to the relevant stages.
+Performance|opt_release_held|switch|Nonblocking queue release|Releases ready queue work in batches and defers upload and shadow cleanup to a worker.
+Performance|skip_empty_lists|switch|Skip empty command lists|Avoids submitting empty GPU command lists with no barriers or query work.
+Performance|detile_defer|switch|Defer texture detiling|Moves texture detiling to a worker when its snapshot fits the detiling budget.
+Performance|kept_mips_mb|int,0,1048576|Unused mip cache (MiB)|Limits retained unused texture mips. 0 disables this cache.
+Performance|commit_growth|switch|Account for page-file growth|Includes possible Windows page-file growth when deciding when to reclaim idle title memory.
+Performance|overbudget_reclaim|switch|Reclaim over-budget VRAM|Reclaims idle resources when reported GPU memory usage exceeds its budget.
+Performance|residency_priority|switch|GPU residency priorities|Assigns Windows residency priorities to groups of graphics allocations.
+Performance|alias_share|switch|Share alias pool pages|Controls sharing GPU-backed pages across pools used for aliased title memory.
+Performance|descriptor_stripes|choice,0,1,2|Descriptor locking mode|Chooses 64 low-bit locks, up to 1024 hashed locks, or up to 16384 hashed locks.
+Performance|cores|choice,fast,ccd,title,free|CPU placement|Controls which Windows logical processors the console and worker threads use.
+Performance|record_priority|switch|Recording thread priority|Raises the priority of title GPU-recording threads and layer frame threads.
+Performance|title_memory|choice,process,title|Reported memory usage|Reports total process memory or just tracked title allocations to the game.
+Performance|wait_spin_us|int,0,200|Wait polling (microseconds)|Polls eligible waits before blocking. 0 uses normal Windows waits.
+Performance|subrender_workers|int,5,8|Subrender workers|Sets the secondary rendering thread count. 5 keeps the title's original count.
+Performance|rt_positions_mb|int,1,1048576|Ray tracing positions (MiB)|Overrides the budget for GPU ray tracing position storage.
+
+Shaders|@wave_lanes|choice,32,64|Shader wave width|Caps shader translation to 32 or 64 lanes. A change can recompile shaders and pipelines.
+Shaders|shader_replace|path|Replacement shader folder|Uses a custom shader replacement directory. Enter off to disable replacement shaders.
+Shaders|shader_opt|text|Shader optimizer passes|Overrides the set of DXIL optimization passes. Use the pass names accepted by the translator.
+Shaders|shader_loop_limit|int,0,2147483647|Shader loop limit|Changes the translated shader loop iteration limit.
+Shaders|heap_first_lane|switch|Uniform pixel descriptors|Reads uniform pixel-shader heap indices from the first wave lane to avoid some AMD driver faults.
+Shaders|coherent_views|switch|Coherent compute UAV views|Marks eligible compute-shader UAV views globally coherent to avoid stale reads across compute units.
+Shaders|join_edges|switch|Join empty shader edges|Removes eligible empty control-flow blocks to reduce register pressure.
+Shaders|loop_exit|switch|Use shader loop exits|Allows eligible loops to exit on their own edge when they reach the iteration limit.
+Shaders|bvh_fences|switch|Ray tracing shader fences|Controls translated synchronization instructions used by BVH construction shaders.
+Shaders|mesh_edge_flags|switch|Mesh edge flags|Enables the mesh edge flag experiment during shader translation.
+Shaders|native_f16|switch|Native 16-bit shader ops|Enables native 16-bit operations when the GPU supports them. Off keeps float32 emulation.
+Shaders|amd_glass_prepass|switch|AMD glass prepass|Keeps the game's breakable glass shader that is bypassed by default on AMD.
+Shaders|view_heap|choice,uncapped|Uncap descriptor view heap|Disables the normal safety cap when allocating the host descriptor view heap.
+Shaders|bcpack_old_bc7|switch|Old BC7 texture decoder|Selects the legacy BC7 path for comparison with the current texture decoder.
+
+Diagnostics|@gpu_debug|switch|GPU crash breadcrumbs|Enables D3D12 device-removed breadcrumbs and page-fault details in the log.
+Diagnostics|d3d12_debug|switch|D3D12 debug layer|Enables the Windows D3D12 debug layer when Graphics Tools is installed.
+Diagnostics|d3d12_gbv|switch|GPU-based validation|Adds GPU-based validation when the D3D12 debug layer is active.
+Diagnostics|name_objects|switch|Name D3D12 objects|Adds debug names to D3D12 objects for logs and capture tools.
+Diagnostics|rt_whole|switch|Fully back ray tracing buffers|Fully backs ray tracing structure and position buffers for GPU captures.
+Diagnostics|pix|switch|Enable PIX GPU capture|Loads the installed Microsoft PIX GPU capture library.
+Diagnostics|aftermath|path|Aftermath output folder|Enables NVIDIA GPU crash dumps in an Aftermath-enabled build and writes them here.
+Diagnostics|aftermath_path|path|Aftermath SDK folder|Location of NVIDIA Aftermath DLLs for GPU crash capture in an Aftermath-enabled build.
+Diagnostics|no_advisor|switch|Hide startup advisor|Silences GPU shader heap and RAM speed startup advice.
+Diagnostics|frametimes|path|Frame-time log file|Appends intervals between frame presents in microseconds to this output file.
+Diagnostics|log|text|Log filter|Sets trace verbosity, for example info or larp_gpu=debug,info.
+Diagnostics|dlss_log|switch|DLSS SDK logging|Enables verbose messages from the NVIDIA DLSS SDK.
+Diagnostics|gpu_timing|presence|GPU timing diagnostics|Enables GPU timestamps in a diagnostics build and changes command submission instrumentation.
+Diagnostics|card_times|switch|GPU pass timing|Measures GPU timings for instrumented graphics passes.
+Diagnostics|tls_watch|switch|TLS write watch|Uses processor watch registers to trace writes to title thread-local storage in diagnostics builds.
+Diagnostics|stall_s|int,0,86400|Stall detection delay (seconds)|Sets the wait before collecting thread information for a suspected stall.
+Diagnostics|stacks|text|Thread stack selection|Comma-separated selections for title thread stack samples.
+Diagnostics|vanish_log|switch|Missing texture diagnostics|Logs texture lookup and missing-page events as they occur.
+Diagnostics|dstorage_cache_check|switch|Verify DirectStorage cache|Checks cached DirectStorage output against decoded data in diagnostics builds.
+Diagnostics|ask_why|switch|Pipeline and queue diagnostics|Collects details about graphics work that waits for scheduling in diagnostics builds.
+Diagnostics|alias_pool_dump|switch|Alias pool report|Dumps title alias pool regions for comparison in diagnostics builds.
+Diagnostics|heap_check|switch|Check graphics heap accounting|Compares expected versus observed graphics heap updates in diagnostics builds.
+Diagnostics|kept_check|switch|Verify retained texture mips|Checks that a reused mip matches a fresh detile in diagnostics builds.
+Diagnostics|loop_report|switch|Report shader loop limits|Reports translated loops that hit the iteration limit in diagnostics builds.
+Diagnostics|note_buffers|switch|Log host buffers|Records additional information about D3D12 buffers in diagnostics builds.
+Diagnostics|streamed_final_check|switch|Check finished streamed ranges|Rechecks title memory ranges after the game declares them final in diagnostics builds.
+Diagnostics|wcheap_final_check|switch|Check finished write-combined ranges|Rechecks write-combined ranges declared final by the title in diagnostics builds.
+Diagnostics|writers|switch|Track graphics resource writes|Tracks resources written by graphics work in diagnostics builds.
+Diagnostics|watch_picks|text|Watch shader loads|Selects shader descriptor or texture accesses to report in diagnostics builds.
+Diagnostics|shader_names|path|Shader name lookup file|Loads additional shader names for GPU timing reports.
+Diagnostics|shader_save|path|Translated shader output|Saves translated DXIL and supporting information for diagnosis.
+Diagnostics|leave_out|text|Skip shader hashes|Comma-separated 16-digit shader hashes to exclude when preloading pipelines.
+Diagnostics|skip_pipelines|text|Skip pipelines by shader hash|Comma-separated 16-digit shader hashes whose pipelines should be skipped.
+Diagnostics|read_bench_file|path|DirectStorage benchmark output|Writes the DirectStorage read benchmark to the given file in a diagnostics build.
+Diagnostics|list_bench_dir|path|Pipeline benchmark folder|Writes pipeline benchmark input and results to this directory in a diagnostics build.
+Diagnostics|list_bench_mode|text|Pipeline benchmark mode|Selects how the diagnostics build runs the pipeline list benchmark.
+Diagnostics|tracy_fine|switch|Fine Tracy zones|Allows high-frequency Tracy profiling zones in a Tracy-enabled build.
+Diagnostics|tracy_wait|float,0,3600|Tracy connection wait (seconds)|Waits up to this long for a profiler connection in a Tracy-enabled build.
+Diagnostics|capture|path|GPU capture folder|Sets where frame capture data is written.
+Diagnostics|capture_frames|text|Capture frame selection|Selects a frame count for an event capture or specific frame numbers in a diagnostics build.
+Diagnostics|capture_world|switch|Capture world entry frames|Captures selected frames around first entry into the game world in a diagnostics build.
+Diagnostics|capture_world_every|int,1,2147483647|World capture interval (frames)|Samples every Nth world-entry frame when capture is enabled.
+Diagnostics|dump_targets|switch|Dump render targets|Saves render target contents for captured frames in a diagnostics build.
+Diagnostics|dump_draw_bytes|text|Dump draw inputs|Selects draw inputs to dump for a captured frame in a diagnostics build.
+Diagnostics|dxil|path|DXIL validator library|Selects a dxil.dll used to validate translations in the translation tool.
+Diagnostics|emit_dump|path|Translation dump folder|Writes shader translation information to this folder in the translation tool.
+Diagnostics|view_limit|int,1,4294967295|Translation view limit|Sets the view heap null slot in the translation tool.
+Diagnostics|warp|switch|Software translation device|Uses the Windows WARP device for supported host translation checks.
+Diagnostics|record|text|GPU pass recording|Selects the passes to record continuously with the diagnostics recorder.
+Diagnostics|record_crop|text|Capture crop|Sets the x,y,width,height crop as fractional coordinates for pass recording.
+Diagnostics|record_depth|switch|Record depth targets|Includes depth buffers in recorded passes.
+Diagnostics|record_flash|switch|Flash on pass capture|Adds visual feedback when pass recording triggers.
+Diagnostics|record_first|int,1,2147483647|First pass recordings|Sets the number of initial frames the recorder captures.
+Diagnostics|record_copies|int,0,2147483647|Recorded copies per frame|Caps the number of copies recorded per frame.
+Diagnostics|record_constants|int,0,2147483647|Recorded constant bytes|Caps the amount of shader constants recorded per selected draw.
+Diagnostics|record_ring_mb|int,1,1048576|Recording ring (MiB)|Sets the retained capture ring size.
+Diagnostics|record_pool_mb|int,1,1048576|Recording readback pool (MiB)|Sets the memory pool for the pass recorder.
+Diagnostics|record_chunk_mb|int,1,1048576|Recording chunk (MiB)|Sets the chunk size for recorder writes and memory management.
+Diagnostics|record_backlog_mb|int,1,1048576|Recording backlog (MiB)|Caps recorder data that can wait to be written.
+Diagnostics|record_toggle_gb|int,1,1048576|Recording disk limit (GiB)|Stops recording after writing this much data during a recording session.

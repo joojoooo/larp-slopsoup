@@ -87,11 +87,11 @@ const COUNT_MAX: usize = 0xf_ffff;
 /// The dynamic TLS slot holding each thread's state; set when the handler
 /// is installed.
 static SLOT: OnceLock<u32> = OnceLock::new();
-/// Whether the watch is opted in via `LARP_TLS_WATCH=1`.
+/// Whether the watch is opted in via `tls_watch=1`.
 static ENABLED: OnceLock<bool> = OnceLock::new();
 
 fn enabled() -> bool {
-    *ENABLED.get_or_init(|| std::env::var_os("LARP_TLS_WATCH").is_some_and(|v| v == "1"))
+    *ENABLED.get_or_init(|| larp_core::startup::read_os("tls_watch").is_some_and(|v| v == "1"))
 }
 
 static THREADS_ARMED: AtomicU32 = AtomicU32::new(0);
@@ -354,7 +354,7 @@ fn log_small(word: usize, value: u64, context: &CONTEXT) {
 /// what the watch saw of this thread's words in `block`.
 pub(crate) fn at_assertion(block: usize) -> String {
     if !enabled() {
-        return "  TLS write watch: disabled (set LARP_TLS_WATCH=1 to enable)".into();
+        return "  TLS write watch: disabled (set tls_watch=1 to enable)".into();
     }
     let Some(&slot) = SLOT.get() else {
         return "  TLS write watch: not installed".into();

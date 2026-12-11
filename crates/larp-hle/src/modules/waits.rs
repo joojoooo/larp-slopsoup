@@ -3,7 +3,7 @@
 //! polls sleep where its render thread ends a frame and where one of its
 //! pools has run out, and only the place tells those apart.
 //!
-//! The optional `LARP_WAIT_SPIN_US` setting lets all title-imported non-alertable single-object waits poll briefly
+//! The optional `wait_spin_us` setting lets all title-imported non-alertable single-object waits poll briefly
 //! before blocking; it has no caller-RVA filter. It is off by default; see the FAQ before enabling it.
 #![allow(non_snake_case)]
 
@@ -56,7 +56,7 @@ static PACERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 /// over, and signal the mixer between: clocks, not workers. A thread that has
 /// slept 2 ms or less 600 times and worked under 30 % of the time between its
 /// 100th and 600th such sleep is taken for one of them: up to three are put
-/// in Windows' class for sound threads (`LARP_SOUND_THREADS=0`: none).
+/// in Windows' class for sound threads (`sound_threads=0`: none).
 fn pacer() {
     let (n, cpu, at) = SHORT.get();
     if n > 600 {
@@ -117,7 +117,7 @@ fn parse_wait_spin_us(raw: Option<&str>) -> u32 {
 fn wait_spin_us() -> u32 {
     static SPIN_US: OnceLock<u32> = OnceLock::new();
     *SPIN_US.get_or_init(|| {
-        let raw = std::env::var("LARP_WAIT_SPIN_US").ok();
+        let raw = larp_core::startup::read("wait_spin_us").ok();
         let requested = raw
             .as_deref()
             .and_then(|value| value.trim().parse::<u32>().ok());
@@ -128,11 +128,11 @@ fn wait_spin_us() -> u32 {
                 tracing::warn!(
                     requested_us = requested,
                     max_us = MAX_WAIT_SPIN_US,
-                    "LARP_WAIT_SPIN_US was clamped"
+                    "wait_spin_us was clamped"
                 );
             }
         } else if raw.is_some() {
-            tracing::warn!("invalid LARP_WAIT_SPIN_US; wait polling remains disabled");
+            tracing::warn!("invalid wait_spin_us; wait polling remains disabled");
         }
 
         if spin_us != 0 {

@@ -80,7 +80,7 @@ const WORDS: [&str; 9] = ["0", "off", "false", "no", "1", "on", "true", "yes", "
 /// `LARP_WARM_MANIFEST`'s mode: on unless an off word or `verify`; a value
 /// that is none of [`WORDS`] warns (`larp_core::switch::word_in`) and is on.
 fn parse_mode(value: Option<&OsStr>) -> Mode {
-    match larp_core::switch::word_in("LARP_WARM_MANIFEST", value, &WORDS) {
+    match larp_core::switch::word_in("warm_manifest", value, &WORDS) {
         Some("0" | "off" | "false" | "no") => Mode::Off,
         Some("verify") => Mode::Verify,
         _ => Mode::On,
@@ -146,7 +146,7 @@ pub(crate) fn load() {
     if MANIFEST.get().is_some() {
         return;
     }
-    let mode = parse_mode(std::env::var_os("LARP_WARM_MANIFEST").as_deref());
+    let mode = parse_mode(larp_core::startup::read_os("warm_manifest").as_deref());
     if mode == Mode::Off {
         tracing::info!("pipeline warm manifest: off (LARP_WARM_MANIFEST)");
         return;
@@ -404,7 +404,11 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         diagnostics: cfg!(feature = "diagnostics"),
         replacements: crate::shader_replace::identity(),
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
-        env: blob_env(std::env::vars_os()),
+        env: blob_env(
+            larp_core::startup::configured()
+                .map(|(key, value)| (OsString::from(format!("LARP_{}", key.to_ascii_uppercase())), OsString::from(value)))
+                .chain(std::env::vars_os().filter(|(key, _)| key.to_string_lossy().to_ascii_uppercase().starts_with("VKD3D_"))),
+        ),
     };
     Some(parts.identity())
 }

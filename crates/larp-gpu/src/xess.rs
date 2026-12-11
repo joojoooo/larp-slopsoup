@@ -1,7 +1,7 @@
 // Adapted from Thanos Larp v5.5.1 (GPL-3.0).
 //! Intel XeSS in place of the title's FidelityFX upscaler: an alternative of [`crate::dlss`], beside DLSS and FSR.
 //! The title's FidelityFX descriptions are read for what XeSS needs (colour, depth, motion vectors, output, jitter,
-//! motion-vector scale, reset, render size) and handed to Intel's `libxess.dll` (`LARP_XESS_PATH`, `bin\xess\`, or
+//! motion-vector scale, reset, render size) and handed to Intel's `libxess.dll` (`xess_path`, `bin\xess\`, or
 //! `bin\`), which records into the title's host list where the dispatch stands. XeSS runs on any card with Shader
 //! Model 6.4 (its DP4a path off Intel cards).
 //!
@@ -120,9 +120,9 @@ static VERSION: OnceLock<String> = OnceLock::new();
 /// The quality mode of the last context made.
 static MODE: Mutex<Option<&'static str>> = Mutex::new(None);
 
-/// Resolve one SDK component from `LARP_XESS_PATH`, `<exe_dir>\xess\`, or `<exe_dir>\`.
+/// Use the configured SDK folder, then the bundled XeSS folder if present, else the executable folder.
 pub(crate) fn sdk_path(name: &str) -> Result<std::path::PathBuf, String> {
-    let path = if let Some(folder) = std::env::var("LARP_XESS_PATH")
+    let path = if let Some(folder) = larp_core::startup::read("xess_path")
         .ok()
         .map(|p| p.trim().to_owned())
         .filter(|p| !p.is_empty())
@@ -134,9 +134,9 @@ pub(crate) fn sdk_path(name: &str) -> Result<std::path::PathBuf, String> {
         let bin = exe
             .parent()
             .ok_or("XeSS: executable has no parent directory")?;
-        let nested = bin.join("xess").join(name);
-        if nested.is_file() {
-            nested
+        let nested = bin.join("xess");
+        if nested.is_dir() {
+            nested.join(name)
         } else {
             bin.join(name)
         }
@@ -378,10 +378,10 @@ fn xess_input_range_checks_both_axes() {
     assert!(!contains(range, Size { x: 639, y: 720 }));
 }
 
-/// `LARP_XESS_JITTER=negate`: the jitter passed with its sign flipped (if the picture shimmers).
+/// `xess_jitter=negate`: the jitter passed with its sign flipped (if the picture shimmers).
 fn negate_jitter() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_XESS_JITTER").as_deref() == Ok("negate"))
+    *ON.get_or_init(|| larp_core::startup::read("xess_jitter").as_deref() == Ok("negate"))
 }
 
 fn raw(r: Option<&ID3D12Resource>) -> *mut c_void {

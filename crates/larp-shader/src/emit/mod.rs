@@ -146,7 +146,7 @@ pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 /// The iteration count after which a translated loop is left, per lane and
 /// per entry into the loop: [`DEFAULT_LOOP_LIMIT`].
 ///
-/// With the `diagnostics` feature, `LARP_SHADER_LOOP_LIMIT` (decimal or
+/// With the `diagnostics` feature, `shader_loop_limit` (decimal or
 /// `0x` hex, at least 1) sets it instead. A loop that hits the limit in
 /// every lane of a full-screen pass still runs for seconds (2^20 times a
 /// 4K screen is about 10^13 iterations); a much lower limit shows whether
@@ -156,7 +156,7 @@ pub fn loop_limit() -> u32 {
     static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         if cfg!(feature = "diagnostics") {
-            parse_loop_limit(std::env::var("LARP_SHADER_LOOP_LIMIT").ok().as_deref())
+            parse_loop_limit(larp_core::startup::read("shader_loop_limit").ok().as_deref())
         } else {
             lower::LOOP_LIMIT
         }
@@ -164,7 +164,7 @@ pub fn loop_limit() -> u32 {
 }
 
 /// Whether a lane stopped by the iteration limit ([`loop_limit`]) says so:
-/// with the `diagnostics` feature and `LARP_LOOP_REPORT` set (not `0`),
+/// with the `diagnostics` feature and `loop_report` set (not `0`),
 /// the back edge that stops it stores the program's hash and the loop
 /// header's console offset into the host's report buffer
 /// ([`loop_report_slot`], `shader::Shader::report_loop`), and the host says
@@ -179,7 +179,7 @@ pub fn loop_report() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         cfg!(feature = "diagnostics")
-            && std::env::var_os("LARP_LOOP_REPORT").is_some_and(|v| v != "0")
+            && larp_core::startup::read_os("loop_report").is_some_and(|v| v != "0")
     })
 }
 
@@ -206,7 +206,7 @@ fn on_wine() -> bool {
 
 /// A translator switch that defaults to on for AMD GPUs on native Windows.
 fn amd_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str) -> bool {
-    let asked = *asked.get_or_init(|| match std::env::var(name).ok().as_deref().map(str::trim) {
+    let asked = *asked.get_or_init(|| match larp_core::startup::read(name).ok().as_deref().map(str::trim) {
         Some("1") => Some(true),
         Some("0") => Some(false),
         _ => None,
@@ -215,7 +215,7 @@ fn amd_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str) -> bool {
 }
 
 // Both switches were ported from gamingwithhomie/larp ca64b8f (ambrosia-works).
-/// `LARP_LOOP_EXIT`: a loop whose back edge is a block of its own (a latch reached from one
+/// `loop_exit`: a loop whose back edge is a block of its own (a latch reached from one
 /// branch whose other side leaves the loop) meets its iteration limit ([`loop_limit`]) in that
 /// branch and leaves through the loop's own exit, as a loop whose branch goes straight back
 /// already does, instead of returning from the program at the latch. That return inside each
@@ -226,10 +226,10 @@ fn amd_switch(asked: &std::sync::OnceLock<Option<bool>>, name: &str) -> bool {
 /// ([`crate::SWITCHES`], and its value as this host takes it). Ported from cool_fox 6becc5fc2.
 pub fn loop_exit() -> bool {
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    amd_switch(&ASKED, "LARP_LOOP_EXIT")
+    amd_switch(&ASKED, "loop_exit")
 }
 
-/// `LARP_JOIN_EDGES`: empty edge blocks are left out of the module
+/// `join_edges`: empty edge blocks are left out of the module
 /// ([`bitcode::Module::skip_empty_edges`]), so that a loop whose exits all lead to one join
 /// has one exit block, as DXC's code has, not one empty block per exit, which the AMD
 /// compiler joined behind per-lane flags (CS 8cb27ccf 144 -> 72 VGPRs, 57724872 96 -> 45).
@@ -238,14 +238,14 @@ pub fn loop_exit() -> bool {
 /// this host). Ported from cool_fox 1e316adbe.
 pub fn join_edges() -> bool {
     static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    amd_switch(&ASKED, "LARP_JOIN_EDGES")
+    amd_switch(&ASKED, "join_edges")
 }
 
 /// The clean-up passes that run over a translated program before it is
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
 /// is exact, so the switch is for telling a translator fault from a
 /// clean-up fault, and for measuring what the clean-up is worth.
-/// `LARP_SHADER_OPT`:
+/// `shader_opt`:
 /// - unset: every pass.
 /// - `0`: none (the module as the lowering made it).
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
@@ -263,10 +263,10 @@ pub fn join_edges() -> bool {
 /// does).
 pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PASSES.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
+    *PASSES.get_or_init(|| parse_shader_opt(larp_core::startup::read("shader_opt").ok().as_deref()))
 }
 
-/// `LARP_SHADER_OPT`'s value; every pass when it is unset or
+/// `shader_opt`'s value; every pass when it is unset or
 /// unreadable.
 fn parse_shader_opt(value: Option<&str>) -> u32 {
     let parsed = value
@@ -278,7 +278,7 @@ fn parse_shader_opt(value: Option<&str>) -> u32 {
     parsed.map_or(bitcode::opt::ALL, |n| n & bitcode::opt::ALL)
 }
 
-/// `LARP_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
+/// `shader_loop_limit`'s value; the default when it is unset,
 /// unreadable or 0.
 fn parse_loop_limit(value: Option<&str>) -> u32 {
     let parsed = value
@@ -1085,12 +1085,12 @@ fn widen_with(
 
 /// The bits of a corner's vertex index in a mesh primitive export. The hardware's export
 /// gives each corner ten bits: a 9-bit index and above it the corner's edge flag (bits 9,
-/// 19 and 29), which is no part of the index. `LARP_MESH_EDGE_FLAGS=1` reads it so;
+/// 19 and 29), which is no part of the index. `mesh_edge_flags=1` reads it so;
 /// without it all ten bits are taken as the index, and a primitive with an edge flag set
 /// names a vertex past the declared count and is culled.
 fn corner_index_mask() -> u32 {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("LARP_MESH_EDGE_FLAGS").is_some_and(|v| v == "1")) {
+    if *ON.get_or_init(|| larp_core::startup::read_os("mesh_edge_flags").is_some_and(|v| v == "1")) {
         0x1FF
     } else {
         0x3FF

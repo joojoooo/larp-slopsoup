@@ -67,14 +67,14 @@ fn err(e: windows::core::Error) -> String {
 }
 
 impl Host {
-    /// The default adapter, or WARP with `LARP_WARP=1`.
+    /// The default adapter, or WARP with `warp=1`.
     pub fn new() -> Result<Self, String> {
-        let warp = std::env::var("LARP_WARP").is_ok_and(|v| v == "1");
+        let warp = larp_core::startup::read("warp").is_ok_and(|v| v == "1");
         // SAFETY: plain D3D12/DXGI calls with valid out pointers.
         unsafe {
-            // `LARP_D3D12_DEBUG`: the debug layer, whose messages a
+            // `d3d12_debug`: the debug layer, whose messages a
             // refused pipeline's error then carries.
-            if std::env::var_os("LARP_D3D12_DEBUG").is_some() {
+            if larp_core::startup::read_os("d3d12_debug").is_some() {
                 let mut debug: Option<ID3D12Debug> = None;
                 if D3D12GetDebugInterface(&mut debug).is_ok()
                     && let Some(debug) = debug
@@ -272,7 +272,7 @@ impl Host {
     }
 
     /// The error with the debug layer's messages since the last call, if
-    /// the layer is on (`LARP_D3D12_DEBUG`).
+    /// the layer is on (`d3d12_debug`).
     fn explained(&self, e: windows::core::Error) -> String {
         let mut text = err(e);
         let Ok(queue) = self.device.cast::<ID3D12InfoQueue>() else {

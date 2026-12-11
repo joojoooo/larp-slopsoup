@@ -1,7 +1,7 @@
 // Adapted from Thanos Larp v5.5.1 (GPL-3.0).
 //! Intel XeSS frame generation (F10 `frame_generator = xess` with `frame_generation = 2x..4x`, or
-//! `LARP_XESS_FG=<2..4>`, within what the card offers) from Intel's `libxess_fg.dll` and `libxell.dll` in
-//! `LARP_XESS_PATH`, `bin\xess\`, or `bin\`. Unlike [`crate::dlssfg`], whose own pacer shows the frames it
+//! `xess_fg=<2..4>`, within what the card offers) from Intel's `libxess_fg.dll` and `libxell.dll` in
+//! `xess_path`, `bin\xess\`, or `bin\`. Unlike [`crate::dlssfg`], whose own pacer shows the frames it
 //! generates, XeSS FG is a swap chain: Intel's proxy is made in place of ours ([`swap_chain`]) and generates and
 //! paces the frames itself at each present. It needs Intel's latency library (XeLL) beside it, whose markers carry
 //! each frame's present id.
@@ -155,11 +155,11 @@ struct Api {
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 static VERSION: OnceLock<String> = OnceLock::new();
 
-/// The multiplier asked for (`LARP_XESS_FG`: 2 to 4; anything else: not pinned by env).
+/// The multiplier asked for (`xess_fg`: 2 to 4; anything else: not pinned by env).
 fn env_multiplier() -> Option<u32> {
     static ASKED: OnceLock<Option<u32>> = OnceLock::new();
     *ASKED.get_or_init(|| {
-        std::env::var("LARP_XESS_FG").ok().map(|v| multiplier(Some(&v)))
+        larp_core::startup::read("xess_fg").ok().map(|v| multiplier(Some(&v)))
     })
 }
 
@@ -179,7 +179,7 @@ fn xefg_multiplier_is_opt_in_and_bounded() {
     assert_eq!(multiplier(Some("4")), 4);
 }
 
-/// Effective multiplier from `LARP_XESS_FG`, else the F10 settings when `frame_generator = xess`.
+/// Effective multiplier from `xess_fg`, else the F10 settings when `frame_generator = xess`.
 pub(crate) fn desired_multiplier() -> u32 {
     match env_multiplier() {
         Some(n) => n,

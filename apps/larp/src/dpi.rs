@@ -8,7 +8,7 @@
 //! physical pixels, as Windows' own "Override high DPI scaling: Application"
 //! makes it.
 //!
-//! `LARP_DPI_SCALED` (a switch word): declare nothing and leave the
+//! `dpi_scaled` (a switch word): declare nothing and leave the
 //! windows to Windows' scaling, as before.
 
 /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`.
@@ -21,8 +21,8 @@ unsafe extern "system" {
 
 /// First thing in `main`, before the host or the title makes a window.
 pub fn declare() {
-    if larp_core::switch::on("LARP_DPI_SCALED") {
-        tracing::info!("display: LARP_DPI_SCALED, windows are left to Windows' DPI scaling");
+    if larp_core::switch::on("dpi_scaled") {
+        tracing::info!("display: dpi_scaled, windows are left to Windows' DPI scaling");
         return;
     }
     // SAFETY: a plain call with a documented constant.
@@ -65,9 +65,10 @@ mod tests {
     /// it does nothing.
     #[test]
     fn probe() {
-        if std::env::var_os(PROBE).is_none() {
+        let Some(settings) = std::env::var_os(PROBE) else {
             return;
-        }
+        };
+        larp_core::startup::initialize(settings.into()).unwrap();
         super::declare();
         let awareness = std::thread::spawn(|| {
             // SAFETY: inspects the current thread's context only.
@@ -78,9 +79,12 @@ mod tests {
         println!("awareness={awareness};");
     }
 
-    /// The awareness [`probe`] reports in a new process, with
-    /// `LARP_DPI_SCALED` given as `scaled` (or not at all).
+    /// The awareness [`probe`] reports in a new process with a settings file.
     fn awareness_in_a_new_process(scaled: Option<&str>) -> i32 {
+        let path = std::env::temp_dir().join(format!(
+            "larp-dpi-{}-{}.ini", std::process::id(), scaled.unwrap_or("default")
+        ));
+        std::fs::write(&path, format!("[startup]\ndpi_scaled = {}\n", scaled.unwrap_or("default"))).unwrap();
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args([
@@ -89,12 +93,9 @@ mod tests {
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env(PROBE, "1")
-            .env_remove("LARP_DPI_SCALED");
-        if let Some(scaled) = scaled {
-            command.env("LARP_DPI_SCALED", scaled);
-        }
+            .env(PROBE, &path);
         let out = command.output().unwrap();
+        std::fs::remove_file(path).unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "the probe failed: {said}");
         said.split("awareness=")

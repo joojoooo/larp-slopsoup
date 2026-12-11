@@ -1,4 +1,4 @@
-//! Mouse and keyboard as one gamepad (`LARP_MNK=1`; off unless set).
+//! Mouse and keyboard as one gamepad (`darner_mouse=1`; off unless set).
 //!
 //! Ported from Darner (GPL-3.0, TrustNo1, git.gtahub.st/trustno1/Darner,
 //! release v2026.12.04.01: `crates/darner-hle/src/modules/gameinput.rs` and
@@ -6,10 +6,10 @@
 //! and the same mouse as there:
 //!
 //! - the mouse turns the title's camera 1:1 (`crate::mousehook`): Windows raw
-//!   input, no pointer speed or acceleration, `LARP_MOUSE_SENS` radians per
+//!   input, no pointer speed or acceleration, `mouse_sens` radians per
 //!   count (default 0.0015) times the title's own zoom scale, `[` and `]` a
 //!   step of 15% down and up while playing (logged, not saved),
-//!   `LARP_MOUSE_INVERT_Y=1` turns up and down around;
+//!   `mouse_invert_y=1` turns up and down around;
 //! - the mouse is captured (hidden, kept in the window) while the world is
 //!   played, and let go on pause menus, the map, the F10 menu, the title's
 //!   own menus, when the window loses focus, and with F6 (F6 again, or a
@@ -19,15 +19,14 @@
 //!   everywhere;
 //! - the keys: Darner's stand-in table (WASD move, I/J/K/L look, Z/C
 //!   triggers, Space, R, Shift and Ctrl, the letters by where they are on
-//!   the keyboard) plus `bindings.ini` (`LARP_MNK_BINDINGS`, Darner's file
-//!   format; unset: `bindings.ini` in the package's folder or `bin\`, else
-//!   Darner's own default): a key the file binds drives
-//!   only what the file says. `LARP_BINDINGS_ONLY=1`: the file's keys alone.
+//!   the keyboard) plus `[darner_bindings]` in the runtime settings file.
+//!   A key the section binds drives
+//!   only what the file says. `bindings_only=1`: the file's keys alone.
 //!   In the driver's seat W and S are throttle and brake (RT, LT);
 //! - hold Alt to steer a positional right stick for minigames. During this
 //!   mode W and S stay on the left stick in the driver seat.
 //! - the weapon wheel: while it is open the mouse pushes the right stick
-//!   toward where it moves (`LARP_WHEEL_SENS`, default 0.008).
+//!   toward where it moves (`wheel_sens`, default 0.008).
 //!
 //! Left out from Darner: the world map's mouse cursor and drag, mouse hover
 //! and clicks in the title's menus, mouse wheel bindings, the vehicle camera
@@ -38,6 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering}
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
+use larp_core::config::DARNER_SECTION;
 use larp_core::pad::{PadControl, letter_in_layout};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -60,37 +60,37 @@ pub(crate) const VK_SENS_DOWN: u32 = 0xDB; // [
 pub(crate) const VK_SENS_UP: u32 = 0xDD; // ]
 
 fn var_is(name: &str, value: &str) -> bool {
-    std::env::var_os(name).is_some_and(|v| v == value)
+    larp_core::startup::value(name).is_some_and(|configured| configured == value)
 }
 
 fn var_f32(name: &str) -> Option<f32> {
-    std::env::var(name)
+    larp_core::startup::read(name)
         .ok()
         .and_then(|v| v.trim().parse::<f32>().ok())
         .filter(|v| v.is_finite())
 }
 
-/// Mouse and keyboard is on: `LARP_MNK=1` at the start, then the F10 menu's switch
+/// Mouse and keyboard is on: `darner_mouse=1` at the start, then the F10 menu's switch
 /// ([`set_enabled`]).
 static ON: LazyLock<std::sync::atomic::AtomicBool> =
-    LazyLock::new(|| std::sync::atomic::AtomicBool::new(var_is("LARP_MNK", "1")));
-/// The mouse may turn the camera while mouse and keyboard is on (`LARP_NATIVE_MOUSE=0` never).
-static NATIVE_MOUSE_ALLOWED: LazyLock<bool> = LazyLock::new(|| !var_is("LARP_NATIVE_MOUSE", "0"));
-static MOUSE_INVERT_Y: LazyLock<bool> = LazyLock::new(|| var_is("LARP_MOUSE_INVERT_Y", "1"));
-static BINDINGS_ONLY: LazyLock<bool> = LazyLock::new(|| var_is("LARP_BINDINGS_ONLY", "1"));
+    LazyLock::new(|| std::sync::atomic::AtomicBool::new(var_is("darner_mouse", "on")));
+/// The mouse may turn the camera while mouse and keyboard is on (`native_mouse=0` never).
+static NATIVE_MOUSE_ALLOWED: LazyLock<bool> = LazyLock::new(|| !var_is("native_mouse", "0"));
+static MOUSE_INVERT_Y: LazyLock<bool> = LazyLock::new(|| var_is("mouse_invert_y", "1"));
+static BINDINGS_ONLY: LazyLock<bool> = LazyLock::new(|| var_is("bindings_only", "1"));
 static MOUSE_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
-    let sens = var_f32("LARP_MOUSE_SENS")
+    let sens = var_f32("mouse_sens")
         .unwrap_or(DEFAULT_MOUSE_SENS)
         .clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS);
     AtomicU32::new(sens.to_bits())
 });
 static WHEEL_SENS: LazyLock<f32> = LazyLock::new(|| {
-    var_f32("LARP_WHEEL_SENS")
+    var_f32("wheel_sens")
         .unwrap_or(DEFAULT_WHEEL_SENS)
         .clamp(0.0005, 0.1)
 });
 
-/// Mouse and keyboard is on (`LARP_MNK=1`, or the F10 menu's switch).
+/// Mouse and keyboard is on (`darner_mouse=1`, or the F10 menu's switch).
 pub fn enabled() -> bool {
     ON.load(Ordering::Relaxed)
 }
@@ -108,13 +108,13 @@ pub fn set_enabled(on: bool) {
     tracing::info!(on, "mouse and keyboard: switched in the menu");
 }
 
-/// The mouse turns the camera (on with mouse and keyboard; `LARP_NATIVE_MOUSE=0` off).
+/// The mouse turns the camera (on with mouse and keyboard; `native_mouse=0` off).
 pub fn native_mouse_enabled() -> bool {
     enabled() && *NATIVE_MOUSE_ALLOWED
 }
 
 /// Whether the camera hook and the raw mouse input are put in place at the start, so the
-/// menu's switch can turn mouse and keyboard on later (`LARP_NATIVE_MOUSE=0`: not).
+/// menu's switch can turn mouse and keyboard on later (`native_mouse=0`: not).
 pub(crate) fn native_mouse_allowed() -> bool {
     *NATIVE_MOUSE_ALLOWED
 }
@@ -133,7 +133,7 @@ pub fn adjust_mouse_sensitivity(factor: f32) -> f32 {
     MOUSE_SENS_BITS.store(next.to_bits(), Ordering::Relaxed);
     tracing::info!(
         sensitivity = format_args!("{next:.5}"),
-        "mouse and keyboard: mouse sensitivity (LARP_MOUSE_SENS) now"
+        "mouse and keyboard: mouse sensitivity (mouse_sens) now"
     );
     next
 }
@@ -148,7 +148,7 @@ fn now_us() -> u64 {
 }
 
 // ---------------------------------------------------------------------------
-// Keys: Darner's stand-in table and `bindings.ini`.
+// Keys: Darner's stand-in table and the saved binding section.
 // ---------------------------------------------------------------------------
 
 const VK_ESCAPE: u8 = 0x1B;
@@ -267,7 +267,7 @@ const AXES: [&str; 10] = [
     "LookUp",
 ];
 
-/// Darner's own `bindings.ini`, for when `LARP_MNK_BINDINGS` names none.
+/// Darner's bindings when settings.ini has no Darner binding section.
 const DEFAULT_BINDINGS: &str = "\
 Sensitivity = 0.135
 MoveUp = W
@@ -341,7 +341,7 @@ fn parse(file: &str) -> Result<Bindings, String> {
     // A byte-order mark (Notepad, PowerShell 5's `Set-Content -Encoding utf8`) is no binding.
     let file = file.strip_prefix('\u{feff}').unwrap_or(file);
     for (i, line) in file.lines().enumerate() {
-        let line = line.split('#').next().unwrap_or("").trim();
+        let line = line.split([';', '#']).next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
         }
@@ -373,27 +373,10 @@ fn parse(file: &str) -> Result<Bindings, String> {
 }
 
 static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
-    let (from, text) = match std::env::var_os("LARP_MNK_BINDINGS") {
-        Some(path) => match std::fs::read_to_string(&path) {
-            Ok(text) => (path.to_string_lossy().into_owned(), text),
-            Err(e) => {
-                tracing::warn!(path = %path.to_string_lossy(), error = %e, "mouse and keyboard: bindings file not read, Darner's defaults used");
-                ("the defaults".to_owned(), DEFAULT_BINDINGS.to_owned())
-            }
-        },
-        // Unset: `bindings.ini` in the package's folder (beside `series-x.cmd`), then in
-        // `bin\`, if there is one; else Darner's defaults.
-        None => std::env::current_exe()
-            .ok()
-            .and_then(|exe| {
-                let bin = exe.parent()?.to_path_buf();
-                let root = bin.parent().map(std::path::Path::to_path_buf);
-                root.into_iter().chain(Some(bin)).map(|dir| dir.join("bindings.ini")).find(|f| f.is_file())
-            })
-            .and_then(|file| std::fs::read_to_string(&file).ok().map(|text| (file.display().to_string(), text)))
-            .unwrap_or_else(|| ("the defaults".to_owned(), DEFAULT_BINDINGS.to_owned())),
-    };
-    match parse(&text) {
+    let section = larp_core::startup::section_text(DARNER_SECTION);
+    let from = if section.is_some() { "settings.ini" } else { "the defaults" };
+    let text = section.as_deref().unwrap_or(DEFAULT_BINDINGS);
+    match parse(text) {
         Ok(b) => {
             tracing::info!(
                 from,
@@ -495,7 +478,7 @@ pub fn printed_letters() -> [u8; 26] {
     })
 }
 
-/// The pad from `bindings.ini` alone (`LARP_BINDINGS_ONLY=1`). Driving, MoveUp
+/// The pad from the Darner binding section alone (`bindings_only=on`). Driving, MoveUp
 /// and MoveDown also press the right and left triggers.
 fn look_bindings(b: &Bindings, direction: usize) -> &[u8] {
     let bound = &b.axes[direction + 6];

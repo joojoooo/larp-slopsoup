@@ -2,7 +2,7 @@
 
 Kerosene by ACDevkit is a trainer for GTA VI Xbox Series 1.0.2.1 story mode.
 Enable **F10 → Gameplay → Kerosene mod menu** and restart Larp. The switch
-is off by default and is saved as `kerosene` in `data/7952987A/settings.ini`.
+is off by default and is saved as `kerosene` in the runtime's `settings.ini`.
 In story mode press **F4**, or hold **RB** and tap **D-pad right**, to open
 and close the trainer. The controller chord for WorldSmith is RB + D-pad left.
 
@@ -37,7 +37,7 @@ The initial source pins are below. Kerosene's commit is also recorded by the
   thread. The overlay and input reader use the game window, the system XInput
   DLL, and SDL3's existing controller reads. Native camera and body-shape hooks
   are game-build-specific. Kerosene writes settings and logs alongside its
-  shipped data. Larp keeps `LARP_NO_MODS=1` in its normal launchers.
+  shipped data. Generic mod loading defaults to disabled.
 - Keep the standalone XInput proxy, automatic ASI and addon loading, hot
   reload, ViceHook console, and Kerosene diagnostic command files out of the
   Larp build. The native build uses Larp's existing controller path via ViceHook
@@ -100,8 +100,7 @@ build information and hashes identify the set. The ViceHook startup log,
 if produced, is `bin\kerosene\ViceHook.log`.
 
 Keep `data\7952987A\saves` and `data\7952987A\storage` together, along with
-`data\7952987A\settings.ini`, `game-dir.txt`, and any customized launcher or
-input settings. A Kerosene-only update can reuse all existing Larp caches.
+the runtime's `settings.ini`. A Kerosene-only update can reuse all existing Larp caches.
 Assess shader, pipeline, prepared-image and DirectStorage caches if Larp
 changed in the same update. Report what to replace, keep or clear before
 launch, separately from any cleanup of temporary artifacts under `R:\`.

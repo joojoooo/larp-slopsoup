@@ -104,7 +104,7 @@ struct Store {
     retained: Mutex<Retained>,
     /// The most bytes `retained` holds ([`retain`]): [`retained_cap_now`]
     /// for the run's store, given outright by tests so that none of them
-    /// depends on `LARP_PIPELINE_BLOBS_MEMORY_MB` in the environment.
+    /// depends on `pipeline_blobs_memory_mb` in the environment.
     retained_cap: u64,
 }
 
@@ -116,11 +116,11 @@ struct Retained {
     bytes: u64,
 }
 
-/// What [`retain`] holds at most when `LARP_PIPELINE_BLOBS_MEMORY_MB` is not set.
+/// What [`retain`] holds at most when `pipeline_blobs_memory_mb` is not set.
 const RETAINED_MB_DEFAULT: u64 = 1024;
 
 /// What the blobs retained in process may take, in bytes
-/// (`LARP_PIPELINE_BLOBS_MEMORY_MB`, [`RETAINED_MB_DEFAULT`] if unset or
+/// (`pipeline_blobs_memory_mb`, [`RETAINED_MB_DEFAULT`] if unset or
 /// not a number; 0 retains none). Unbounded, a run of 94,000 pipelines
 /// kept 4.9 GB of blobs it would mostly never read again.
 fn retained_cap(value: Option<&str>) -> u64 {
@@ -132,7 +132,7 @@ fn retained_cap(value: Option<&str>) -> u64 {
 
 fn retained_cap_now() -> u64 {
     static CAP: OnceLock<u64> = OnceLock::new();
-    *CAP.get_or_init(|| retained_cap(std::env::var("LARP_PIPELINE_BLOBS_MEMORY_MB").ok().as_deref()))
+    *CAP.get_or_init(|| retained_cap(larp_core::startup::read("pipeline_blobs_memory_mb").ok().as_deref()))
 }
 
 /// Retains `blob` under `name` in `map` for this process, the oldest

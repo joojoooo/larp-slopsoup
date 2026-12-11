@@ -13,11 +13,11 @@ struct Capture {
 pub(crate) fn note(micros: u128) {
     static CAPTURE: OnceLock<Option<Mutex<Option<Capture>>>> = OnceLock::new();
     let capture = CAPTURE.get_or_init(|| {
-        let path = std::env::var_os("LARP_FRAMETIMES").filter(|path| !path.is_empty())?;
+        let path = larp_core::startup::read_os("frametimes").filter(|path| !path.is_empty())?;
         match OpenOptions::new().create(true).append(true).open(path) {
             Ok(file) => Some(Mutex::new(Some(Capture { out: BufWriter::new(file), flushed: Instant::now() }))),
             Err(error) => {
-                tracing::warn!(%error, "frame times: could not open LARP_FRAMETIMES output");
+                tracing::warn!(%error, "frame times: could not open frametimes output");
                 None
             }
         }

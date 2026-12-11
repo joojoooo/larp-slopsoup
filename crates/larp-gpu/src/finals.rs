@@ -1034,8 +1034,8 @@ pub(crate) mod counts {
     }
 }
 
-/// The class's check switch (`LARP_STREAMED_FINAL_CHECK=1`,
-/// `LARP_WCHEAP_FINAL_CHECK=1`): whether the title's bytes of final
+/// The class's check switch (`streamed_final_check=1`,
+/// `wcheap_final_check=1`): whether the title's bytes of final
 /// ranges stay what their first copy took.
 #[cfg(feature = "diagnostics")]
 pub(crate) mod check {
@@ -1049,18 +1049,18 @@ pub(crate) mod check {
         *ON[class as usize].get_or_init(|| {
             let (variable, words) = match class {
                 Class::Streamed => (
-                    "LARP_STREAMED_FINAL_CHECK",
-                    "streamed chunks checked (LARP_STREAMED_FINAL_CHECK=1): each final range's title bytes are \
+                    "streamed_final_check",
+                    "streamed chunks checked (streamed_final_check=1): each final range's title bytes are \
                      checksummed at its first copy and again, once a frame, whenever a copy of it is passed over",
                 ),
                 Class::WcHeap => (
-                    "LARP_WCHEAP_FINAL_CHECK",
-                    "write-combined heap checked (LARP_WCHEAP_FINAL_CHECK=1): each final range's title bytes are \
+                    "wcheap_final_check",
+                    "write-combined heap checked (wcheap_final_check=1): each final range's title bytes are \
                      checksummed at its first copy and again, once a frame, whenever a copy of it is passed over; no \
                      lock of the title's is open on a final range, so a change is a write outside every lock seen",
                 ),
             };
-            let on = std::env::var_os(variable).is_some_and(|v| v == "1");
+            let on = larp_core::startup::read_os(variable).is_some_and(|v| v == "1");
             if on {
                 tracing::debug!("{words}");
             }
@@ -1163,7 +1163,7 @@ pub(crate) mod check {
                     generation = f.generation,
                     ranges_so_far = n,
                     "streamed chunks: a final range's title bytes changed after its placement \
-                     (LARP_STREAMED_FINAL_CHECK; said once per range)"
+                     (streamed_final_check; said once per range)"
                 ),
                 Class::WcHeap => tracing::warn!(
                     address = format_args!("{:#x}", f.start),
@@ -1175,7 +1175,7 @@ pub(crate) mod check {
                     found_at = found,
                     ranges_so_far = n,
                     "write-combined heap: a final range's title bytes changed with no lock of the title's open on it \
-                     (LARP_WCHEAP_FINAL_CHECK; said once per range)"
+                     (wcheap_final_check; said once per range)"
                 ),
             }
         }

@@ -9,7 +9,7 @@
 //! kept textures / budget), what of the card's memory each of the layer's
 //! pools holds (`crate::hostmem`), and the host pipelines made and being
 //! made. F9 cycles through the detailed panel, FPS only, and hidden.
-//! `LARP_PERF_OVERLAY=1` starts with the detailed panel.
+//! `perf_overlay=1` starts with the detailed panel.
 //!
 //! Hidden, a present reads one atomic here. Shown, each of the title's
 //! frames at the host's present notes its time ([`frame`]), and twice a
@@ -34,7 +34,7 @@ fn toggles() -> u32 {
     if t != UNREAD {
         return t;
     }
-    let on = std::env::var("LARP_PERF_OVERLAY").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
+    let on = larp_core::startup::read("perf_overlay").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
     let _ = TOGGLES.compare_exchange(UNREAD, u32::from(on), Ordering::AcqRel, Ordering::Acquire);
     TOGGLES.load(Ordering::Acquire)
 }

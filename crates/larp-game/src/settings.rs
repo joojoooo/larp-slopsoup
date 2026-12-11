@@ -203,16 +203,18 @@ pub enum Page {
     Experimental,
     /// Fields the title reads whose effect on this host is not known.
     Untested,
+    Startup,
 }
 
 impl Page {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Graphics,
         Self::Gameplay,
         Self::Controls,
         Self::Experimental,
         Self::Untested,
+        Self::Startup,
     ];
 }
 
@@ -237,9 +239,6 @@ pub struct Setting {
     pub target: Target,
     pub choices: &'static [Choice],
     pub when: When,
-    /// An environment variable that sets the same thing and wins over
-    /// the file.
-    pub env: Option<&'static str>,
 }
 
 const fn c(text: &'static str, value: f64) -> Choice {
@@ -294,7 +293,7 @@ const fn untested(
     choices: &'static [Choice],
     when: When,
 ) -> Setting {
-    Setting { key, page: Page::Untested, label, about, target: field(at, kind), choices, when, env: None }
+    Setting { key, page: Page::Untested, label, about, target: field(at, kind), choices, when }
 }
 
 /// Every option, in the order of the file and the menu. Left out of the
@@ -319,7 +318,6 @@ pub const SETTINGS: &[Setting] = &[
             c("zh-TW", 6.0),
         ],
         when: When::Now,
-        env: Some("LARP_LANGUAGE"),
     },
     Setting {
         key: "resolution",
@@ -342,20 +340,18 @@ pub const SETTINGS: &[Setting] = &[
             c("1280x720", size(1280, 720)),
         ],
         when: When::Start("the title makes its window and back buffers at this size once, at start"),
-        env: Some("LARP_RESOLUTION"),
     },
     Setting {
         key: "frame_rate",
         page: Page::Graphics,
         label: "Frame-rate cap",
-        about: "Frames a second the title aims for: the frame interval it asks for and the least step of its game clock.",
+        about: "Enter an FPS cap from 1 to 1000. Leave it blank to restore the default of 60 FPS.",
         // video.frameRateLimit: frame_settings_apply_display_q makes the
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
         choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0)],
         when: When::Now,
-        env: Some("LARP_FRAME_RATE"),
     },
     Setting {
         key: "upscaler",
@@ -365,7 +361,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Upscaler,
         choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Reset,
-        env: Some("LARP_UPSCALER"),
     },
     Setting {
         key: "upscaler_mode",
@@ -381,7 +376,6 @@ pub const SETTINGS: &[Setting] = &[
             c("ultra performance", 1.0 / 3.0),
         ],
         when: When::Reset,
-        env: Some("LARP_UPSCALER_SCALE"),
     },
     Setting {
         key: "upscaler_sharpening",
@@ -403,7 +397,6 @@ pub const SETTINGS: &[Setting] = &[
             c("1", 1.0),
         ],
         when: When::Now,
-        env: Some("LARP_SHARPENING"),
     },
     Setting {
         key: "exposure",
@@ -427,7 +420,6 @@ pub const SETTINGS: &[Setting] = &[
             c("+2.0", 2.0),
         ],
         when: When::Now,
-        env: Some("LARP_EXPOSURE"),
     },
     Setting {
         key: "borderless",
@@ -437,7 +429,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Borderless,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
-        env: Some("LARP_BORDERLESS"),
     },
     Setting {
         key: "frame_generation",
@@ -447,7 +438,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
-        env: Some("LARP_FRAME_GENERATION"),
     },
     Setting {
         key: "frame_generator",
@@ -457,7 +447,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FrameGenerator,
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("xess", 4.0)],
         when: When::Now,
-        env: Some("LARP_FRAME_GENERATOR"),
     },
     Setting {
         key: "reflex",
@@ -467,7 +456,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Reflex,
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
-        env: Some("LARP_REFLEX"),
     },
     Setting {
         key: "antilag2",
@@ -477,7 +465,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::AntiLag2,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
-        env: Some("LARP_ANTILAG2"),
     },
     Setting {
         key: "texture_detail",
@@ -487,7 +474,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::TextureDetail,
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
-        env: Some("LARP_TEXTURE_DETAIL"),
     },
     Setting {
         key: "depth_of_field",
@@ -497,7 +483,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::DepthOfField,
         choices: SWITCH,
         when: When::Start("depth of field is set when the shaders are translated"),
-        env: None,
     },
     Setting {
         key: "first_person",
@@ -507,7 +492,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
-        env: Some("LARP_FIRST_PERSON"),
     },
     Setting {
         key: "first_person_fov",
@@ -529,7 +513,6 @@ pub const SETTINGS: &[Setting] = &[
             c("120", 120.0),
         ],
         when: When::Now,
-        env: Some("LARP_FIRST_PERSON_FOV"),
     },
     Setting {
         key: "first_person_vehicle_fov",
@@ -552,7 +535,6 @@ pub const SETTINGS: &[Setting] = &[
             c("120", 120.0),
         ],
         when: When::Now,
-        env: Some("LARP_FIRST_PERSON_VEHICLE_FOV"),
     },
     Setting {
         key: "hdr",
@@ -562,7 +544,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Hdr,
         choices: SWITCH,
         when: When::Start("the swap chain's color space is chosen once, at start"),
-        env: Some("LARP_HDR"),
     },
     Setting {
         key: "weather_fix",
@@ -572,7 +553,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::WeatherFix,
         choices: SWITCH,
         when: When::Start("the weather hook is installed before the title starts"),
-        env: Some("LARP_WEATHER_VERIFIED"),
     },
     Setting {
         key: "ultimate_edition",
@@ -582,7 +562,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::UltimateEdition,
         choices: SWITCH,
         when: When::Start("the title checks add-on licences at startup"),
-        env: None,
     },
     Setting {
         key: "worldsmith",
@@ -592,7 +571,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::WorldSmith,
         choices: SWITCH,
         when: When::Start("WorldSmith installs its game hooks at startup"),
-        env: None,
     },
     Setting {
         key: "kerosene",
@@ -602,17 +580,15 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Kerosene,
         choices: SWITCH,
         when: When::Start("Kerosene installs its game hooks at startup"),
-        env: None,
     },
     Setting {
         key: "darner_mouse",
         page: Page::Controls,
         label: "Mouse and keyboard (Darner)",
-        about: "The mouse turns the camera 1:1 and keys come from bindings.ini (Darner's format). Click into the window to capture the mouse; F6 lets it go; [ and ] change the sensitivity. Off: the mouse turns the right stick as before.",
+        about: "The mouse turns the camera 1:1 and uses [darner_bindings] in settings.ini. Click into the window to capture the mouse. F6 releases it. [ and ] change the sensitivity. Off uses right-stick emulation.",
         target: Target::DarnerMouse,
         choices: SWITCH,
         when: When::Now,
-        env: Some("LARP_MNK"),
     },
     Setting {
         key: "right_stick_left",
@@ -622,7 +598,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::RightStickKey(0),
         choices: LOOK_KEYS,
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "right_stick_right",
@@ -632,7 +607,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::RightStickKey(1),
         choices: LOOK_KEYS,
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "right_stick_down",
@@ -642,7 +616,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::RightStickKey(2),
         choices: LOOK_KEYS,
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "right_stick_up",
@@ -652,7 +625,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::RightStickKey(3),
         choices: LOOK_KEYS,
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "scaling_mode",
@@ -675,7 +647,6 @@ pub const SETTINGS: &[Setting] = &[
             c("29/30", 10.0),
         ],
         when: When::Reset,
-        env: None,
     },
     Setting {
         key: "taa",
@@ -686,7 +657,6 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x4CC, Kind::I32),
         choices: &[c("0", 0.0), c("1", 1.0), c("2", 2.0)],
         when: When::Reset,
-        env: None,
     },
     Setting {
         key: "vignette",
@@ -696,7 +666,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Vignette,
         choices: SWITCH,
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "motion_blur",
@@ -707,7 +676,6 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x56C, Kind::Bool),
         choices: SWITCH,
         when: When::Reset,
-        env: None,
     },
     Setting {
         key: "motion_blur_limit",
@@ -719,7 +687,6 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x570, Kind::F32),
         choices: &[c("4", 4.0), c("8", 8.0), c("12", 12.0), c("16", 16.0), c("24", 24.0), c("32", 32.0)],
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "motion_blur_scale",
@@ -729,7 +696,6 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x574, Kind::F32),
         choices: &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.5", 1.5), c("2", 2.0)],
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "gamma",
@@ -748,7 +714,6 @@ pub const SETTINGS: &[Setting] = &[
             c("29", 29.0), c("30", 30.0),
         ],
         when: When::Now,
-        env: None,
     },
     Setting {
         key: "sync_interval",
@@ -759,7 +724,6 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x664, Kind::U32),
         choices: &[c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
         when: When::Reset,
-        env: None,
     },
     Setting {
         key: "legacy_mul",
@@ -769,7 +733,6 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::LegacyMul,
         choices: &[c("exact", 0.0), c("data", 1.0)],
         when: When::Start("the multiply mode is fixed before shader translation"),
-        env: Some("LARP_LEGACY_MUL"),
     },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),

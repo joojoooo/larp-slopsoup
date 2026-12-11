@@ -240,6 +240,9 @@ dependencies = [
 [[package]]
 name = "larp-formats"
 version = "0.1.0"
+dependencies = [
+ "larp-core",
+]
 
 [[package]]
 name = "larp-game"
@@ -330,6 +333,7 @@ name = "larp-shader"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "larp-core",
  "larp-tracy",
  "thiserror",
  "windows",
@@ -341,6 +345,7 @@ dependencies = [
 name = "larp-tracy"
 version = "0.1.0"
 dependencies = [
+ "larp-core",
  "tracy-client",
  "tracy-client-sys",
  "windows-sys",

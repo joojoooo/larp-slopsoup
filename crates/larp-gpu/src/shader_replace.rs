@@ -1,7 +1,7 @@
 //! Our own compiled shaders in place of the translator's output, chosen by
 //! the title program's hash (the binding contract: `shaders/replace/README.md`).
 //!
-//! The folder ([`folder`]) is `LARP_SHADER_REPLACE=<folder>` when that is
+//! The folder ([`folder`]) is `shader_replace=<folder>` when that is
 //! set, else the first that exists of `shader-replace` in the executable's
 //! folder (a distribution's layout), then the build tree's
 //! `target\shader-replace`, where the build compiles the replacements
@@ -261,7 +261,7 @@ pub fn open() -> Result<(), String> {
         .get_or_init(|| {
             if switched_off() {
                 tracing::info!(
-                    "shader replacements: off (LARP_SHADER_REPLACE=0), every shader is the translation's"
+                    "shader replacements: off (shader_replace=0), every shader is the translation's"
                 );
                 return Ok(HashMap::new());
             }
@@ -276,14 +276,14 @@ pub fn open() -> Result<(), String> {
         .map_err(Clone::clone)
 }
 
-/// `LARP_SHADER_REPLACE=0` (or `off`): no replacement is read and every
+/// `shader_replace=0` (or `off`): no replacement is read and every
 /// shader is the translation's, to tell a fault that goes with a
 /// replacement from one that does not without moving the folder.
 fn switched_off() -> bool {
-    std::env::var("LARP_SHADER_REPLACE").is_ok_and(|v| off_value(&v))
+    larp_core::startup::read("shader_replace").is_ok_and(|v| off_value(&v))
 }
 
-/// Whether a `LARP_SHADER_REPLACE` value is an off value: `0`, `off` or
+/// Whether a `shader_replace` value is an off value: `0`, `off` or
 /// `none`, in any case, the spaces around it left out. (`OFF` was taken
 /// for a folder of that name, and `larp run` stopped at the start.)
 fn off_value(value: &str) -> bool {
@@ -291,7 +291,7 @@ fn off_value(value: &str) -> bool {
     ["0", "off", "none"].iter().any(|off| value.eq_ignore_ascii_case(off))
 }
 
-/// The folder a `LARP_SHADER_REPLACE` value names, the spaces around it
+/// The folder a `shader_replace` value names, the spaces around it
 /// left out: a cmd line's `set X=<folder> && ...` keeps the one before
 /// `&&`, no Windows name ends in a space, and the folder with it could not
 /// be read, which stopped `larp run` at the start. Spaces alone name none
@@ -308,10 +308,10 @@ fn files() -> &'static HashMap<(ReplacementHash, &'static str), File> {
     FOLDER.get().and_then(|f| f.as_ref().ok()).expect("shader_replace::open succeeded at the start")
 }
 
-/// The replacements' folder: `LARP_SHADER_REPLACE` when set (and not
+/// The replacements' folder: `shader_replace` when set (and not
 /// [`switched_off`]), else the first that exists of [`candidates`].
 fn folder() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("LARP_SHADER_REPLACE").as_deref().and_then(named_folder) {
+    if let Some(dir) = larp_core::startup::read_os("shader_replace").as_deref().and_then(named_folder) {
         return Ok(dir);
     }
     let exe = std::env::current_exe()
@@ -321,7 +321,7 @@ fn folder() -> Result<PathBuf, String> {
     first_folder(&looked).ok_or_else(|| {
         let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
         format!(
-            "no replacement shaders: none of these folders exists: {} (LARP_SHADER_REPLACE=<folder> names another)",
+            "no replacement shaders: none of these folders exists: {} (shader_replace=<folder> names another)",
             looked.join(", ")
         )
     })
@@ -483,7 +483,7 @@ fn nothing_usable(usable: usize, names: &[String]) -> Option<String> {
         )
     } else {
         "no usable replacement in the folder: every program runs as translated, and ray traced shadows and \
-         reflections are missing (LARP_SHADER_REPLACE=0 is the way to run without them on purpose)"
+         reflections are missing (shader_replace=0 is the way to run without them on purpose)"
             .to_owned()
     })
 }
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[test]
     fn a_named_folder_is_taken_without_the_spaces_around_it() {
-        // `set LARP_SHADER_REPLACE=D:\x && larp ...` in cmd keeps the space
+        // `set shader_replace=D:\x && larp ...` in cmd keeps the space
         // before `&&`; Windows names never end in a space.
         assert_eq!(named_folder(OsStr::new(r"D:\larp\shader-replace ")), Some(PathBuf::from(r"D:\larp\shader-replace")));
         assert_eq!(named_folder(OsStr::new(r"D:\larp\shader-replace")), Some(PathBuf::from(r"D:\larp\shader-replace")));

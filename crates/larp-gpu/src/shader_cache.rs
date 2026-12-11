@@ -45,7 +45,7 @@ pub(crate) fn counts() -> (u64, u64) {
 pub(crate) fn translation_switch(name: &str) -> Option<OsString> {
     match name {
         "LARP_LEGACY_MUL" => larp_shader::emit::legacy_mul_data().then(|| OsString::from("data")),
-        _ => std::env::var_os(name),
+        _ => larp_core::startup::read_os(&name.strip_prefix("LARP_")?.to_ascii_lowercase()),
     }
 }
 

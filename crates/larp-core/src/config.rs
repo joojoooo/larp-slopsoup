@@ -1,5 +1,4 @@
-//! Where the user's files live: each from its environment variable, else
-//! the default.
+//! The location of the runtime settings, writable cache, and title data.
 
 use std::path::{Path, PathBuf};
 
@@ -7,26 +6,76 @@ use anyhow::{Context, Result};
 
 use crate::policy::ensure_outside_repo;
 
+mod ini;
+mod settings_file;
+
+pub use ini::{Ini, is_menu_section};
+pub use settings_file::SettingsFile;
+
+pub const LAUNCH_SECTION: &str = "launch";
+pub const KEYBOARD_SECTION: &str = "keyboard_mouse";
+pub const DARNER_SECTION: &str = "darner_bindings";
+pub const STARTUP_SECTION: &str = "startup";
+
+pub fn default_settings_path() -> Result<PathBuf> {
+    let exe = std::env::current_exe().context("locating larp.exe")?;
+    let bin = exe.parent().context("locating the program directory")?;
+    let root = if bin
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        bin.parent().unwrap_or(bin)
+    } else {
+        bin
+    };
+    Ok(root.join("settings.ini"))
+}
+
+pub fn sdk_folder(key: &str, subdir: &str) -> Result<PathBuf> {
+    if let Some(path) = crate::startup::value(key) {
+        return Ok(PathBuf::from(path));
+    }
+    let exe = std::env::current_exe().context("locating larp.exe")?;
+    Ok(exe
+        .parent()
+        .context("locating the program directory")?
+        .join(subdir))
+}
+
+pub fn settings_header(line: &str) -> Option<&str> {
+    line.split([';', '#'])
+        .next()?
+        .trim()
+        .strip_prefix('[')?
+        .strip_suffix(']')
+        .map(str::trim)
+}
 #[derive(Debug, Default, Clone)]
 pub struct Config {
-    /// The user's dump of the title (`LARP_GAME_DIR`).
+    /// The user's dump of the title.
     pub game_dir: Option<PathBuf>,
-    /// Root for all derived data (`LARP_CACHE_DIR`). Always outside the
+    /// Root for all derived data. Always outside the
     /// repository.
     pub cache_dir: PathBuf,
-    /// What titles write and must keep, persistent local storage
-    /// (`LARP_DATA_DIR`). Never inside the cache, which may be deleted at
+    /// What titles write and must keep, persistent local storage.
+    /// Never inside the cache, which may be deleted at
     /// any time.
     pub data_dir: PathBuf,
 }
 
 impl Config {
-    /// Loads configuration from the environment.
+    /// Resolves relative paths against the location of settings.ini.
     pub fn load() -> Result<Self> {
-        let env_path = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let cache_dir = env_path("LARP_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
-        let data_dir = env_path("LARP_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
-        Ok(Config { game_dir: env_path("LARP_GAME_DIR"), cache_dir, data_dir })
+        let file = crate::startup::file()
+            .map(Path::to_owned)
+            .map_or_else(default_settings_path, Ok)?;
+        let root = file.parent().context("locating the settings directory")?;
+        let path = |key| crate::startup::value(key).map(|name| root.join(name.trim_matches('"')));
+        Ok(Config {
+            game_dir: path("game_dir"),
+            cache_dir: path("cache_dir").unwrap_or_else(|| root.join("cache")),
+            data_dir: path("data_dir").unwrap_or_else(|| root.join("data")),
+        })
     }
 
     /// Returns `<cache>/<sub>`, creating it, after checking that it is outside the source tree.
@@ -45,14 +94,4 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     ensure_outside_repo(&dir)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
-}
-
-/// `%LOCALAPPDATA%/larp/<name>` (elsewhere the XDG or home cache).
-fn default_dir(name: &str) -> Result<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .context("cannot determine a user directory; set LARP_CACHE_DIR and LARP_DATA_DIR")?;
-    Ok(base.join("larp").join(name))
 }

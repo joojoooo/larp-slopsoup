@@ -46,7 +46,7 @@ pub(crate) fn all() -> Vec<HleModule> {
 }
 
 /// The modules; the title's `VirtualFree` is hooked only when it is told its
-/// own memory (`title_memory`, `LARP_TITLE_MEMORY=title`).
+/// own memory (`title_memory`, `title_memory=title`).
 pub(crate) fn all_with(title_memory: bool) -> Vec<HleModule> {
     let mut all = vec![
         kernel::module(),
@@ -73,12 +73,11 @@ pub(crate) fn all_with(title_memory: bool) -> Vec<HleModule> {
     all
 }
 
-/// `LARP_TRAINER=1` (off by default): maps a shared controller page at `0x5A52_4F58_0000`
+/// `trainer=1` (off by default): maps a shared controller page at `0x5A52_4F58_0000`
 /// for mod menus (Z-ROX) so controller navigation inside the menu is held back from the title.
 pub(crate) fn trainer() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("LARP_TRAINER").is_some_and(|v| v == "1")
-            || std::env::var_os("DARNER_TRAINER").is_some_and(|v| v == "1")
+        larp_core::startup::read_os("trainer").is_some_and(|v| v == "1")
     })
 }

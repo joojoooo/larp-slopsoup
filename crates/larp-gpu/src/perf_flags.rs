@@ -5,14 +5,14 @@ use std::sync::OnceLock;
 #[inline]
 pub(crate) fn env_bool(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
     *cell.get_or_init(|| {
-        let on = flag_on(std::env::var_os(var).as_deref());
+        let on = flag_on(larp_core::startup::read_os(var).as_deref());
         tracing::info!(on, "perf: {label} ({var})");
         on
     })
 }
 
 /// Whether a flag's value leaves its optimization on: unset, or anything but
-/// `0` / `off`. The value is trimmed first: `set LARP_OPT_COPY_BATCH=0 ` in a
+/// `0` / `off`. The value is trimmed first: `set opt_copy_batch=0 ` in a
 /// `.cmd` keeps the space, and the switch must still turn the path off.
 fn flag_on(value: Option<&std::ffi::OsStr>) -> bool {
     value
@@ -24,7 +24,7 @@ fn flag_on(value: Option<&std::ffi::OsStr>) -> bool {
 #[inline]
 pub(crate) fn opt_copy_batch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "LARP_OPT_COPY_BATCH", "copy-upload batching & coalescing")
+    env_bool(&ON, "opt_copy_batch", "copy-upload batching & coalescing")
 }
 
 #[inline]
@@ -32,7 +32,7 @@ pub(crate) fn opt_release_held() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     env_bool(
         &ON,
-        "LARP_OPT_RELEASE_HELD",
+        "opt_release_held",
         "non-blocking release_held + run coalescing + COM reaper",
     )
 }

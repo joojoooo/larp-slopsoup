@@ -93,7 +93,7 @@ preceding Git history. The [changelog](CHANGELOG.md) records the changes importe
 | **[Controls, Mouse & Keyboard, DualSense & Mods](docs/controls-and-input.md)** | Hotkeys, F10 navigation, Darner controls, and controller setup |
 | **[Kerosene Update Guide](docs/kerosene-update.md)** | Source review, builds, and installation for the optional story-mode trainer |
 | **[Community FAQ](docs/faq.md)** | Compatibility, performance, and source history |
-| **[CLI & Environment Variables Reference](docs/environment-variables.md)** | `larp.exe` commands and `LARP_*` settings |
+| **[Larp Settings & CLI](docs/settings.md)** | First launch, F10, and `larp.exe` commands |
 
 ---
 
@@ -103,10 +103,10 @@ preceding Git history. The [changelog](CHANGELOG.md) records the changes importe
    [runtime assembly guide](AGENTS.md#assemble-the-larp-runtime).
 2. Install `bin\larp.exe` and the entire `bin\shader-replace\` directory together using outputs
    from the same larp-slopsoup build. Keep `data\7952987A\saves` and `data\7952987A\storage` together when upgrading.
-3. Run `configure.cmd` and select the unpacked game folder containing `game_scarlett_master.exe`
-   and the `.rpf` files.
-4. Launch `series-x.cmd` or `series-s.cmd`. Initial pipeline compilation can hold game input at the menu.
-   Press `F10` for settings or `F9` for the performance overlay.
+3. Open `start.cmd`. On first launch, choose the unpacked game folder and Series S or Series X.
+   Larp saves both in `settings.ini`.
+4. Initial pipeline compilation can hold game input at the menu. Press `F10` for settings or
+   `F9` for the performance overlay.
 
 ---
 
@@ -116,13 +116,13 @@ preceding Git history. The [changelog](CHANGELOG.md) records the changes importe
 
 | Symptom / Error | Cause & Fix |
 |---|---|
-| **`exit -2005270523`** (`0x887A0005` after loading screen) | **GPU device removed.** For a diagnostic run, set `gpu_debug = on` in `options.ini` and check `logs\play.log` for the device-removal report. |
-| **`exit -1073740791`** (`WaterTarget: no host copy`) | **Wrong GPU or out of VRAM.** Force `Larp\bin\larp.exe` to **High Performance** in Windows Graphics Settings (fixes laptops/iGPUs), launch `series-s.cmd`, and set `stream_budget = 2000` in `options.ini`. |
+| **`exit -2005270523`** (`0x887A0005` after loading screen) | **GPU device removed.** For a diagnostic run, set `gpu_debug = on` under `[launch]` in `settings.ini` and check `logs\play.log` for the device-removal report. |
+| **`exit -1073740791`** (`WaterTarget: no host copy`) | **Wrong GPU or out of VRAM.** Force `Larp\bin\larp.exe` to **High Performance** in Windows Graphics Settings. Try Series S mode and set `stream_budget = 2000` under `[launch]` in `settings.ini`. |
 | **`exit -2147483645`** (`+0x3e42541` in `crashes.log` after title screen) | **Missing texture DB file.** Verify `<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes) exists — some repacks omit the `graphics\` subfolder. |
 | **`exit -2147483645`** (`+0x247af2d` at `System Init`, Frame 0) | **Custom output resolution assert.** Try the console preset's default output resolution in `settings.ini` and record the failing resolution if you report the crash. |
-| **`Error: no replacement shaders: none of these folders exists`** | Put `larp.exe` and its matching `shader-replace\` in `Larp\bin\` and start the game through `series-s.cmd` or `series-x.cmd`. |
+| **`Error: no replacement shaders: none of these folders exists`** | Put `larp.exe` and its matching `shader-replace\` in `Larp\bin\` and open `start.cmd`. |
 | **Keyboard / Mouse / Controller doesn't respond at startup** | Wait for the pipeline compilation bar at the top of the screen to finish! For DualSense/controllers, also **close Steam and DS4Windows** so they don't hijack the controller. |
-| **Where is `controls.ini`? / How to transfer Darner saves?** | `controls.ini` is optional — copy [`docs/controls.example.ini`](docs/controls.example.ini) to `Larp\controls.ini` to customize keys. For saves, copy **both** `saves\` and `storage\` into `Larp\data\7952987A\` ([guide](docs/setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp)). |
+| **How do I customize keys or transfer saves?** | Add the [example keyboard section](docs/controls.example.ini) to `Larp\settings.ini` to customize keys. For saves, copy **both** `saves\` and `storage\` into `Larp\data\7952987A\` ([guide](docs/setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp)). |
 | **Missing voice audio on phone calls** | Include the first audio error from `logs\play.log` in a bug report. |
 
 ---

@@ -111,7 +111,7 @@ pub(crate) struct Host {
     /// The queue the swap chain presents on ([`Host::present_queue`]): a
     /// direct queue of its own at high priority, so that a picture frame
     /// generation shows between two of the title's frames is not held behind
-    /// the next frame's work on the graphics queue (`LARP_PRESENT_QUEUE=0`:
+    /// the next frame's work on the graphics queue (`present_queue=0`:
     /// the graphics queue itself). Its fence and the last value signalled on
     /// it ([`Host::present_idle`]).
     present_queue: ID3D12CommandQueue,
@@ -123,7 +123,7 @@ pub(crate) struct Host {
     /// The size of a render target descriptor, for the slots of the
     /// threads' own view heaps ([`TargetViews`]; the depth heap has one).
     rtv_size: u32,
-    /// With `LARP_D3D12_DEBUG` on: the debug layer's messages.
+    /// With `d3d12_debug` on: the debug layer's messages.
     messages: Option<ID3D12InfoQueue>,
     presenter: Mutex<Option<Presenter>>,
     /// The adapter the device is on, for its memory budget
@@ -131,7 +131,7 @@ pub(crate) struct Host {
     adapter: Option<IDXGIAdapter3>,
     /// Whether `copy_send_refs` batches overlapping runs into one list with a
     /// `D3D12_BARRIER_TYPE_GLOBAL` enhanced barrier, resolved per adapter/Host
-    /// (`false` on AMD `0x1002` by default, overrideable via `LARP_COPY_ENHANCED_BARRIER`).
+    /// (`false` on AMD `0x1002` by default, overrideable via `copy_enhanced_barrier`).
     copy_enhanced_barrier: bool,
     /// Cached host root signatures and serialized blobs scoped to `device`,
     /// so every `ID3D12RootSignature` COM reference releases when `Host` drops.
@@ -662,7 +662,7 @@ pub(crate) fn copy_line(frames: f64) {
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
-    // With `LARP_CARD_TIMES` an INFO line: what the copy queue carries over the bus each frame.
+    // With `card_times` an INFO line: what the copy queue carries over the bus each frame.
     macro_rules! copy_say {
         ($($t:tt)*) => {
             if crate::cardzones::times() { tracing::info!($($t)*) } else { tracing::debug!($($t)*) }
@@ -884,28 +884,28 @@ pub(crate) fn started() -> u64 {
     STARTED.load(Ordering::Acquire)
 }
 
-/// `LARP_D3D12_DEBUG`: whether the D3D12 debug layer is asked for. Read once
+/// `d3d12_debug`: whether the D3D12 debug layer is asked for. Read once
 /// per run, so device creation and the pipeline watchdog see one answer.
 pub(crate) fn d3d12_debug_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| larp_core::switch::on("LARP_D3D12_DEBUG"))
+    *ON.get_or_init(|| larp_core::switch::on("d3d12_debug"))
 }
 
-/// `LARP_D3D12_GBV`: whether GPU-based validation is asked for, which acts
+/// `d3d12_gbv`: whether GPU-based validation is asked for, which acts
 /// only with the debug layer on ([`d3d12_debug_on`]). Read once per run.
 pub(crate) fn d3d12_gbv_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| d3d12_debug_on() && larp_core::switch::on("LARP_D3D12_GBV"))
+    *ON.get_or_init(|| d3d12_debug_on() && larp_core::switch::on("d3d12_gbv"))
 }
 
-/// `LARP_NOTE_BUFFERS=1`: whether host objects of 1 MiB or more are
+/// `note_buffers=1`: whether host objects of 1 MiB or more are
 /// logged as they are made and as they go ([`note_buffer`], [`note_texture`]).
 fn notes_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_NOTE_BUFFERS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| larp_core::startup::read_os("note_buffers").is_some_and(|v| v == "1"))
 }
 
-/// `LARP_NOTE_BUFFERS=1`: a log line for each host buffer of 1 MiB or
+/// `note_buffers=1`: a log line for each host buffer of 1 MiB or
 /// more as it is made (what it is for, its size, its address on the card),
 /// and one as the host destroys it ([`Gone`]), to name the objects whose
 /// memory a fault report's address lay in: the report lists every range
@@ -920,7 +920,7 @@ pub(crate) fn note_buffer(what: &'static str, buffer: &ID3D12Resource, size: u64
     Gone::attach(buffer, what, format!("size={size} at={at:#x}"));
 }
 
-/// `LARP_NOTE_BUFFERS=1`: as [`note_buffer`], for a host texture of 1 MiB
+/// `note_buffers=1`: as [`note_buffer`], for a host texture of 1 MiB
 /// or more (by the host's allocation size). D3D12 gives a texture no address
 /// on the card: the fault report names its range by the image's size, levels
 /// and format, so its line gives those.
@@ -1232,7 +1232,7 @@ fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<Releas
 }
 
 /// Immediately offloads an already-settled release-only object to `larp-reaper`
-/// when `LARP_OPT_RELEASE_HELD` is active and within budget; else drops inline.
+/// when `opt_release_held` is active and within budget; else drops inline.
 pub(crate) fn reap_now<T: Send + 'static>(bytes: usize, object: T) {
     if crate::perf_flags::opt_release_held()
         && bytes <= REAPER_BYTE_BUDGET
@@ -1900,7 +1900,7 @@ pub(crate) fn frame_thread() {
 }
 
 /// Ends the run on a host GPU failure: what failed, the removal reason and
-/// the debug layer's first error, if any (`LARP_D3D12_DEBUG=1` names
+/// the debug layer's first error, if any (`d3d12_debug=1` names
 /// the command, on a D3D12 that has the layer).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     let mut text = what.to_string();
@@ -1915,7 +1915,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         match host.log_messages() {
             Some(first) => text.push_str(&format!("; debug layer: {first}")),
             None if host.messages.is_none() => text.push_str(
-                "; no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; \
+                "; no debug layer messages (d3d12_debug=1, where the D3D12 has the layer; \
                  vkd3d-proton has none, and reports a fault in its own log with VKD3D_CONFIG=fault and \
                  VKD3D_DEBUG=err)",
             ),
@@ -2130,15 +2130,15 @@ fn create() -> windows::core::Result<Host> {
                 Ok(()) => match &layer {
                     Some(l) => {
                         l.EnableDebugLayer();
-                        tracing::info!("D3D12 debug layer: on (LARP_D3D12_DEBUG)");
+                        tracing::info!("D3D12 debug layer: on (d3d12_debug)");
                     }
                     None => tracing::warn!(
-                        "D3D12 debug layer: not available, no interface (LARP_D3D12_DEBUG)"
+                        "D3D12 debug layer: not available, no interface (d3d12_debug)"
                     ),
                 },
-                Err(e) => tracing::warn!(error = %e, "D3D12 debug layer: not available (LARP_D3D12_DEBUG)"),
+                Err(e) => tracing::warn!(error = %e, "D3D12 debug layer: not available (d3d12_debug)"),
             }
-            // GPU-based validation (`LARP_D3D12_GBV`): out-of-range
+            // GPU-based validation (`d3d12_gbv`): out-of-range
             // descriptor heap indices and the like become messages naming
             // the command instead of page faults. Without state tracking
             // (directly indexed textures are not transitioned).
@@ -2147,10 +2147,10 @@ fn create() -> windows::core::Result<Host> {
             {
                 if let Ok(d1) = l.cast::<ID3D12Debug1>() {
                     d1.SetEnableGPUBasedValidation(true);
-                    tracing::info!("D3D12 debug layer: GPU-based validation on (LARP_D3D12_GBV)");
+                    tracing::info!("D3D12 debug layer: GPU-based validation on (d3d12_gbv)");
                 } else {
                     tracing::warn!(
-                        "D3D12 debug layer: GPU-based validation not available (LARP_D3D12_GBV)"
+                        "D3D12 debug layer: GPU-based validation not available (d3d12_gbv)"
                     );
                 }
                 if let Ok(d2) = l.cast::<ID3D12Debug2>() {
@@ -2216,11 +2216,11 @@ fn create() -> windows::core::Result<Host> {
             .is_ok()
         {
             tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
-            // The widest wave the card runs, unless `LARP_HOST_MAX_WAVE` (32 or 64, a width the
+            // The widest wave the card runs, unless `wave_lanes` (32 or 64, a width the
             // card supports) picks another: 32 on a card of 32 and 64 (AMD RDNA) translates with
             // the forms tested on NVIDIA. (A black picture on AMD was the view
             // heap's size, `descriptor::host::probe_view_limit`, not this.)
-            let max = std::env::var("LARP_HOST_MAX_WAVE")
+            let max = larp_core::startup::read("wave_lanes")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok())
                 .filter(|&n| n >= o1.WaveLaneCountMin && n <= o1.WaveLaneCountMax && n.is_power_of_two())
@@ -2238,12 +2238,12 @@ fn create() -> windows::core::Result<Host> {
             .is_ok()
         {
             let supported = o4.Native16BitShaderOpsSupported.as_bool();
-            // `LARP_NATIVE_F16=0` keeps the f32 emulation on hardware that has
+            // `native_f16=0` keeps the f32 emulation on hardware that has
             // native 16-bit ops (a switch for comparing pictures; the shader
             // cache keys follow the flag, so each setting keeps its own).
-            let asked_off = std::env::var("LARP_NATIVE_F16").is_ok_and(|v| v.trim() == "0");
+            let asked_off = larp_core::startup::read("native_f16").is_ok_and(|v| v.trim() == "0");
             let native_16bit = supported && !asked_off;
-            tracing::info!(supported, native_16bit, "host device: native 16-bit shader ops (LARP_NATIVE_F16=0: off)");
+            tracing::info!(supported, native_16bit, "host device: native 16-bit shader ops (native_f16=0: off)");
             larp_shader::emit::set_host_native16(native_16bit);
         }
         let messages = debug
@@ -2265,7 +2265,7 @@ fn create() -> windows::core::Result<Host> {
         })?;
         let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let own_present_queue = if std::env::var("LARP_PRESENT_QUEUE").map_or(true, |v| v.trim() != "0") {
+        let own_present_queue = if larp_core::startup::read("present_queue").map_or(true, |v| v.trim() != "0") {
             match device.CreateCommandQueue::<ID3D12CommandQueue>(&D3D12_COMMAND_QUEUE_DESC {
                 Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
                 Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
@@ -2285,7 +2285,7 @@ fn create() -> windows::core::Result<Host> {
         let present_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         tracing::info!(
             own = present_own,
-            "host device: presents on {} (LARP_PRESENT_QUEUE)",
+            "host device: presents on {} (present_queue)",
             if present_own { "a queue of their own at high priority" } else { "the graphics queue" }
         );
         let event = CreateEventW(None, false, false, None)?;
@@ -2305,7 +2305,7 @@ fn create() -> windows::core::Result<Host> {
         }
         let copy_enhanced_barrier = copy_enhanced_barrier_for_vendor(
             vendor_id,
-            std::env::var("LARP_COPY_ENHANCED_BARRIER").ok().as_deref(),
+            larp_core::startup::read("copy_enhanced_barrier").ok().as_deref(),
         );
         tracing::info!(
             enabled = copy_enhanced_barrier,
@@ -2538,7 +2538,7 @@ pub(crate) struct HostList {
     /// (for device-removed data without marker texts), with the host GPU
     /// range a copy reads.
     notes: Mutex<Vec<Note>>,
-    /// With `LARP_GPU_TIMING`: a GPU timestamp before each noted command
+    /// With `gpu_timing`: a GPU timestamp before each noted command
     /// and at the end, and where they are read back.
     #[cfg(feature = "diagnostics")]
     stamps: OnceLock<Option<(ID3D12QueryHeap, ID3D12Resource)>>,
@@ -3041,7 +3041,7 @@ fn record_twin_copy(
     }
 }
 
-/// Whether device-removed data is on (`LARP_D3D12_DRED`, in every
+/// Whether device-removed data is on (`gpu_debug`, in every
 /// build): the runtime keeps each list's commands by kind and how far the
 /// card came in it, and names what a faulting address lies in. A diagnostics
 /// build notes every command for it ([`HostList::note_op`]); a build
@@ -3050,7 +3050,7 @@ fn record_twin_copy(
 /// the card stood in.
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| larp_core::switch::on("LARP_D3D12_DRED"))
+    *ON.get_or_init(|| larp_core::switch::on("gpu_debug"))
 }
 
 /// Indirect mesh dispatches since the last frame line: the largest group
@@ -3069,12 +3069,12 @@ static BUDGET_SPENT: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::ato
 static CLAMP_NOTES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Whether each list of a submission runs and is timed on its own, slow
-/// ones logged with their commands (`LARP_GPU_TIMING`, diagnostics
-/// builds; the commands are noted with `LARP_D3D12_DRED` on).
+/// ones logged with their commands (`gpu_timing`, diagnostics
+/// builds; the commands are noted with `gpu_debug` on).
 #[cfg(feature = "diagnostics")]
 fn timing() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_GPU_TIMING").is_some())
+    *ON.get_or_init(|| larp_core::startup::read_os("gpu_timing").is_some())
 }
 
 /// [`timing`] for the other modules.
@@ -3119,7 +3119,7 @@ pub(crate) fn heap_kind(resource: &ID3D12Resource) -> String {
 /// Whether host objects are named: with device-removed data on, whose
 /// report names the allocations a page fault hit; with NVIDIA's Aftermath
 /// on (`crate::aftermath`, a build with the `aftermath` feature), whose dump names the resource a faulting
-/// address lay in, alive or destroyed; or with `LARP_NAME_OBJECTS` on
+/// address lay in, alive or destroyed; or with `name_objects` on
 /// (in every build), for a report taken outside the program: the same dump
 /// through Nsight's crash-dump monitor (under vkd3d-proton the names reach
 /// the driver only with `debug_utils` in `VKD3D_CONFIG`).
@@ -3134,7 +3134,7 @@ fn aftermath_wanted() -> bool {
 pub(crate) fn names_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        dred_on() || aftermath_wanted() || larp_core::switch::on("LARP_NAME_OBJECTS")
+        dred_on() || aftermath_wanted() || larp_core::switch::on("name_objects")
     })
 }
 
@@ -4194,7 +4194,7 @@ impl Drop for Deferred {
 }
 
 /// Whether a queue's submissions go to the card without a wait for each:
-/// always but in the timing run (`LARP_GPU_TIMING`, which waits for
+/// always but in the timing run (`gpu_timing`, which waits for
 /// every list on its own).
 ///
 /// Every submission was prepared, sent, waited for and copied back before
@@ -4293,7 +4293,7 @@ impl Drop for Deferred {
 /// when it runs, not when the list is submitted).
 pub(crate) fn late() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_GPU_TIMING").is_none())
+    *ON.get_or_init(|| larp_core::startup::read_os("gpu_timing").is_none())
 }
 
 /// Told when something joins [`LINE`], for the thread that lands flights
@@ -7182,7 +7182,7 @@ impl Host {
     /// behind every compute flight the card may still run: the layer copies
     /// it back behind its writers, and no rule of the title's read so far
     /// orders a CPU write into it against that.
-    /// Unified path (`LARP_OPT_COPY_BATCH`): drains disjoint `pieces_send`,
+    /// Unified path (`opt_copy_batch`): drains disjoint `pieces_send`,
     /// `small_send` (non-readback), and `heapfeed` copies into a single
     /// `copy_send_refs` submission with zero per-copy COM clones and batched retirement.
     fn small_and_heap_send(&self, number: u64) {
@@ -9314,7 +9314,7 @@ impl Host {
         // Host/synchronous submissions may record onto the raw
         // `ID3D12GraphicsCommandList` without title `HostList` tracking
         // (`present` fallback, `rt::make_empty` TLAS build, captures, pass
-        // recording). Mark them `must_run` so `LARP_SKIP_EMPTY_LISTS` never
+        // recording). Mark them `must_run` so `skip_empty_lists` never
         // drops them; normal title submissions use [`Host::execute_late`] and
         // keep skipping empty lists.
         for list in runs {
@@ -10484,7 +10484,7 @@ impl Host {
             working(was_working);
             return Some((submitted, sent));
         }
-        // Diagnostics: each list on its own, timed (`LARP_GPU_TIMING`).
+        // Diagnostics: each list on its own, timed (`gpu_timing`).
         #[cfg(feature = "diagnostics")]
         let groups: Vec<&[Option<ID3D12CommandList>]> = if timing() {
             firsts
@@ -10689,7 +10689,7 @@ impl Host {
         None
     }
 
-    /// With `LARP_D3D12_DRED`: the faulting address and the allocations
+    /// With `gpu_debug`: the faulting address and the allocations
     /// it lies in (by the names we give them) or the title memory copy just
     /// below it; for each list that did not finish, the command it stopped
     /// at and what the draws and dispatches in flight there run (the whole
@@ -11612,16 +11612,16 @@ impl HostList {
     /// orders or counts anything (`must_run`). Its state alone is not
     /// inherited by the next list (D3D12 lists start from no state), so the
     /// card runs the same work without the list's start and end. Off with
-    /// `LARP_SKIP_EMPTY_LISTS=0`, while the card's time is measured
+    /// `skip_empty_lists=0`, while the card's time is measured
     /// (its lists' timestamps are read when they land), or under
-    /// `LARP_GPU_TIMING`.
+    /// `gpu_timing`.
     pub(crate) fn skippable(&self) -> bool {
         #[cfg(feature = "diagnostics")]
         if timing() {
             return false;
         }
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| std::env::var("LARP_SKIP_EMPTY_LISTS").map_or(true, |v| v.trim() != "0"))
+        *ON.get_or_init(|| larp_core::startup::read("skip_empty_lists").map_or(true, |v| v.trim() != "0"))
             && !crate::cardzones::on()
             && !self.must_run.load(Ordering::Relaxed)
             && self.untouched()
@@ -12748,7 +12748,7 @@ struct Gathered {
     to: usize,
     /// The ranges to bring up to date exactly (`Step::Exact`).
     exact: Vec<(usize, usize)>,
-    /// With `LARP_ASK_WHY=1`: the plain refreshes (address, bytes, who
+    /// With `ask_why=1`: the plain refreshes (address, bytes, who
     /// asked) and the exact ones (`crate::askwhy`), in order.
     #[cfg(feature = "diagnostics")]
     members: Vec<(usize, usize, Ask)>,
@@ -13119,7 +13119,7 @@ fn flights_of(line: &Line) -> Vec<&Flight> {
 /// pipelines (the title's programs it binds, and of the layer's own passes
 /// the host ray-tracing builds and position copies) and, for the
 /// first `noted` flights in a diagnostics build, the commands it noted
-/// (`LARP_D3D12_DRED`). `what` heads every line; `error` says them as
+/// (`gpu_debug`). `what` heads every line; `error` says them as
 /// errors, else as warnings.
 fn say_flights(flights: &[&Flight], what: &str, noted: usize, error: bool) {
     macro_rules! say {
@@ -14168,7 +14168,7 @@ impl Meter {
                 making = crate::pipeline::making(),
             );
             crate::cardzones::report();
-            crate::texevents::vanish_report(); // `LARP_VANISH_LOG`
+            crate::texevents::vanish_report(); // `vanish_log`
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
             }
@@ -14339,7 +14339,8 @@ mod meter_tests {
     /// process, so the second is counted in a process of its own.
     #[test]
     fn a_debug_second_leaves_the_host_uncreated() {
-        if std::env::var_os(UNCREATED_CHILD).is_some() {
+        if let Some(path) = std::env::var_os(UNCREATED_CHILD) {
+            larp_core::startup::initialize(path.into()).unwrap();
             let lines = Arc::new(Mutex::new(Vec::new()));
             let capture = Lines(lines.clone(), tracing::Level::DEBUG);
             let budget = tracing::subscriber::with_default(capture, || {
@@ -14353,7 +14354,7 @@ mod meter_tests {
             // The second was logged at debug level, with the card's times.
             let lines = lines.lock().unwrap();
             line(&lines, "indirect mesh dispatches: ");
-            line(&lines, "the card's time by what ran (LARP_CARD_TIMES), ");
+            line(&lines, "the card's time by what ran (card_times), ");
             assert!(budget.starts_with("; the card's budget: "), "{budget}");
             assert!(
                 HOST.get().is_none(),
@@ -14361,16 +14362,18 @@ mod meter_tests {
             );
             return;
         }
+        let settings = std::env::temp_dir().join(format!("larp-meter-{}.ini", std::process::id()));
+        std::fs::write(&settings, "[startup]\ncard_times = on\n").unwrap();
         let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
             .args([
                 "--exact",
                 "host::meter_tests::a_debug_second_leaves_the_host_uncreated",
                 "--test-threads=1",
             ])
-            .env(UNCREATED_CHILD, "1")
-            .env("LARP_CARD_TIMES", "1")
+            .env(UNCREATED_CHILD, &settings)
             .output()
             .expect("the test binary started again");
+        std::fs::remove_file(settings).unwrap();
         let said = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -14424,7 +14427,7 @@ impl Host {
             .collect();
         let own = (desc.Width as u32, desc.Height);
         let largest = over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3)));
-        // The swap chain has the window's size (`LARP_WINDOW_SIZED=0`: the
+        // The swap chain has the window's size (`window_sized=0`: the
         // largest plane's, as before): a buffer of another size is scaled by
         // the compositor, every picture is drawn at a size the screen does
         // not show (the title's interface is 3840x2160, for the console's
@@ -14432,7 +14435,7 @@ impl Host {
         // directly (no variable refresh). The planes are drawn scaled into it.
         let window_sized = {
             static ON: OnceLock<bool> = OnceLock::new();
-            *ON.get_or_init(|| std::env::var("LARP_WINDOW_SIZED").map_or(true, |v| v.trim() != "0"))
+            *ON.get_or_init(|| larp_core::startup::read("window_sized").map_or(true, |v| v.trim() != "0"))
         };
         let (width, height) = if window_sized {
             match shown_client_pixels() {
@@ -14799,28 +14802,13 @@ impl Host {
                 windows::Win32::Foundation::WPARAM(0),
                 windows::Win32::Foundation::LPARAM(0),
             );
-            // Apply startup display mode (`LARP_DISPLAY_MODE=borderless|fullscreen|windowed`)
-            // asynchronously via PostMessageW to the window thread so we never deadlock the
-            // Win32 message loop from the render thread (Issue #31 & Wine PR #23).
-            let display_mode = std::env::var("LARP_DISPLAY_MODE")
-                .or_else(|_| std::env::var("DARNER_DISPLAY_MODE"))
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase();
-            match display_mode.as_str() {
-                "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" => {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        Some(hwnd),
-                        WM_APP_BORDERLESS,
-                        windows::Win32::Foundation::WPARAM(0),
-                        windows::Win32::Foundation::LPARAM(0),
-                    );
-                    tracing::info!(
-                        mode = %display_mode,
-                        "display mode: borderless fullscreen queued on window thread"
-                    );
-                }
-                _ => {}
+            if BORDERLESS_ASKED.load(Ordering::Relaxed) != 0 {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(hwnd),
+                    windows::Win32::UI::WindowsAndMessaging::WM_NULL,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
             }
             tracing::info!(
                 width,
@@ -15556,7 +15544,7 @@ impl Host {
 
 /// For adapters without device-removed data (the software one): the last
 /// commands each list of the failed submission noted (with
-/// `LARP_D3D12_DRED`).
+/// `gpu_debug`).
 fn last_notes(runs: &[&HostList]) -> String {
     let mut text = String::new();
     for (i, r) in runs.iter().enumerate() {
@@ -15785,9 +15773,6 @@ extern "system" fn window_proc(
 /// buffers keep the title's size and stretch to the window, as they do to
 /// a window of any size, so neither the copy into them nor frame
 /// generation (made for the picture's size) is told anything.
-/// Private message posted from the render thread to switch `hwnd` to
-/// borderless fullscreen safely on its own Win32 message-loop thread.
-const WM_APP_BORDERLESS: u32 = 0x8000 + 0x4C;
 /// The borderless window over its monitor again ([`recover_monitor`]).
 const WM_APP_RECOVER: u32 = 0x8000 + 0x4F;
 
@@ -15864,13 +15849,6 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
     }
     if message == WM_APP_RECOVER {
         recover_monitor(HWND(hwnd));
-        return true;
-    }
-    // The startup display mode (`LARP_DISPLAY_MODE`): borderless once, on the window's thread.
-    if message == WM_APP_BORDERLESS {
-        if WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-            switch_borderless(HWND(hwnd));
-        }
         return true;
     }
     // The menu's borderless option ([`ask_borderless`]): taken up on the window's own
@@ -16390,14 +16368,13 @@ mod switch_tests {
     /// Set in the process [`child`] starts, to what that process expects
     /// the switches to read as: `on` or `off`.
     const EXPECT: &str = "LARP_SWITCH_TEST_EXPECT";
-
-    /// The switches under test: read once per process, so each value is
-    /// tried in a process of its own.
-    const SWITCHES: [&str; 2] = ["LARP_D3D12_DRED", "LARP_NAME_OBJECTS"];
+    const SETTINGS: &str = "LARP_SWITCH_TEST_INI";
 
     /// Starts this test binary again for this test, with every switch set to
     /// `value`, and returns what it printed if it passed.
     fn child(value: &str, expect: &str) -> Result<(), String> {
+        let path = std::env::temp_dir().join(format!("larp-switch-{}.ini", std::process::id()));
+        std::fs::write(&path, format!("[launch]\ngpu_debug = {value}\n[startup]\nname_objects = {value}\n")).unwrap();
         let mut command =
             std::process::Command::new(std::env::current_exe().expect("this test binary"));
         command
@@ -16406,11 +16383,10 @@ mod switch_tests {
                 "host::switch_tests::set_switches_read_by_their_words",
                 "--test-threads=1",
             ])
-            .env(EXPECT, expect);
-        for name in SWITCHES {
-            command.env(name, value);
-        }
+            .env(EXPECT, expect)
+            .env(SETTINGS, &path);
         let out = command.output().expect("the test binary started again");
+        std::fs::remove_file(path).unwrap();
         let said = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -16429,14 +16405,17 @@ mod switch_tests {
     /// `=1` and `on` turn them on.
     #[test]
     fn set_switches_read_by_their_words() {
+        if let Some(path) = std::env::var_os(SETTINGS) {
+            larp_core::startup::initialize(path.into()).unwrap();
+        }
         match std::env::var(EXPECT).as_deref() {
             Ok("on") => {
-                assert!(super::dred_on(), "LARP_D3D12_DRED");
-                assert!(super::names_on(), "LARP_NAME_OBJECTS");
+                assert!(super::dred_on(), "gpu_debug");
+                assert!(super::names_on(), "name_objects");
             }
             Ok("off") => {
-                assert!(!super::dred_on(), "LARP_D3D12_DRED");
-                assert!(!super::names_on(), "LARP_NAME_OBJECTS");
+                assert!(!super::dred_on(), "gpu_debug");
+                assert!(!super::names_on(), "name_objects");
             }
             Ok(other) => panic!("{EXPECT} is {other:?}"),
             Err(_) => {
@@ -16462,7 +16441,7 @@ enum CopySubmissionPath {
     SeparateExecutePerRun,
 }
 
-/// Temporary diagnostic escape hatch (`LARP_COPY_ENHANCED_BARRIER`) controlling
+/// Temporary diagnostic escape hatch (`copy_enhanced_barrier`) controlling
 /// whether single-list `D3D12_BARRIER_TYPE_GLOBAL` batching on the COPY queue
 /// is allowed for an adapter. Defaults to `false` on AMD (`0x1002`) where SDMA
 /// `GLOBAL` barriers trigger `0x887A0006`, and `true` on other vendors.

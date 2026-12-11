@@ -912,13 +912,13 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     true
 }
 
-/// `LARP_XMA_DUMP=<dir>`: saves the context words (`<n>-<index>.ctx`)
+/// `xma_dump=<dir>`: saves the context words (`<n>-<index>.ctx`)
 /// and input buffer 0 (`.xma`) of the first 32 voices enabled, to test
 /// the decoder on a title's streams outside the title.
 #[cfg(feature = "diagnostics")]
 fn dump_input(index: u32, context: Context) {
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let Some(dir) = std::env::var_os("LARP_XMA_DUMP") else {
+    let Some(dir) = larp_core::startup::read_os("xma_dump") else {
         return;
     };
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -936,19 +936,19 @@ fn dump_input(index: u32, context: Context) {
     let _ = std::fs::write(dir.join(format!("{n:02}-{index}.xma")), input.unwrap_or_default());
 }
 
-/// The ms of `LARP_VOICE_LOG=<ms>`, shared with the Opus decoder's log.
+/// The ms of `voice_log=<ms>`, shared with the Opus decoder's log.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn voice_log_ms() -> Option<u128> {
     static MS: OnceLock<Option<u128>> = OnceLock::new();
     *MS.get_or_init(|| {
-        std::env::var("LARP_VOICE_LOG")
+        larp_core::startup::read("voice_log")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&ms| ms > 0)
     })
 }
 
-/// `LARP_VOICE_LOG=<ms>`: every `ms`, a line per enabled voice with the
+/// `voice_log=<ms>`: every `ms`, a line per enabled voice with the
 /// samples per channel decoded into its ring and taken from it by the title
 /// since it was enabled. A voice heard while these stand still would hold a
 /// lip sync clip that follows its play position.
@@ -990,7 +990,7 @@ fn voice_log(xma: &Xma) {
 
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from. The thread runs at
-/// `LARP_XMA_PRIORITY=<-2..2>` (not given: above normal). The GPU's
+/// `xma_priority=<-2..2>` (not given: above normal). The GPU's
 /// helper and submission threads run above normal too
 /// (`LARP_HELPER_PRIORITY=1`), and on a CPU of 8 cores their ten-odd
 /// threads starved the decoder: a voice's output ring ran dry under a
@@ -999,10 +999,10 @@ fn voice_log(xma: &Xma) {
 /// rather keeps the decoder out of the way of everything sets 0.
 
 /// Whether the sound threads go into Windows' class for sound threads
-/// (`LARP_SOUND_THREADS=0`: no, every thread at the priority it had).
+/// (`sound_threads=0`: no, every thread at the priority it had).
 pub(crate) fn sound_threads() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_SOUND_THREADS").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| larp_core::startup::read("sound_threads").map_or(true, |v| v.trim() != "0"))
 }
 
 /// Puts the calling thread in Windows' class for sound threads ("Pro
@@ -1049,13 +1049,13 @@ fn wake_decoder() {
     static DECODER: OnceLock<std::thread::Thread> = OnceLock::new();
     DECODER
         .get_or_init(|| {
-            let asked = std::env::var("LARP_XMA_PRIORITY")
+            let asked = larp_core::startup::read("xma_priority")
                 .ok()
                 .and_then(|v| v.trim().parse::<i32>().ok());
             let priority = asked.map_or(1, |p| p.clamp(-2, 2));
             // Not asked for: Windows' class for sound threads (`sound_threads`).
             let classed = asked.is_none() && sound_threads();
-            tracing::info!(priority, classed, "XMA decoder: thread (LARP_XMA_PRIORITY)");
+            tracing::info!(priority, classed, "XMA decoder: thread (xma_priority)");
             std::thread::Builder::new()
                 .name("larp XMA decoder".into())
                 .spawn(move || {

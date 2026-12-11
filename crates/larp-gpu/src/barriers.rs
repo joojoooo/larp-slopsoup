@@ -1065,7 +1065,7 @@ pub(crate) enum Wait {
     ClampAfter,
     /// Before a buffer-only copy on the card (`crate::list` `copy_owned` and
     /// `owned_footprint_source`): may use a scoped barrier that does not drain
-    /// `RENDER_TARGET` or `DEPTH_STENCIL` pipelines (`LARP_SCOPED_COPY_BARRIER`).
+    /// `RENDER_TARGET` or `DEPTH_STENCIL` pipelines (`scoped_copy_barrier`).
     BufferCopyBefore,
     /// Between the two copies through a list buffer of `copy_owned`.
     CopyBetween,
@@ -1080,7 +1080,7 @@ pub(crate) enum Wait {
     /// `CopyTextureRegion`): always keeps full `SYNC_ALL` to guard both buffer
     /// consumers and subsequent RT/DS writes to the source texture (WAR).
     TextureCopyAfter,
-    /// Before the byte dump's copies (`LARP_DUMP_DRAW_BYTES`).
+    /// Before the byte dump's copies (`dump_draw_bytes`).
     #[cfg(feature = "diagnostics")]
     Dump,
 }
@@ -1091,14 +1091,14 @@ fn parse_scoped_copy_barriers(value: Option<&str>) -> bool {
 
 /// Whether buffer-only copy waits (`Wait::BufferCopyBefore` / `Wait::BufferCopyAfter`)
 /// narrow `SYNC_ALL` to buffer/shader/copy/RT stages so active `RENDER_TARGET` and
-/// `DEPTH_STENCIL` work is not drained (`LARP_SCOPED_COPY_BARRIER`, default on).
-/// Setting `LARP_SCOPED_COPY_BARRIER=0` restores legacy full `SYNC_ALL` waits for A/B testing.
+/// `DEPTH_STENCIL` work is not drained (`scoped_copy_barrier`, default on).
+/// Setting `scoped_copy_barrier=0` restores legacy full `SYNC_ALL` waits for A/B testing.
 pub(crate) fn scoped_copy_barriers() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = parse_scoped_copy_barriers(std::env::var("LARP_SCOPED_COPY_BARRIER").ok().as_deref());
+        let on = parse_scoped_copy_barriers(larp_core::startup::read("scoped_copy_barrier").ok().as_deref());
         if !on {
-            tracing::info!("barriers: LARP_SCOPED_COPY_BARRIER=0, falling back to full SYNC_ALL buffer copy waits");
+            tracing::info!("barriers: scoped_copy_barrier=0, falling back to full SYNC_ALL buffer copy waits");
         }
         on
     })
@@ -1163,7 +1163,7 @@ impl Wait {
     /// what follows reads, to the access that follows.
     /// - After the clamp: its compute writes before; the fetch after.
     /// - Before a buffer copy: buffer-producing stages (never draining
-    ///   `RENDER_TARGET`/`DEPTH_STENCIL` when `LARP_SCOPED_COPY_BARRIER=1`);
+    ///   `RENDER_TARGET`/`DEPTH_STENCIL` when `scoped_copy_barrier=1`);
     ///   the copy after.
     /// - Before a texture copy: full `SYNC_ALL` before; the copy after.
     /// - Between the two copies through a list buffer: the first copy's
@@ -1913,7 +1913,7 @@ mod scoped_copy_barrier_tests {
                 assert_eq!(before.access[0] & rt_access, 0);
             }
 
-            // Fallback when LARP_SCOPED_COPY_BARRIER=0 matches legacy full SYNC_ALL.
+            // Fallback when scoped_copy_barrier=0 matches legacy full SYNC_ALL.
             let fb_before = Wait::BufferCopyBefore.global_for(false, raytracing);
             let fb_after = Wait::BufferCopyAfter.global_for(false, raytracing);
             assert_eq!(fb_before.sync, [SYNC_ALL, SYNC_COPY]);

@@ -25,7 +25,7 @@
 //! Note: D3D12 requires `SetResidencyPriority` to be called on committed
 //! resources or on the owning `ID3D12Heap` (never on placed resources).
 //!
-//! Enabled by default; set `LARP_RESIDENCY_PRIORITY=0` (or `off`/`false`/`no`)
+//! Enabled by default; set `residency_priority=0` (or `off`/`false`/`no`)
 //! to disable for A/B testing.
 
 use std::sync::OnceLock;
@@ -94,13 +94,13 @@ fn flag_on(value: Option<&std::ffi::OsStr>) -> bool {
         })
 }
 
-/// Whether WDDM residency priority tagging is active (`LARP_RESIDENCY_PRIORITY`, default on).
+/// Whether WDDM residency priority tagging is active (`residency_priority`, default on).
 #[inline]
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = flag_on(std::env::var_os("LARP_RESIDENCY_PRIORITY").as_deref());
-        tracing::info!(on, "residency: WDDM tiered residency priorities (LARP_RESIDENCY_PRIORITY)");
+        let on = flag_on(larp_core::startup::read_os("residency_priority").as_deref());
+        tracing::info!(on, "residency: WDDM tiered residency priorities (residency_priority)");
         on
     })
 }

@@ -101,7 +101,7 @@ pub fn ask(budget: Option<u64>) {
         tracing::info!("card memory: budget {} MB (--card-budget); the lower of it and the system's holds", b >> 20);
     }
     let on = overbudget_reclaim_enabled();
-    tracing::info!(on, "card memory: over-budget idle pool reclaim (LARP_OVERBUDGET_RECLAIM)");
+    tracing::info!(on, "card memory: over-budget idle pool reclaim (overbudget_reclaim)");
 }
 
 fn parse_reclaim_switch(value: Option<&std::ffi::OsStr>) -> bool {
@@ -117,11 +117,11 @@ fn parse_reclaim_switch(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// Whether idle pool draining and WDDM paging-cliff recovery under DXGI
-/// over-budget VRAM pressure are enabled (`LARP_OVERBUDGET_RECLAIM`, default on).
+/// over-budget VRAM pressure are enabled (`overbudget_reclaim`, default on).
 #[inline]
 pub(crate) fn overbudget_reclaim_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| parse_reclaim_switch(std::env::var_os("LARP_OVERBUDGET_RECLAIM").as_deref()))
+    *ON.get_or_init(|| parse_reclaim_switch(larp_core::startup::read_os("overbudget_reclaim").as_deref()))
 }
 
 /// Whether the process's reported card memory usage exceeds its DXGI budget.
@@ -318,10 +318,10 @@ fn reserve_placement(placed: &AtomicU64, used: u64, limit: u64, bytes: u64) -> b
 /// title's resources share pages (`crate::poolheap`): on a card whose
 /// budget is under [`SHARE_UNDER`]. Sharing saves memory and nothing else,
 /// so a card with room keeps a host copy of its own for each resource.
-/// `LARP_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
+/// `alias_share=1` or `0` says it for the run, whatever the card.
 pub(crate) fn share_pool() -> bool {
     static ASKED: std::sync::LazyLock<Option<bool>> =
-        std::sync::LazyLock::new(|| match std::env::var("LARP_ALIAS_SHARE").as_deref() {
+        std::sync::LazyLock::new(|| match larp_core::startup::read("alias_share").as_deref() {
             Ok("1") => Some(true),
             Ok("0") => Some(false),
             _ => None,

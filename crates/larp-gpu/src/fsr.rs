@@ -115,7 +115,7 @@ fn parse_without_auto_exposure(value: Option<&str>) -> bool {
 
 fn without_auto_exposure() -> bool {
     *WITHOUT_AUTO_EXPOSURE.get_or_init(|| {
-        parse_without_auto_exposure(std::env::var("LARP_FSR_AUTO_EXPOSURE").ok().as_deref())
+        parse_without_auto_exposure(larp_core::startup::read("fsr_auto_exposure").ok().as_deref())
     })
 }
 
@@ -129,7 +129,7 @@ fn parse_pre_exposure(value: Option<&str>) -> Option<f32> {
 
 fn pre_exposure_override() -> Option<f32> {
     *PRE_EXPOSURE
-        .get_or_init(|| parse_pre_exposure(std::env::var("LARP_FSR_PRE_EXPOSURE").ok().as_deref()))
+        .get_or_init(|| parse_pre_exposure(larp_core::startup::read("fsr_pre_exposure").ok().as_deref()))
 }
 
 /// The runtime's answer, at the first ask.
@@ -309,7 +309,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
             drop(rt);
         }
     }
-    let mut override_desc = std::env::var("LARP_FSR_VERSION")
+    let mut override_desc = larp_core::startup::read("fsr_version")
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
@@ -318,7 +318,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
                 .into_iter()
                 .find(|(_, name)| name == &want || name.starts_with(&format!("{want}.")))
                 .map(|(id, name)| {
-                    tracing::info!(requested = %want, selected = %name, id = format_args!("{id:#x}"), "FSR: overriding upscaler version (LARP_FSR_VERSION)");
+                    tracing::info!(requested = %want, selected = %name, id = format_args!("{id:#x}"), "FSR: overriding upscaler version (fsr_version)");
                     ffx::OverrideVersion {
                         header: Header::new(ffx::OVERRIDE_VERSION),
                         version_id: id,

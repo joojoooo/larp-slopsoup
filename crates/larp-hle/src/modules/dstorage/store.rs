@@ -24,7 +24,7 @@
 //!
 //! Entries are written by one thread from a queue of at most 256 MiB of
 //! decoded bytes; a result that does not fit is not stored (counted). The
-//! store stops taking entries at `LARP_DSTORAGE_CACHE_GB` of data
+//! store stops taking entries at `dstorage_cache_gb` of data
 //! (256 by default), or sooner to leave space on the cache drive.
 
 use std::collections::{HashMap, VecDeque};
@@ -36,12 +36,12 @@ use std::sync::{Condvar, Mutex, OnceLock, RwLock};
 
 use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
 
-/// `LARP_DSTORAGE_CACHE_CHECK=1`, diagnostics builds: a hit is decoded
+/// `dstorage_cache_check=1`, diagnostics builds: a hit is decoded
 /// as well and the two compared.
 pub(crate) fn check() -> bool {
     static CHECK: OnceLock<bool> = OnceLock::new();
     cfg!(feature = "diagnostics")
-        && *CHECK.get_or_init(|| std::env::var_os("LARP_DSTORAGE_CACHE_CHECK").is_some_and(|v| v == "1"))
+        && *CHECK.get_or_init(|| larp_core::startup::read_os("dstorage_cache_check").is_some_and(|v| v == "1"))
 }
 
 const MAGIC: &[u8; 16] = b"larp dstorage\0\0\0";
@@ -132,7 +132,7 @@ static STORE: OnceLock<Store> = OnceLock::new();
 /// Keeps decoded results in `dir` (a folder of the cache) across runs. The
 /// store is read on a thread of its own; until it is, nothing is served.
 pub(crate) fn open(dir: PathBuf) {
-    let cap = std::env::var("LARP_DSTORAGE_CACHE_GB")
+    let cap = larp_core::startup::read("dstorage_cache_gb")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(DEFAULT_CAP_GB)
@@ -372,7 +372,7 @@ fn write(store: &Store, mut files: Files, dir: &Path) {
             if !FULL.swap(true, Relaxed) {
                 tracing::debug!(
                     cap_gb = store.cap >> 30,
-                    "dstorage store: full (LARP_DSTORAGE_CACHE_GB); nothing more is stored"
+                    "dstorage store: full (dstorage_cache_gb); nothing more is stored"
                 );
             }
             OVER_CAP.fetch_add(1, Relaxed);

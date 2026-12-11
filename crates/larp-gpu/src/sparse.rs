@@ -231,14 +231,14 @@ fn tier(device: &ID3D12Device) -> i32 {
         device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut options).cast(), size_of_val(&options) as u32)
     };
     let mut tier = if asked.is_ok() { options.TiledResourcesTier.0 } else { 0 };
-    // `LARP_RT_WHOLE`: the buffers are made whole whatever the device has, for a frame
+    // `rt_whole`: the buffers are made whole whatever the device has, for a frame
     // capture: a replay builds the structures again in buffers it maps itself, and one of a
     // capture with reserved buffers stopped the card in a structure build (NVIDIA Nsight
     // Graphics 2026.4 under Proton; whether the mappings are why is not shown).
-    if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && larp_core::switch::on("LARP_RT_WHOLE") {
+    if tier >= D3D12_TILED_RESOURCES_TIER_1.0 && larp_core::switch::on("rt_whole") {
         tracing::info!(
             tier,
-            "LARP_RT_WHOLE: ray tracing's structure memory and positions' pool are made whole although the host \
+            "rt_whole: ray tracing's structure memory and positions' pool are made whole although the host \
              device has tiled resources"
         );
         tier = 0;

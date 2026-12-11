@@ -111,11 +111,6 @@ impl Title {
         self.storage.with_file_name("saves")
     }
 
-    /// The layer's settings file for the title (`crate::settings`): beside
-    /// the saves.
-    pub fn settings_file(&self) -> PathBuf {
-        self.storage.with_file_name("settings.ini")
-    }
 }
 
 /// Each element of an XML text as its path from the root (`Game/TitleId`)

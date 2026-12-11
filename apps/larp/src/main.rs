@@ -16,6 +16,7 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
+mod play;
 mod run;
 mod shader;
 mod subrender;
@@ -60,12 +61,21 @@ struct Cli {
     /// Display language (e.g. en, de, fr, pl, tr, zh-CN, zh-TW, auto).
     #[arg(long, global = true, value_name = "TAG")]
     lang: Option<String>,
+    /// Settings file to use. Defaults to settings.ini in the runtime folder.
+    #[arg(long, global = true, value_name = "FILE")]
+    settings: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Configure and start the game using settings.ini.
+    Play {
+        /// Save the launch choices without running the game.
+        #[arg(long)]
+        setup_only: bool,
+    },
     /// Summarise one PE image: headers, sections, imports, TLS, build id.
     Inspect {
         file: PathBuf,
@@ -78,7 +88,7 @@ enum Command {
     },
     /// Aggregate the imports of every PE image under the given paths and
     /// show which ones our runtime covers. Defaults to the game directory
-    /// (`LARP_GAME_DIR`).
+    /// (`game_dir`).
     Census {
         paths: Vec<PathBuf>,
         /// Do not count host pass-through as covered.
@@ -136,12 +146,12 @@ enum Command {
         /// Actually start the title. Without it, stop after binding.
         #[arg(long)]
         execute: bool,
-        /// Ask for HDR10 output for this run (equivalent to `LARP_HDR=1`).
+        /// Ask for HDR10 output for this run (equivalent to `hdr=1`).
         #[arg(long)]
         hdr: bool,
         /// The console model the title sees (device type, memory).
-        #[arg(long, value_enum, default_value_t = Console::SeriesX)]
-        console: Console,
+        #[arg(long, value_enum)]
+        console: Option<Console>,
         /// The title's budget for streamed memory (texture levels and
         /// geometry) in MB, in place of the one it sets for the console it
         /// sees: for a card with less memory than that console. Lower
@@ -158,8 +168,8 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
-    /// Show the paths the environment gives (`LARP_GAME_DIR`,
-    /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
+    /// Show the paths the environment gives (`game_dir`,
+    /// `cache_dir`, `data_dir`) and check them.
     Config,
     /// Bundle the latest logs and settings into a `.zip` with the Windows
     /// username stripped out for safe bug reports.
@@ -193,13 +203,22 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let settings = match cli.settings {
+        Some(path) => std::path::absolute(path)?,
+        None => larp_core::config::default_settings_path()?,
+    };
+    larp_core::startup::initialize(settings)?;
+    if let Command::Play { setup_only } = cli.command {
+        return play::run(setup_only);
+    }
     larp_core::logging::init();
     dpi::declare();
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
-    let cli = Cli::parse();
     larp_core::i18n::initialize(cli.lang.as_deref());
     match cli.command {
+        Command::Play { .. } => unreachable!("play uses the launcher above"),
         Command::Inspect {
             file,
             imports,
@@ -223,9 +242,9 @@ fn main() -> Result<()> {
             list,
             jobs,
         } => {
-            // `LARP_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
+            // `view_limit=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
-            if let Some(n) = std::env::var("LARP_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = larp_core::startup::read("view_limit").ok().and_then(|v| v.parse().ok()) {
                 larp_hle::translate_as_host(n);
             }
             translate::run(paths, validate, pipelines, list, jobs.map(std::num::NonZeroUsize::get))
@@ -254,8 +273,8 @@ fn main() -> Result<()> {
                 unimplemented,
                 strict,
                 execute,
-                console,
-                stream_budget,
+                console.or_else(play::saved_console).unwrap_or(Console::SeriesX),
+                stream_budget.or_else(|| larp_core::startup::value("stream_budget").and_then(|value| value.parse().ok())),
                 card_budget,
                 &title_args,
             )
@@ -309,12 +328,12 @@ fn translate_requires_a_positive_worker_count() {
     assert!(Cli::try_parse_from(["larp", "translate"]).is_ok());
 }
 
-/// Paths given on the command line, or the game directory (`LARP_GAME_DIR`).
+/// Paths given on the command line, or the game directory (`game_dir`).
 pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     use anyhow::Context;
 
     let paths = if paths.is_empty() {
-        vec![larp_core::Config::load()?.game_dir.context("no paths given and LARP_GAME_DIR is not set")?]
+        vec![larp_core::Config::load()?.game_dir.context("no paths given and game_dir is not set")?]
     } else {
         paths
     };

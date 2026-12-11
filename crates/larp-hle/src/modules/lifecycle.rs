@@ -300,7 +300,7 @@ extern "system" fn window_proc(
     if larp_gpu::erase_background(hwnd, message, wparam) {
         return 1;
     }
-    // Darner's mouse and keyboard (`LARP_MNK=1`) take the window's mouse and key messages
+    // Darner's mouse and keyboard (`darner_mouse=1`) take the window's mouse and key messages
     // in place of the built-in mouse and keyboard, which then sees none of them.
     if let Some(answer) = mouse_and_keyboard(hwnd, message, wparam, lparam) {
         return answer;

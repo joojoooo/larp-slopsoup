@@ -8,7 +8,9 @@
 
 To run the game, you need **two things**:
 1. **Your unpacked game folder** containing `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, etc.), and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
-2. **The full Larp runtime folder** (which includes `configure.cmd`, `series-s.cmd`, `series-x.cmd`, `options.ini`, `bin\dlss\`, `bin\fsr\`, `bin\shader-replace\`, and `bin\SDL3.dll`).
+2. **The full Larp runtime folder**, including [start.cmd](../runtime/start.cmd),
+   the executable and shaders from the same build, and the required redistributables.
+   See the [runtime assembly guide](../AGENTS.md#assemble-the-larp-runtime).
 
 > [!WARNING]
 > **Do not run `larp.exe` in an empty folder!**
@@ -19,19 +21,12 @@ To run the game, you need **two things**:
 Expected `Larp\` folder layout:
 ```text
 Larp\
-├── configure.cmd
-├── series-s.cmd
-├── series-x.cmd
-├── options.ini
-├── controls.ini          (optional — see docs/controls.example.ini)
-├── game-dir.txt          (created by configure.cmd)
-├── mods\                 (optional — drop .dll / .asi trainers here)
-├── mfg\                  (optional — drop MFGUnlocker winmm.dll here)
+├── start.cmd
+├── settings.ini          (created on first launch)
 └── bin\
-    ├── larp.exe          <-- replace this with the Enhanced release binary
-    ├── launch.ps1
+    ├── larp.exe
     ├── SDL3.dll
-    ├── dlss\
+    ├── D3D12\
     ├── fsr\
     └── shader-replace\
 ```
@@ -40,10 +35,17 @@ Larp\
 
 ## 2. Step-by-Step First Launch
 
-### Step 1 — Point Larp to your game folder
-Double-click **`configure.cmd`** inside your `Larp\` folder and select your unpacked game directory (the folder containing `game_scarlett_master.exe`). This writes `game-dir.txt`.
+### Point Larp to your game folder
 
-### Step 2 — Apply the NVIDIA Shader Heap Fix (NVIDIA GPUs only)
+Double-click **`start.cmd`**. On a fresh install, enter the unpacked game folder
+containing `game_scarlett_master.exe` and choose Series S or Series X. Larp saves
+both under `[launch]` in `settings.ini` and continues to the game. If the folder
+moves, the next launch asks for its new location.
+
+Use **F10 → Startup → Launch & paths → Console mode** to change the console for
+the next launch. See [Larp settings](settings.md) for the reset and other options.
+
+### NVIDIA Shader Heap Fix (NVIDIA GPUs only)
 By default, NVIDIA's D3D12 driver limits the shader heap to **512 MiB**, which causes **`exit -2005270523` (`0x887A0005` Device Removed)** right after the loading screen.
 
 With the Enhanced `larp.exe`, you **do not** need NVIDIA Profile Inspector. Open **Windows PowerShell as Administrator** and run **one** line (replace the path with your actual `Larp\bin\larp.exe` path):
@@ -59,26 +61,25 @@ With the Enhanced `larp.exe`, you **do not** need NVIDIA Profile Inspector. Open
 
 *(You can check the current setting anytime without admin rights using `& "C:\path\to\Larp\bin\larp.exe" nv-profile`.)*
 
-### Step 3 — Laptop / Dual-GPU Users: Force Dedicated GPU
+### Laptop / Dual-GPU Users: Force Dedicated GPU
 If your PC has both an Intel/AMD integrated GPU and a dedicated NVIDIA/AMD GPU, Windows may route `larp.exe` to the integrated GPU, causing **`exit -1073740791` (`WaterTarget`)** on startup:
 1. Open **Windows Settings > System > Display > Graphics**.
 2. Click **Add desktop app** and select `Larp\bin\larp.exe`.
 3. Set GPU preference to **High Performance** (your dedicated RTX / Radeon GPU).
 
-### Step 4 — Choose `series-s.cmd` or `series-x.cmd` by VRAM
+### Choose the console mode by VRAM
 
-| GPU VRAM | Recommended Launcher | Recommended `options.ini` | Recommended `F10` Menu Settings |
+| GPU VRAM | Console mode | Recommended `[launch]` setting | Recommended `F10` Menu Settings |
 |---|---|---|---|
-| **16–32 GB** (RTX 4080/4090/5070 Ti/5080/5090, RX 7900/9070 XT) | `series-x.cmd` | `stream_budget = default` | DLSS/FSR Quality, Frame Gen 2x–4x, Reflex On |
-| **12 GB** (RTX 3060 12GB, 4070, 5070, RX 6700 XT / 9060 XT) | `series-s.cmd` *(or `series-x.cmd` w/ budget)* | `stream_budget = 3000` (if Series X) | DLSS/FSR Quality or Balanced, Frame Gen 2x |
-| **8–10 GB** (RTX 3070, 3070 Ti, 3080 10GB, 4060 Ti 8GB) | **`series-s.cmd`** | `stream_budget = 2500` | DLSS Quality or Balanced, Frame Gen 2x, Texture Detail Default/-1 |
-| **6 GB** (RTX 2060, 3060 Laptop, 4050 Laptop — *tight!*) | **`series-s.cmd`** | `stream_budget = 1500` | DLSS Performance, Texture Detail -2, close browsers/overlays |
+| **16–32 GB** (RTX 4080/4090/5070 Ti/5080/5090, RX 7900/9070 XT) | Series X | `stream_budget = default` | DLSS/FSR Quality, Frame Gen 2x–4x, Reflex On |
+| **12 GB** (RTX 3060 12GB, 4070, 5070, RX 6700 XT / 9060 XT) | Series S or Series X with a cap | `stream_budget = 3000` (if Series X) | DLSS/FSR Quality or Balanced, Frame Gen 2x |
+| **8–10 GB** (RTX 3070, 3070 Ti, 3080 10GB, 4060 Ti 8GB) | Series S | `stream_budget = 2500` | DLSS Quality or Balanced, Frame Gen 2x, Texture Detail Default/-1 |
+| **6 GB** (RTX 2060, 3060 Laptop, 4050 Laptop) | Series S | `stream_budget = 1500` | DLSS Performance, Texture Detail -2, close browsers/overlays |
 
 > [!NOTE]
-> **Do I always launch via `series-s.cmd` or `series-x.cmd`?**
-> Yes! Do **not** double-click `larp.exe` directly — `series-s.cmd` and `series-x.cmd` set `LARP_CACHE_DIR`, `LARP_DATA_DIR`, `LARP_DLSS_PATH`, and `LARP_FSR_PATH`. You can right-click `series-s.cmd` or `series-x.cmd` and click **Send to > Desktop (create shortcut)** for one-click launching.
+> Right-click `start.cmd` and choose **Send to → Desktop (create shortcut)** for one-click launching.
 
-### Step 5 — Wait for Shader Precompilation at Startup!
+### Wait for Shader Precompilation at Startup
 On first launch (or after clearing `Larp\cache`), **all keyboard, mouse, and controller input is intentionally held** until the pipeline compilation counter at the top of the window reaches 100%. Once `play.log` prints:
 ```text
 pipelines: every queued one is made, the title gets its input
@@ -92,6 +93,10 @@ your controller, keyboard, and mouse will immediately work!
 Replace `Larp\bin\larp.exe` and `Larp\bin\shader-replace\` together. Keep `Larp\cache`
 for normal updates. Larp selects compatible entries using the translator's cache keys
 and the GPU and driver identity.
+
+Install `start.cmd` together with the executable and shaders. Keep the root
+`settings.ini` and both save directories when updating a runtime that already uses
+the unified settings file.
 
 The first launch after moving to scoped shader cache keys translates shaders again once.
 Larp can reuse compiled pipelines whose shader bytes and pipeline state still match.
@@ -145,4 +150,5 @@ Larp does not require an external launcher, but if you want to build and launch 
      "recommended": {}
    }
    ```
-4. Note that when launching outside `Larp\bin\`, you must also point `LARP_SHADER_REPLACE`, `LARP_DLSS_PATH`, and `LARP_FSR_PATH` to the folders from the Larp runtime package.
+4. If the executable is outside the runtime's `bin\` folder, point the `shader_replace`,
+   `dlss_path`, and `fsr_path` settings to the folders from the runtime package.

@@ -14,7 +14,7 @@
 | `Alt+F4` | Close the game window. |
 
 Enable the Darner mouse shortcuts under **F10 → Controls → Mouse and keyboard (Darner)**.
-`LARP_MNK=1` enables the mode at startup and locks the menu setting. Mouse capture and the
+The `darner_mouse` choice in `settings.ini` remembers whether the mode is enabled. Mouse capture and the
 sensitivity shortcuts require Darner's native mouse camera.
 
 ### F10 settings menu
@@ -29,7 +29,7 @@ settings are in **Graphics**. Set **Graphics → Vignette** to **Off** to remove
 post-processing vignette and screen gradient immediately on game build 1.0.2.1.
 **Gameplay → Depth of field** defaults to Off and takes effect on restart.
 **Experimental → Legacy shader multiply** also takes effect on restart.
-Larp saves these preferences in the title's `settings.ini`.
+Larp saves these preferences in the runtime's `settings.ini`.
 
 Use **F10 → Gameplay → Weather fix** to recover stuck weather on game build 1.0.2.1.
 It defaults to Off. Switch it On and restart Larp to let the weather follow its normal
@@ -49,17 +49,17 @@ schedule and the seasons follow the story. Subsequent saves can retain the new s
 
 | Shortcut | Action |
 |---|---|
-| `F7` | Request a frame capture with render targets. Set `LARP_CAPTURE` to the output folder. Use the F10 **First-person view** setting to change the camera in a diagnostics build. |
-| `F8` | Start or stop continuous GPU pass recording when `LARP_RECORD` is set to a valid shader hash or list of hashes. |
+| `F7` | Request a frame capture with render targets. Set the **GPU capture folder** under **F10 → Startup → Diagnostics**. Use **First-person view** in F10 to change the camera in a diagnostics build. |
+| `F8` | Start or stop continuous GPU pass recording after configuring **GPU pass recording** under **F10 → Startup → Diagnostics**. |
 
 ---
 
-## 1. Mouse & Keyboard (`LARP_CONTROLS=auto|mnk|pad`)
+## 1. Mouse & Keyboard
 
-Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
+This fork adds raw mouse input, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable keybinds.
 
 ### Capturing & Releasing the Mouse
-- **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (when no controller is active, or anytime when `LARP_CONTROLS=mnk`).
+- **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** when no controller is active or when **Control mode** is set to `mnk`.
 - **Release mouse:** Press **`F10`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
 
 ### Default Built-in Keyboard & Mouse Bindings
@@ -85,24 +85,25 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Camera Mode / View** | `V` | View / Select |
 | **Pause / Map** | `Esc` / `P` / `M` | Menu / Start |
 
-Darner mode uses `bindings.ini` in the runtime folder next to `series-x.cmd`, or in `bin/`,
-with `LARP_MNK_BINDINGS` as an explicit path override. While driving, the forward and backward
+Darner mode uses the optional `[darner_bindings]` section in `settings.ini`, with entries
+such as `MoveUp = W` and `A = Shift, Enter`. While driving, the forward and backward
 movement bindings control throttle and brake.
 
-### Customizing Keybinds & Sensitivity (`controls.ini`)
-`controls.ini` is **optional** (defaults work automatically without creating it). To customize bindings or sensitivity:
-1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
-2. Edit any key or sensitivity value and restart the game. The four right-stick directions can also be changed live in **F10 → Controls**. Choose Default to use the bindings file.
+### Customizing Keybinds & Sensitivity
+
+For stick-emulation mode, copy the [example keyboard section](controls.example.ini) into
+`Larp\settings.ini` or edit the existing `[keyboard_mouse]` section. For sensitivity
+and mouse behavior, use **F10 → Startup → Input**. Restart the game after editing.
+The four right-stick directions can also be changed live in **F10 → Controls**.
+Choose Default to use the bindings in `[keyboard_mouse]`.
 
 With Darner mouse and keyboard active, hold **Alt** while the game has captured the mouse to move
 the right stick around its full circle. The stick stays where you move it until you release Alt.
 While holding Alt in the driver's seat, **W** and **S** operate the left stick.
 
 ### Showing PC Key-Cap Button Prompts In-Game
-To replace in-game Xbox controller icons with PC Keyboard key caps, set in `Larp\bin\launch.ps1`:
-```powershell
-$env:LARP_PROMPTS = 'keys'
-```
+For PC keyboard key caps, set **F10 → Startup → Input → Button prompts** to `keys`
+and restart Larp.
 
 ---
 
@@ -111,24 +112,21 @@ $env:LARP_PROMPTS = 'keys'
 Enhanced `larp.exe` includes **native HID support** over **both USB and Bluetooth** — no third-party remappers needed!
 
 1. **Close DS4Windows and Steam completely** before launching! Both tools intercept or create virtual Xbox controllers that conflict with native HID polling.
-2. Connect your DualSense or DualShock 4 via USB or Bluetooth and launch `series-s.cmd` or `series-x.cmd`.
-3. **PlayStation Prompts** (`Cross`, `Circle`, `Square`, `Triangle`, `L1`–`R2`, `Touchpad`) activate **automatically** when `LARP_PROMPTS=auto` detects a PlayStation controller.
-4. **Adaptive Triggers** (`LARP_DS_TRIGGERS=1`) are enabled by default in `launch.ps1`.
-5. **Optional Customization** (in `Larp\bin\launch.ps1`):
-   - `$env:LARP_DS_LIGHTBAR = 'FF0080'` (hex RGB color, or `'off'` to turn off the LED bar)
-   - `$env:LARP_DS_TRIGGER_RUMBLE = '1'` (mirrors game rumble motors onto adaptive triggers)
-   - `$env:LARP_PROMPTS = 'xbox'` (if you prefer Xbox ABXY icons on a PlayStation pad)
+2. Connect your DualSense or DualShock 4 via USB or Bluetooth and open `start.cmd`.
+3. Under **F10 → Startup → Input**, choose **Button prompts**, **DualSense adaptive triggers**,
+   or **DualSense lightbar color**. Auto prompts detect PlayStation controllers. The lightbar
+   accepts a hex RGB value such as `FF0080`.
 
 ---
 
 ## 3. Native `mods\` Loader & Trainers (WorldSmith / Z-ROX / Kerosene)
 
-Enhanced `larp.exe` loads `.dll` and `.asi` mods natively at startup — no `xinput1_4.dll` proxy needed:
+Generic `.dll` and `.asi` mod loading defaults to disabled. To enable it, set
+**F10 → Startup → Launch & paths → Disable generic mods** to Off and restart.
 
 1. Create a **`mods`** folder inside your `Larp\` folder (`Larp\mods\`).
 2. Drop your trainer `.dll` or `.asi` into `Larp\mods\`.
-3. **Z-ROX Controller Hold (`LARP_TRAINER=1`):** When `LARP_TRAINER=1` is set, `larp.exe` maps the shared Z-ROX memory page (`0x5A52_4F58_0000`) so navigating the Z-ROX menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
-4. Set `$env:LARP_NO_MODS = '1'` to skip automatic loading from the `mods` folders.
+3. For Z-ROX controller hold, enable **Trainer controller hold** on the same page.
 
 ### WorldSmith in Larp settings
 
@@ -136,7 +134,7 @@ The optional WorldSmith integration supports the GTA VI Xbox Series 1.0.2.1
 story-mode build. Press **View + Menu** on an Xbox controller or **F10** on a
 keyboard to open Larp settings. Under **Gameplay → WorldSmith mod menu**, choose
 **On**, then restart Larp. Choose **Off** and restart to disable it. The setting
-is off by default and lives in the title's `settings.ini`. Close WorldSmith
+is off by default and lives in the runtime's `settings.ini`. Close WorldSmith
 before navigating Larp settings.
 
 #### WorldSmith controls

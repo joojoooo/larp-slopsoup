@@ -744,7 +744,7 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
-    /// `LARP_LOOP_EXIT` ([`super::loop_exit`]): latches (IR blocks that only jump back to a
+    /// `loop_exit` ([`super::loop_exit`]): latches (IR blocks that only jump back to a
     /// counted header) whose one predecessor counted the iteration and folded the limit into
     /// its own exit branch ([`Self::folded_latch`]), with the count they carry back.
     latch_next: HashMap<usize, V>,
@@ -2371,7 +2371,7 @@ pub fn legacy_mul_data() -> bool {
     if let Some(data) = TEST_LEGACY_MUL_DATA.get() {
         return data;
     }
-    *LEGACY_MUL_DATA.get_or_init(|| std::env::var("LARP_LEGACY_MUL").is_ok_and(|v| v.trim() == "data"))
+    *LEGACY_MUL_DATA.get_or_init(|| larp_core::startup::read("legacy_mul").is_ok_and(|v| v.trim() == "data"))
 }
 
 #[cfg(test)]
@@ -2398,9 +2398,9 @@ pub(super) fn host_is_amd() -> bool {
 /// Whether BVH builder (`is_spilled`) atomic instructions emit a UAV device
 /// memory fence (`dx.op.barrier(2)`): on by default on AMD GPUs (port of
 /// VIctory-Belobug-AMD `72e748ea` / Darner `builder_fences`), off by default
-/// on NVIDIA, and overrideable via `LARP_BVH_FENCES=0|1`.
+/// on NVIDIA, and overrideable via `bvh_fences=0|1`.
 pub fn bvh_fences_enabled() -> bool {
-    match std::env::var("LARP_BVH_FENCES").ok().as_deref().map(str::trim) {
+    match larp_core::startup::read("bvh_fences").ok().as_deref().map(str::trim) {
         Some("1") => true,
         Some("0") => false,
         _ => host_is_amd(),
@@ -2411,7 +2411,7 @@ pub fn bvh_fences_enabled() -> bool {
 /// scalarize non-constant indices with `dx.op.waveReadLaneFirst.i32` before
 /// the view/sampler heap clamp: on by default on Windows AMD GPUs
 /// (`HOST_IS_AMD && !on_wine()`), off on NVIDIA and under Wine (vkd3d-proton),
-/// and overrideable via `LARP_HEAP_FIRST_LANE=0|1`.
+/// and overrideable via `heap_first_lane=0|1`.
 ///
 /// Table-backed descriptors come from `dx.op.rawBufferLoad.f32` (a VGPR).
 /// On Windows `amdxc64.dll` (RDNA 2, RDNA 3, and RDNA 4 — #151, #636),
@@ -2424,7 +2424,7 @@ pub fn heap_first_lane_enabled() -> bool {
     heap_first_lane_for(
         host_is_amd(),
         super::on_wine(),
-        std::env::var("LARP_HEAP_FIRST_LANE").ok().as_deref(),
+        larp_core::startup::read("heap_first_lane").ok().as_deref(),
     )
 }
 
@@ -2937,7 +2937,7 @@ impl<'a> Lower<'a> {
         // The console runs a group on one CU (shared vector cache); an AMD RDNA host runs it
         // on a WGP (two CUs with separate caches), where a read after the barrier can observe
         // stale bytes rewritten by the other CU (tearing NPC/Jason mouths in `0aa7934094794dbf`,
-        // #1119). `LARP_COHERENT_VIEWS=0` disables. (Ported from blueoutpost/CNF-Larp-linux-amd.)
+        // #1119). `coherent_views=0` disables. (Ported from blueoutpost/CNF-Larp-linux-amd.)
         if matches!(x.native.stage, HwStage::Cs)
             && fixed.writes_uavs
             && insts().any(|i| i.name() == "s_barrier")
@@ -2945,7 +2945,7 @@ impl<'a> Lower<'a> {
                 matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                     && i.name().contains("load")
             })
-            && !std::env::var("LARP_COHERENT_VIEWS").is_ok_and(|v| v.trim() == "0")
+            && !larp_core::startup::read("coherent_views").is_ok_and(|v| v.trim() == "0")
         {
             s.coherent_views = true;
         }
@@ -15710,7 +15710,7 @@ impl<'a> Lower<'a> {
             .map_or(self.x.p.blocks[b].offset, |i| i.machine.offset);
         let term = match self.x.st.exits[b] {
             LaneExit::Jump(t) if self.latch_next.contains_key(&b) => {
-                // (`LARP_LOOP_EXIT`: counted and limited by the branch that led here)
+                // (`loop_exit`: counted and limited by the branch that led here)
                 let next = self.latch_next[&b];
                 let c = self.cur;
                 self.counters.get_mut(&t).expect("header").1.push((next, c));
@@ -15816,7 +15816,7 @@ impl<'a> Lower<'a> {
                     |l: &Self, to: usize| l.counters.contains_key(&to) && l.rpo[to] <= l.rpo[b];
                 // (No `xor` of a compare: a loop exit testing one hung the
                 // AMD driver.)
-                // (`LARP_LOOP_EXIT`: a latch of its own behind this branch is counted here,
+                // (`loop_exit`: a latch of its own behind this branch is counted here,
                 // and the limit leaves through the branch's other side, the loop's exit)
                 let cond = if let Some(h) = self.folded_latch(b, taken, not_taken) {
                     let (ok, next) = self.count_ahead(h, pred::IULT);
@@ -15908,7 +15908,7 @@ impl<'a> Lower<'a> {
         over
     }
 
-    /// `LARP_LOOP_EXIT` ([`super::loop_exit`]): the loop header `latch` jumps back to, when IR
+    /// `loop_exit` ([`super::loop_exit`]): the loop header `latch` jumps back to, when IR
     /// block `latch` is a latch whose only predecessor is `from` (branching to it or to
     /// `other`) and `other` lies outside the loop. `from` then counts the iteration and leaves
     /// through `other` at the limit, as a branch straight back to a header does: the loop keeps
@@ -16035,7 +16035,7 @@ impl<'a> Lower<'a> {
     /// edge, and a contradiction (a lane that skipped an arm is not one that ran it) leaves
     /// the edge dead. A back edge forgets the branches (the loop redefines their
     /// conditions); so does a loop's exit, taken at the iteration limit too (also a forward
-    /// branch into a latch of its own that `LARP_LOOP_EXIT` counts, [`Self::folded_latch`]:
+    /// branch into a latch of its own that `loop_exit` counts, [`Self::folded_latch`]:
     /// its other side, the loop's exit, takes the lanes the limit stops). A branch the
     /// whole wave takes together (`wide`), and the way out a wave with no lane left takes
     /// behind a branch a stripped form left out ([`Self::exit`]), say nothing of the lane's
@@ -16085,7 +16085,7 @@ impl<'a> Lower<'a> {
                     && self.rpo[not_taken] > self.rpo[q]
                     && !st.wide.contains(&q)
                     && !way
-                    // (`LARP_LOOP_EXIT`: a branch that counts its loop's latch also leaves
+                    // (`loop_exit`: a branch that counts its loop's latch also leaves
                     // the loop at the limit, whatever its condition says)
                     && !self.latch_next.contains_key(&taken)
                     && !self.latch_next.contains_key(&not_taken)
@@ -17900,7 +17900,7 @@ mod quad_read_guarded_tests {
             out
         };
 
-        let warp = std::env::var("LARP_WARP").is_ok_and(|v| v == "1");
+        let warp = larp_core::startup::read("warp").is_ok_and(|v| v == "1");
         // Pixel (0,0): neighbor (1,0) diverged out of the branch. On per-lane-divergent hardware
         // (e.g. NVIDIA) lane 1 is inactive in waveActiveBallot and not a helper, so the guard
         // falls back to lane 0's own 74.0; under WARP's 4-wide whole-quad execution lane 1 stays

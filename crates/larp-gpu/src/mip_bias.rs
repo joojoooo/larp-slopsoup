@@ -1,4 +1,4 @@
-//! `LARP_MIP_BIAS`: an opt-in texture LOD bias added to the samplers the title
+//! `mip_bias`: an opt-in texture LOD bias added to the samplers the title
 //! makes (`CreateSampler` and `CreateSamplerX`), off by default. Unset or
 //! empty: the title's own bias, the descriptor untouched.
 //!
@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 
 /// The environment variable name.
-pub(crate) const SWITCH: &str = "LARP_MIP_BIAS";
+pub(crate) const SWITCH: &str = "mip_bias";
 
 /// Samplers seen after which the summary is logged (or [`SUMMARY_AFTER`]).
 const SUMMARY_SAMPLERS: u64 = 256;
@@ -71,13 +71,13 @@ pub(crate) fn parse(value: &str) -> Mode {
     }
 }
 
-/// The mode configured by `LARP_MIP_BIAS` at startup.
+/// The mode configured by `mip_bias` at startup.
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
-    *MODE.get_or_init(|| std::env::var(SWITCH).map_or(Mode::Off, |v| parse(&v)))
+    *MODE.get_or_init(|| larp_core::startup::read(SWITCH).map_or(Mode::Off, |v| parse(&v)))
 }
 
-/// Updates the render-to-display width ratio used by `LARP_MIP_BIAS=auto`
+/// Updates the render-to-display width ratio used by `mip_bias=auto`
 /// and `auto-soft`. Pass `Some(render_width / display_width)` while an
 /// upscaler is active, or `None` when off.
 pub(crate) fn set_scale(ratio: Option<f32>) {
@@ -193,7 +193,7 @@ impl Stats {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "LARP_MIP_BIAS: {} samplers; the title's own biases {hist}; changed {}, unchanged by the sum {}, kept: comparison {}, min/max {}, flat LOD range {}, point {}",
+            "mip_bias: {} samplers; the title's own biases {hist}; changed {}, unchanged by the sum {}, kept: comparison {}, min/max {}, flat LOD range {}, point {}",
             self.total, self.changed, self.same, self.kept[0], self.kept[1], self.kept[2], self.kept[3]
         )
     }
@@ -221,7 +221,7 @@ pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
     if !stats.announced {
         stats.announced = true;
         tracing::info!(
-            "LARP_MIP_BIAS: {}; offset now {:+.3} (render/display {})",
+            "mip_bias: {}; offset now {:+.3} (render/display {})",
             describe(mode),
             offset(mode, ratio),
             ratio.map_or("n/a, upscaler off".to_string(), |r| format!("{r:.3}"))
