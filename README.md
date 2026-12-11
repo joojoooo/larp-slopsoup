@@ -99,8 +99,8 @@ preceding Git history. The [changelog](CHANGELOG.md) records the changes importe
 
 ## Quick Start
 
-1. Use a Larp runtime folder outside the source checkout. For a fresh install, follow the
-   [runtime assembly guide](AGENTS.md#assemble-the-larp-runtime).
+1. Use a Larp runtime folder outside the source checkout. For a fresh install, use the
+   runtime option in [the build launcher](#building-from-source).
 2. Install `bin\larp.exe` and the entire `bin\shader-replace\` directory together using outputs
    from the same larp-slopsoup build. Keep `data\7952987A\saves` and `data\7952987A\storage` together when upgrading.
 3. Open `start.cmd`. On first launch, choose the unpacked game folder and Series S or Series X.
@@ -147,12 +147,15 @@ C++ Build Tools, the Windows SDK, and an official [Microsoft DXC](https://github
 that supports HLSL 2021 and Shader Model 6.6. Review new dependency build scripts and procedural
 macros before building. Follow the [build and verification guide](AGENTS.md#build-from-scratch-on-windows).
 
-Double-click `build-larp.cmd` and press Enter to use `R:\`, or enter another folder. Each run puts
-`larp.exe`, `shader-replace\`, build information, and SHA-256 hashes together under
-`<destination>\larp-build\<run>\output\`. Cargo's dependency cache and each run's intermediate
-files stay under `<destination>\larp-build\`. The launcher downloads and verifies Microsoft's
-x64 DXC unless `DXC` names a verified local `dxc.exe`. From a terminal, pass `-Destination` and
-optionally `-Dxc` to the launcher to skip the prompt or choose the compiler.
+Double-click `build-larp.cmd`, choose a destination (default `R:\`), and answer whether to
+assemble a fresh runtime. Each run writes the executable and shaders to
+`<destination>\larp-build\<run>\output\`. With runtime assembly enabled, the launcher
+stages `start.cmd`, the executable and shaders, and verified redistributable DLLs under
+`<destination>\larp-build\<run>\Larp\` beside it.
+
+From PowerShell, use `.\build-larp.cmd -SkipRuntime` for a build without prompts or
+`.\build-larp.cmd -BuildRuntime` to also assemble the runtime. Run `.\build-larp.cmd -Help`
+for the destination, compiler, and runtime options.
 
 For a manual build, run the following commands.
 

@@ -236,7 +236,7 @@ rustup run 1.98.1-x86_64-pc-windows-msvc cargo test --release --locked --offline
   BLAKE3 is `b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93`.
 - A WorldSmith-core-only update can keep the installed Larp and shader
   pair if the reviewed interface is compatible. If Larp integration code
-  changes, run `.\build-larp.cmd -Destination '<WORK_ROOT>'` from
+  changes, run `.\build-larp.cmd -SkipRuntime -Destination '<WORK_ROOT>'` from
   `<LARP_REPO>` following the workspace guide. Verify the fresh shader set
   and deploy the executable with that set. An installed shader set that
   matches every output hash can serve as the matching set.

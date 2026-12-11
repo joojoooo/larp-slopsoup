@@ -10,7 +10,8 @@ To run the game, you need **two things**:
 1. **Your unpacked game folder** containing `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, etc.), and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
 2. **The full Larp runtime folder**, including [start.cmd](../runtime/start.cmd),
    the executable and shaders from the same build, and the required redistributables.
-   See the [runtime assembly guide](../AGENTS.md#assemble-the-larp-runtime).
+   Use the runtime option in [the build launcher](../README.md#building-from-source)
+   to assemble a fresh folder outside the source checkout.
 
 > [!WARNING]
 > **Do not run `larp.exe` in an empty folder!**

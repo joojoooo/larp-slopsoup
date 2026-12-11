@@ -86,7 +86,7 @@ and that both modules have only the expected imports. Verify the SHA-256
 manifest and data files. Update the submodule and the guide to the exact
 reviewed sources and record the change in [CHANGELOG.md](../CHANGELOG.md).
 If the Larp integration changed, build Larp via
-`.\build-larp.cmd -Destination 'R:\'` and verify its executable and replacement
+`.\build-larp.cmd -SkipRuntime -Destination 'R:\'` and verify its executable and replacement
 shader set. Run relevant tests and record whether a game run was performed.
 
 ## Install

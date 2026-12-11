@@ -5,6 +5,12 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### Windows build launcher
+
+- Double-click `build-larp.cmd` to choose whether to assemble a fresh Larp runtime
+  with verified redistributable DLLs. Use `-SkipRuntime` to build the executable and
+  shaders without prompts, or `-BuildRuntime` to also stage the runtime.
+
 ### Unified runtime settings
 
 - Start Larp with `start.cmd`. Choose the game folder and console mode on first launch.
