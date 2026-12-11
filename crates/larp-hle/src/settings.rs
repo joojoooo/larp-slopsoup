@@ -282,7 +282,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
-        Target::TextureDetail | Target::DepthOfField | Target::Vignette | Target::FirstPerson | Target::WorldSmith | Target::DarnerMouse | Target::Hdr => match text.trim() {
+        Target::TextureDetail | Target::DepthOfField | Target::Vignette | Target::FirstPerson | Target::WorldSmith | Target::Kerosene | Target::DarnerMouse | Target::Hdr => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
@@ -389,7 +389,7 @@ fn ours(target: Target, value: Option<f64>) {
             };
             larp_core::i18n::set_language(tag);
         }
-        Target::WorldSmith | Target::LegacyMul | Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
 
@@ -438,7 +438,7 @@ fn ours_status(target: Target) -> String {
         Target::Borderless => larp_gpu::borderless_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
-        Target::Language | Target::DepthOfField | Target::Vignette | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::WorldSmith | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::DepthOfField | Target::Vignette | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -474,18 +474,18 @@ pub fn requested_resolution() -> Option<(u32, u32)> {
     None
 }
 
-/// Whether startup should load the WorldSmith trainer for this run.
-pub fn worldsmith_requested() -> bool {
+/// Whether startup should load the selected trainer for this run.
+pub fn trainer_requested(target: Target) -> bool {
     state().as_ref().is_some_and(|s| {
-        s.opts.iter().any(|o| o.def.target == Target::WorldSmith && o.written() == Some(1.0))
+        s.opts.iter().any(|o| o.def.target == target && o.written() == Some(1.0))
     })
 }
 
 /// Show that the requested trainer was unavailable when the title started.
-pub fn worldsmith_unavailable() {
+pub fn trainer_unavailable(target: Target) {
     let mut guard = state();
     if let Some(opt) = guard.as_mut().and_then(|s| {
-        s.opts.iter_mut().find(|o| o.def.target == Target::WorldSmith)
+        s.opts.iter_mut().find(|o| o.def.target == target)
     }) {
         opt.running = Some(0);
     }
@@ -798,6 +798,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPersonVehicleFov
             | Target::Hdr
             | Target::WorldSmith
+            | Target::Kerosene
             | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
@@ -846,6 +847,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPersonVehicleFov
             | Target::Hdr
             | Target::WorldSmith
+            | Target::Kerosene
             | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
@@ -1086,6 +1088,30 @@ mod tests {
         for (i, c) in taa.choices.iter().enumerate() {
             assert_eq!(apply(Some(i)), (Some(c.value), Some(TITLE)), "taa {}", c.text);
         }
+    }
+
+    #[test]
+    fn kerosene_requires_an_explicit_startup_opt_in() {
+        use larp_game::settings::{Page, When};
+
+        let def = SETTINGS.iter().find(|s| s.target == Target::Kerosene).unwrap();
+        assert_eq!(def.page, Page::Gameplay);
+        assert_eq!(def.target.layer_default(), Some("off"));
+        assert_eq!(def.env, None);
+
+        let on = parse(def, "on").unwrap();
+        let mut opt = Opt {
+            def,
+            wanted: on,
+            running: parse(def, "default").unwrap(),
+            queued: None,
+            title: None,
+            env: None,
+        };
+        assert!(matches!(opt.when(true), When::Start(_)));
+        assert_eq!(opt.written(), None);
+        opt.running = on;
+        assert_eq!(opt.written(), Some(1.0));
     }
 
     #[test]

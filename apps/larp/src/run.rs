@@ -15,6 +15,7 @@ pub fn run(
     title_args: &[String],
 ) -> Result<()> {
     use std::sync::Arc;
+    use larp_game::settings::Target;
     use larp_hle::{HleResolver, HostPolicy};
     use larp_loader::{BindReport, UnimplementedPolicy, WithTitleDlls};
 
@@ -224,15 +225,26 @@ pub fn run(
     larp_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
-    if larp_hle::settings::worldsmith_requested() {
+    if larp_hle::settings::trainer_requested(Target::WorldSmith) {
         let started = if build.is_some() {
             crate::mods::start_worldsmith()
         } else {
             Err(anyhow::anyhow!("WorldSmith requires the supported Xbox Series 1.0.2.1 build"))
         };
         if let Err(error) = started {
-            larp_hle::settings::worldsmith_unavailable();
+            larp_hle::settings::trainer_unavailable(Target::WorldSmith);
             eprintln!("WorldSmith     {error:#}");
+        }
+    }
+    if larp_hle::settings::trainer_requested(Target::Kerosene) {
+        let started = if build.is_some() {
+            crate::mods::start_kerosene(image.base())
+        } else {
+            Err(anyhow::anyhow!("Kerosene requires the supported Xbox Series 1.0.2.1 build"))
+        };
+        if let Err(error) = started {
+            larp_hle::settings::trainer_unavailable(Target::Kerosene);
+            eprintln!("Kerosene       {error:#}");
         }
     }
     // SAFETY: imports are bound; from here on we run title code.

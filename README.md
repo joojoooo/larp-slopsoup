@@ -91,6 +91,7 @@ preceding Git history. The [changelog](CHANGELOG.md) records the changes importe
 | **[Setup, Quick Start & Save Migration](docs/setup-and-quickstart.md)** | Runtime folder layout and save transfers |
 | **[Troubleshooting, Exit Codes & Crash Offsets](docs/troubleshooting-and-crashes.md)** | Common errors and crash diagnostics |
 | **[Controls, Mouse & Keyboard, DualSense & Mods](docs/controls-and-input.md)** | Hotkeys, F10 navigation, Darner controls, and controller setup |
+| **[Kerosene Update Guide](docs/kerosene-update.md)** | Source review, builds, and installation for the optional story-mode trainer |
 | **[Community FAQ](docs/faq.md)** | Compatibility, performance, and source history |
 | **[CLI & Environment Variables Reference](docs/environment-variables.md)** | `larp.exe` commands and `LARP_*` settings |
 

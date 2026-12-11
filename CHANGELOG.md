@@ -5,6 +5,15 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### 2026-12-11 Kerosene story-mode menu
+
+- Add **F10 → Gameplay → Kerosene mod menu**. It defaults to Off and takes
+  effect after restarting Larp. Open the trainer with **F4** or **RB + D-pad right**.
+- Pin Kerosene `v0.10.2-alpha` at `e324d6c` and build it with the reviewed
+  ViceHook `a204bbb` and MinHook `9fbd087` sources. Larp loads the dedicated
+  trainer and hook from `bin/kerosene/` with generic mod loading disabled.
+  [Kerosene update guide](docs/kerosene-update.md)
+
 ### 2026-12-10 WorldSmith source migration and body-type slider
 
 - Move the WorldSmith submodule to GTAHub and advance it to the reviewed

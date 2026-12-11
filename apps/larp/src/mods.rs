@@ -59,6 +59,65 @@ pub fn start_worldsmith() -> anyhow::Result<()> {
     anyhow::bail!("WorldSmith requires Windows x64")
 }
 
+/// Starts the Larp build of ViceHook, which loads the Kerosene trainer beside it.
+#[cfg(windows)]
+pub fn start_kerosene(image_base: usize) -> anyhow::Result<()> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    use anyhow::{Context, bail};
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
+
+    let exe = std::env::current_exe().context("locating larp.exe")?;
+    let dir = exe.with_file_name("kerosene");
+    let hook = dir.join("larp_kerosene_hook.dll");
+    let trainer = dir.join("Kerosene.asi");
+    for path in [&hook, &trainer] {
+        if !path.is_file() {
+            bail!("Kerosene file missing at {}", path.display());
+        }
+        larp_core::ensure_outside_repo(path)?;
+    }
+    larp_core::ensure_outside_repo(&dir.join("Kerosene"))?;
+
+    for name in ["ViceHook.dll", "larp_kerosene_hook.dll"] {
+        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: wide is NUL-terminated. Avoid running two script hooks in one process.
+        if !unsafe { GetModuleHandleW(wide.as_ptr()) }.is_null() {
+            bail!("{name} is already loaded");
+        }
+    }
+    let path: Vec<u16> = hook.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: path is absolute and NUL-terminated. The build has only system dependencies.
+    let module = unsafe { LoadLibraryExW(path.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if module.is_null() {
+        return Err(std::io::Error::last_os_error()).with_context(|| format!("loading {}", hook.display()));
+    }
+    // SAFETY: module is loaded and the name is NUL-terminated.
+    let Some(start) = (unsafe { GetProcAddress(module, c"vh_start_larp".as_ptr().cast()) }) else {
+        unsafe { FreeLibrary(module) };
+        bail!("{} does not export vh_start_larp", hook.display());
+    };
+    let start: unsafe extern "C" fn(*mut c_void) -> i32 = unsafe { std::mem::transmute(start) };
+    // SAFETY: run passes the identified, mapped title image before its main thread starts.
+    // ViceHook rolls back failed startup. Retain the module for the lifetime of a successful run.
+    if unsafe { start(image_base as *mut c_void) } == 0 {
+        unsafe { FreeLibrary(module) };
+        bail!("ViceHook could not start Kerosene (see {} if present)", dir.join("ViceHook.log").display());
+    }
+    println!("Kerosene       started (F4 opens the story-mode menu)");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn start_kerosene(_image_base: usize) -> anyhow::Result<()> {
+    anyhow::bail!("Kerosene requires Windows x64")
+}
+
 static MFG_LOADED: AtomicBool = AtomicBool::new(false);
 
 pub fn mfg_loaded() -> bool {

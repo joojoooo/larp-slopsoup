@@ -1,0 +1,108 @@
+# Updating Kerosene in Larp
+
+Kerosene by ACDevkit is a trainer for GTA VI Xbox Series 1.0.2.1 story mode.
+Enable **F10 → Gameplay → Kerosene mod menu** and restart Larp. The switch
+is off by default and is saved as `kerosene` in `data/7952987A/settings.ini`.
+In story mode press **F4**, or hold **RB** and tap **D-pad right**, to open
+and close the trainer. The controller chord for WorldSmith is RB + D-pad left.
+
+## Review the next version
+
+Follow the [workspace guide](../AGENTS.md). Use `R:\` for review clones, build
+output and backups. Check Larp's branch, remotes, and worktree before editing.
+The initial source pins are below. Kerosene's commit is also recorded by the
+`third-party/kerosene` submodule.
+
+| Source | Commit | Tree |
+|---|---|---|
+| [Kerosene v0.10.2-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.10.2-alpha) | `e324d6c73536e33467cb4dd295b1f5050f859e2c` | `4482502410472b312ce07d62d556dfc506e240a3` |
+| [ViceHook larp-support](https://github.com/ACDevkit/vicehook/tree/larp-support) | `a204bbbc2bf056a11dd3f5813e0d8736288297d9` | `3024602f81e382e4013adbcfb25ebbca22064639` |
+| [MinHook v1.3.3](https://github.com/TsudaKageyu/minhook/tree/v1.3.3) | `9fbd087432700d73fc571118d6a9697a36443d88` | `d9f995c2ac605378a3a3e379f8cbb6e4ec7c25af` |
+
+- Fetch the candidate and the previous pin into each review clone. Record
+  `git rev-parse <candidate>^{tree}`, find the merge base with the previous
+  pin, and read the history and diff between the trees. Confirm title version,
+  ViceHook's export ABI, required assets, and MinHook's dependency pin.
+- Trace Kerosene from `src/main.cpp` and ViceHook from `src/core.cpp` into their
+  callers. Inspect native dispatch and hooks, foreground input, DLL resolution,
+  settings and log writes, and potential file access, subprocesses, registry
+  changes, downloads, outbound data, and persistence. Audit the SDK headers,
+  generated catalogs, packaged assets, build scripts, and anything that gains
+  execution during a build or at runtime. Stop before building if any required
+  payload or sensitive access remains unexplained.
+- Review the patches for [Kerosene](../tools/kerosene-larp.patch) and
+  [ViceHook](../tools/vicehook-larp.patch) against the candidate. Their build
+  uses Larp's identified, mapped title and loads one ASI by path. ViceHook
+  binds the game's native handlers and runs trainer fibers on the script
+  thread. The overlay and input reader use the game window, the system XInput
+  DLL, and SDL3's existing controller reads. Native camera and body-shape hooks
+  are game-build-specific. Kerosene writes settings and logs alongside its
+  shipped data. Larp keeps `LARP_NO_MODS=1` in its normal launchers.
+- Keep the standalone XInput proxy, automatic ASI and addon loading, hot
+  reload, ViceHook console, and Kerosene diagnostic command files out of the
+  Larp build. The native build uses Larp's existing controller path via ViceHook
+  and excludes Kerosene's raw HID reader and GameInput import and vtable hooks.
+  Keep the third-party notices, including the Body Shape credit to KLVS and
+  Z-ROX. Treat any update to the scope of native execution as a fresh review.
+
+## Build and verify
+
+Use the x64 Visual Studio C++ Build Tools, MSVC and the Windows SDK. Work from
+an x64 Native Tools Command Prompt, then start PowerShell. Use fresh source
+checkouts at the exact reviewed commits under `R:\`. Apply the patches only in
+those checkouts. For example, with the three source folders named `kerosene`,
+`vicehook` and `minhook` under `R:\kerosene-review`, run from the Larp checkout.
+
+```powershell
+$review = 'R:\kerosene-review'
+$repo = (Get-Location).Path
+$env:TEMP = $review
+$env:TMP = $review
+$env:TMPDIR = $review
+foreach ($name in 'kerosene', 'vicehook') {
+    $source = Join-Path $review $name
+    $patch = Join-Path $repo "tools\$name-larp.patch"
+    git -C $source apply --check $patch
+    if ($LASTEXITCODE) { throw "Patch check failed for $name" }
+    git -C $source apply $patch
+    if ($LASTEXITCODE) { throw "Patch failed for $name" }
+    git -C $source diff --check
+    if ($LASTEXITCODE) { throw "Diff check failed for $name" }
+}
+.\tools\build-kerosene.ps1 -KeroseneSource "$review\kerosene" `
+    -ViceHookSource "$review\vicehook" -MinHookSource "$review\minhook" `
+    -WorkDirectory "$review\build"
+```
+
+The script compiles MinHook from the pinned source and links it into
+`larp_kerosene_hook.dll`. It links Kerosene against the import library from
+that exact build. It stages both modules, data, licenses, `build-info.txt`,
+and `SHA256SUMS.txt` under the work directory's `output` folder. This process
+uses the compiler and local source inputs and has no download step.
+
+Inspect the x64 machine headers, imports and exports with `dumpbin`. Confirm
+that the hook exports `vh_start_larp`, that the ASI imports `larp_kerosene_hook.dll`,
+and that both modules have only the expected imports. Verify the SHA-256
+manifest and data files. Update the submodule and the guide to the exact
+reviewed sources and record the change in [CHANGELOG.md](../CHANGELOG.md).
+If the Larp integration changed, build Larp via
+`.\build-larp.cmd -Destination 'R:\'` and verify its executable and replacement
+shader set. Run relevant tests and record whether a game run was performed.
+
+## Install
+
+With Larp closed, back up files being replaced under `R:\` and install the
+staged files in `<runtime>\bin\kerosene\`. Keep user-created settings,
+presets, and outfits under its `Kerosene\` data directory. Replace the ASI
+and its hook DLL as a pair and verify the installed hashes. When the Larp
+binary changes, install it with the matching `shader-replace\` set. Its
+build information and hashes identify the set. The ViceHook startup log,
+if produced, is `bin\kerosene\ViceHook.log`.
+
+Keep `data\7952987A\saves` and `data\7952987A\storage` together, along with
+`data\7952987A\settings.ini`, `game-dir.txt`, and any customized launcher or
+input settings. A Kerosene-only update can reuse all existing Larp caches.
+Assess shader, pipeline, prepared-image and DirectStorage caches if Larp
+changed in the same update. Report what to replace, keep or clear before
+launch, separately from any cleanup of temporary artifacts under `R:\`.
+Launch the game only when requested.

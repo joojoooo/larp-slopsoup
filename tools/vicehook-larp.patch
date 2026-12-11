@@ -1,0 +1,490 @@
+diff --git a/src/core.cpp b/src/core.cpp
+index f14492f..64d706d 100644
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -1,11 +1,7 @@
+-// ViceHook core: finds the GTA VI image VIctory, darner or larp mapped, binds natives by their
+-// own ids, runs plugin scripts on the game's script update thread, and loads
+-// the .asi plugins beside this DLL.
++// ViceHook for Larp. The host supplies the mapped title and starts Kerosene before the title executes.
+ #define VICEHOOK_BUILDING
+ #include <windows.h>
+-#include <psapi.h>
+ #include <share.h>
+-#include <tlhelp32.h>
+
+ #include <algorithm>
+ #include <atomic>
+@@ -28,7 +24,7 @@ constexpr uint32_t kHookVersion = 0x000302;  // 0.3.2
+ constexpr uint32_t kKnownBuild = 1794606036; // Xbox Series 1.0.2.1
+
+ HMODULE g_self;
+-std::wstring g_dir;  // folder of ViceHook.dll: plugins, log
++std::wstring g_dir;  // Kerosene installation and log directory
+ FILE* g_log;
+ std::mutex g_logLock;
+
+@@ -102,55 +98,6 @@ IMAGE_NT_HEADERS64* ntOf(uint8_t* base) {
+     return reinterpret_cast<IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+ }
+
+-// The layer maps the title and the DLLs it ships (Bink, XCurl, ...) through the Windows loader, each as
+-// <layer>-image-<hash>[-p<hash>].dll, relocated; the game is by far the largest. VIctory and its forks
+-// (foxhound, ...) name them victory-image-*, darner darner-image-*, larp (CNF) larp-image-*. Layers rename
+-// them, so the game is also known by content: its CodeView record names game_scarlett_master.pdb.
+-const wchar_t* const kImagePrefixes[] = {L"victory-image-", L"darner-image-", L"larp-image-"};
+-wchar_t g_imageName[MAX_PATH] = L"";  // the module the game image was found as, for the log
+-
+-bool namesGamePdb(uint8_t* base) {
+-    constexpr char kPdb[] = "game_scarlett_master.pdb";
+-    __try {
+-        auto nt = ntOf(base);
+-        DWORD imageSize = nt->OptionalHeader.SizeOfImage;
+-        auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DEBUG];
+-        if (!dir.VirtualAddress || uint64_t(dir.VirtualAddress) + dir.Size > imageSize) return false;
+-        auto entry = reinterpret_cast<IMAGE_DEBUG_DIRECTORY*>(base + dir.VirtualAddress);
+-        for (DWORD i = 0; i < dir.Size / sizeof(IMAGE_DEBUG_DIRECTORY); i++, entry++) {
+-            // RSDS record: "RSDS", GUID, age, then the PDB path (NUL-terminated)
+-            DWORD rva = entry->AddressOfRawData, n = entry->SizeOfData;
+-            if (entry->Type != IMAGE_DEBUG_TYPE_CODEVIEW || !rva || n <= 24 || uint64_t(rva) + n > imageSize ||
+-                memcmp(base + rva, "RSDS", 4) != 0)
+-                continue;
+-            auto path = reinterpret_cast<const char*>(base + rva + 24);
+-            size_t len = strnlen(path, n - 24);
+-            if (len >= sizeof(kPdb) - 1 && _stricmp(path + len - (sizeof(kPdb) - 1), kPdb) == 0) return true;
+-        }
+-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+-    }
+-    return false;
+-}
+-
+-uint8_t* findGameImage() {
+-    HMODULE mods[1024];
+-    DWORD need = 0;
+-    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &need)) return nullptr;
+-    uint8_t* best = nullptr;
+-    DWORD bestSize = 0;
+-    for (DWORD i = 0; i < std::min<DWORD>(need / sizeof(HMODULE), 1024); i++) {
+-        auto base = reinterpret_cast<uint8_t*>(mods[i]);
+-        wchar_t name[MAX_PATH];
+-        if (!GetModuleBaseNameW(GetCurrentProcess(), mods[i], name, MAX_PATH)) continue;
+-        bool known = namesGamePdb(base);
+-        for (const wchar_t* p : kImagePrefixes) known = known || _wcsnicmp(name, p, wcslen(p)) == 0;
+-        if (!known) continue;
+-        DWORD size = ntOf(base)->OptionalHeader.SizeOfImage;
+-        if (size > bestSize) best = base, bestSize = size, wcscpy_s(g_imageName, name);
+-    }
+-    return bestSize >= (64u << 20) ? best : nullptr;  // under 64 MB: only the title's DLLs so far
+-}
+-
+ IMAGE_SECTION_HEADER* textOf(uint8_t* base) {
+     auto nt = ntOf(base);
+     auto sec = IMAGE_FIRST_SECTION(nt);
+@@ -170,6 +117,7 @@ size_t scanNatives() {
+     auto funcs = reinterpret_cast<RUNTIME_FUNCTION*>(g_base + pd.VirtualAddress);
+     size_t count = pd.Size / sizeof(RUNTIME_FUNCTION);
+     auto text = textOf(g_base);
++    if (!text) return 0;
+     uint32_t t0 = text->VirtualAddress, t1 = t0 + text->Misc.VirtualSize;
+     std::unordered_map<uint64_t, int> seen;
+     for (size_t i = 0; i < count; i++) {
+@@ -264,7 +212,7 @@ void pollKeyboard() {
+         hs = g_keyboard;
+     }
+     bool focus = gameHasFocus();
+-    bool alt = keyDownRaw(VK_MENU);
++    bool alt = focus && keyDownRaw(VK_MENU);
+     WORD pad = focus ? padButtonsRaw() : 0;
+     uint8_t triggers = focus ? padTriggersRaw() : 0;
+     for (int vk = 1; vk < 255; vk++) {
+@@ -279,13 +227,6 @@ void pollKeyboard() {
+         }
+         if (down == (g_keyWas[vk] != 0)) continue;
+         g_keyWas[vk] = down;
+-        // ViceHook's own keys: ` (left of 1) opens the console, Insert reloads the plugins.
+-        if (down && vk == VK_OEM_3) { consoleToggle(); continue; }
+-        if (down && vk == VK_INSERT) { requestReload(); continue; }
+-        if (consoleOpen()) {
+-            if (down) consoleKey(vk);
+-            continue;
+-        }
+         BYTE scan = static_cast<BYTE>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+         for (auto h : hs) h(vk, 1, scan, FALSE, alt, down ? FALSE : TRUE, down ? FALSE : TRUE);
+     }
+@@ -399,9 +340,6 @@ bool elected(int64_t frame, int64_t thread) {
+     return g_chosen == thread;
+ }
+
+-std::atomic<bool> g_reload{false};
+-void reloadPlugins();
+-
+ void onTick() {
+     int64_t frame = callInt(g_frameCount);
+     if (frame == g_lastFrame) return;
+@@ -413,8 +351,6 @@ void onTick() {
+     overlayBeginFrame();
+     pollKeyboard();
+     runScripts();
+-    if (g_reload.exchange(false)) reloadPlugins();
+-    traceTick();
+     overlayToasts();
+     inputEndFrame();
+     overlayEndFrame();
+@@ -444,210 +380,59 @@ void hkPlayerPedId(NativeContext* ctx) {
+ // ---------------------------------------------------------------------------
+ // Start
+ // ---------------------------------------------------------------------------
+-// Plugins load from copies in %TEMP%\ViceHook\<pid>-<n>\, so the .asi files in
+-// the mods folder stay free to overwrite: rebuild, then Insert reloads them.
+-// GetModuleFileName answers with the mods folder path for those copies, so a
+-// plugin still finds its own files next to its .asi.
+-struct Plugin {
+-    HMODULE module;
+-    uintptr_t lo, hi;
+-};
+-std::vector<Plugin> g_plugins;
+-std::wstring g_shadowRoot;
+-int g_generation;
+-
+-using ModNameW = DWORD(WINAPI*)(HMODULE, LPWSTR, DWORD);
+-using ModNameA = DWORD(WINAPI*)(HMODULE, LPSTR, DWORD);
+-ModNameW g_modNameW = GetModuleFileNameW;
+-ModNameA g_modNameA = GetModuleFileNameA;
+-
+-// The mods folder path for a plugin copy's path, else empty.
+-std::wstring unshadow(const wchar_t* path) {
+-    if (g_shadowRoot.empty() || _wcsnicmp(path, g_shadowRoot.c_str(), g_shadowRoot.size()) != 0) return {};
+-    return g_dir + wcsrchr(path, L'\\');
+-}
+-
+-template <typename C>
+-DWORD copyOut(const std::basic_string<C>& s, C* buf, DWORD size) {  // GetModuleFileName's truncation rules
+-    if (size == 0) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+-    if (s.size() < size) { memcpy(buf, s.c_str(), (s.size() + 1) * sizeof(C)); return static_cast<DWORD>(s.size()); }
+-    memcpy(buf, s.c_str(), (size - 1) * sizeof(C));
+-    buf[size - 1] = 0;
+-    SetLastError(ERROR_INSUFFICIENT_BUFFER);
+-    return size;
+-}
+-
+-std::wstring shadowedName(HMODULE m) {
+-    wchar_t tmp[1024];
+-    DWORD n = m ? g_modNameW(m, tmp, 1024) : 0;
+-    return n && n < 1024 ? unshadow(tmp) : std::wstring();
+-}
+-
+-DWORD WINAPI hkModNameW(HMODULE m, LPWSTR buf, DWORD size) {
+-    std::wstring real = shadowedName(m);
+-    return real.empty() ? g_modNameW(m, buf, size) : copyOut(real, buf, size);
+-}
+-
+-DWORD WINAPI hkModNameA(HMODULE m, LPSTR buf, DWORD size) {
+-    std::wstring real = shadowedName(m);
+-    char a[MAX_PATH * 4];
+-    if (real.empty() || !WideCharToMultiByte(CP_ACP, 0, real.c_str(), -1, a, sizeof(a), nullptr, nullptr))
+-        return g_modNameA(m, buf, size);
+-    return copyOut(std::string(a), buf, size);
+-}
+-
+-void hookModuleNames() {
+-    HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
+-    void* w = kb ? reinterpret_cast<void*>(GetProcAddress(kb, "GetModuleFileNameW")) : nullptr;
+-    void* a = kb ? reinterpret_cast<void*>(GetProcAddress(kb, "GetModuleFileNameA")) : nullptr;
+-    void *tw = nullptr, *ta = nullptr;
+-    if (w && a && MH_CreateHook(w, reinterpret_cast<void*>(&hkModNameW), &tw) == MH_OK &&
+-        MH_CreateHook(a, reinterpret_cast<void*>(&hkModNameA), &ta) == MH_OK) {
+-        g_modNameW = reinterpret_cast<ModNameW>(tw);
+-        g_modNameA = reinterpret_cast<ModNameA>(ta);
+-        if (MH_EnableHook(w) != MH_OK || MH_EnableHook(a) != MH_OK)
+-            vhLog("GetModuleFileName: a hook did not enable; plugins may see their copy's path");
+-        return;
+-    }
+-    // Nothing is hooked, so nothing reads g_shadowRoot on another thread.
+-    vhLog("GetModuleFileName not hooked: plugins load in place and can't be overwritten while the game runs");
+-    g_shadowRoot.clear();
+-}
+-
+-// Copies left by earlier runs (folders still in use by a running game stay).
+-void sweepShadows() {
+-    WIN32_FIND_DATAW d;
+-    HANDLE h = FindFirstFileW((g_shadowRoot + L"\\*").c_str(), &d);
+-    if (h == INVALID_HANDLE_VALUE) return;
+-    do {
+-        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || d.cFileName[0] == L'.') continue;
+-        std::wstring dir = g_shadowRoot + L"\\" + d.cFileName;
+-        WIN32_FIND_DATAW f;
+-        HANDLE hf = FindFirstFileW((dir + L"\\*").c_str(), &f);
+-        if (hf != INVALID_HANDLE_VALUE) {
+-            do DeleteFileW((dir + L"\\" + f.cFileName).c_str());
+-            while (FindNextFileW(hf, &f));
+-            FindClose(hf);
+-        }
+-        RemoveDirectoryW(dir.c_str());
+-    } while (FindNextFileW(h, &d));
+-    FindClose(h);
+-}
+-
+-size_t loadPlugins() {
+-    WIN32_FIND_DATAW fd;
+-    HANDLE h = FindFirstFileW((g_dir + L"\\*.asi").c_str(), &fd);
+-    if (h == INVALID_HANDLE_VALUE) {
+-        vhLog("no .asi plugins in the ViceHook folder");
+-        return 0;
++bool startKerosene(uint8_t* image) {
++    if (!image || ntOf(image)->FileHeader.TimeDateStamp != kKnownBuild) {
++        vhLog("Larp did not provide the supported Xbox Series 1.0.2.1 image");
++        return false;
+     }
+-    std::wstring copies;
+-    if (!g_shadowRoot.empty()) {
+-        copies = g_shadowRoot + L"\\" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++g_generation);
+-        CreateDirectoryW(g_shadowRoot.c_str(), nullptr);
+-        CreateDirectoryW(copies.c_str(), nullptr);
+-    }
+-    do {
+-        std::wstring path = g_dir + L"\\" + fd.cFileName;
+-        if (!copies.empty()) {
+-            std::wstring copy = copies + L"\\" + fd.cFileName;
+-            if (CopyFileW(path.c_str(), copy.c_str(), FALSE)) path = copy;
+-        }
+-        // The mods folder (AddDllDirectory) stays on the search path for DLLs a plugin depends on.
+-        HMODULE m = LoadLibraryExW(path.c_str(), nullptr,
+-                                   LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+-        char name[MAX_PATH];
+-        WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, MAX_PATH, nullptr, nullptr);
+-        if (!m) {
+-            vhLog("plugin %s did not load (Windows error %lu)", name, GetLastError());
+-            continue;
+-        }
+-        MODULEINFO mi{};
+-        GetModuleInformation(GetCurrentProcess(), m, &mi, sizeof(mi));
+-        auto lo = reinterpret_cast<uintptr_t>(mi.lpBaseOfDll);
+-        g_plugins.push_back({m, lo, lo + mi.SizeOfImage});
+-        vhLog("plugin %s loaded", name);
+-    } while (FindNextFileW(h, &fd));
+-    FindClose(h);
+-    return g_plugins.size();
+-}
+-
+-// On the tick thread after the scripts ran, so no plugin code is running.
+-// A plugin's own threads, if it started any, are its business: they must end
+-// in its DllMain (DLL_PROCESS_DETACH).
+-void reloadPlugins() {
+-    size_t before = g_plugins.size();
+-    for (auto& p : g_plugins) {
+-        {
+-            std::lock_guard<std::mutex> lock(g_scriptsLock);
+-            for (auto s : g_scripts) if (s->module == p.module) s->dead = true;
+-            g_pending.erase(std::remove_if(g_pending.begin(), g_pending.end(), [&](Script* s) {
+-                if (s->module != p.module) return false;
+-                delete s;
+-                return true;
+-            }), g_pending.end());
+-        }
+-        std::lock_guard<std::mutex> lock(g_kbLock);  // for a plugin that forgets to unregister
+-        g_keyboard.erase(std::remove_if(g_keyboard.begin(), g_keyboard.end(), [&](KeyboardHandler k) {
+-            auto a = reinterpret_cast<uintptr_t>(k);
+-            return a >= p.lo && a < p.hi;
+-        }), g_keyboard.end());
+-    }
+-    purgeDead();
+-    for (auto& p : g_plugins) FreeLibrary(p.module);
+-    g_plugins.clear();
+-    vhLog("plugins unloaded (%zu), loading them again", before);
+-    size_t after = loadPlugins();
+-    char msg[96];
+-    snprintf(msg, sizeof(msg), "Plugins reloaded: %zu unloaded, %zu loaded", before, after);
+-    showNotification(msg);
+-}
+-
+-DWORD WINAPI start(void*) {
+-    for (int i = 0; !(g_base = findGameImage()); i++) {
+-        if (i == 6000) {
+-            vhLog("no game image (a module naming game_scarlett_master.pdb, or victory-image-* / darner-image-* / larp-image-*) "
+-                  "after 10 minutes: ViceHook stays off");
+-            return 0;
+-        }
+-        Sleep(100);
+-    }
+-    g_build = ntOf(g_base)->FileHeader.TimeDateStamp;
+-    vhLog("game image at %p (%ls), build %u%s", g_base, g_imageName, g_build,
+-          g_build == kKnownBuild ? " (Xbox Series 1.0.2.1)" : " (UNKNOWN build: natives bind by id, may still work)");
++    g_base = image;
++    g_build = kKnownBuild;
++    vhLog("Larp game image at %p, build %u", g_base, g_build);
+     vhLog("natives bound: %zu", scanNatives());
+     indexTable();
+
+     auto ped = g_natives.find(kPlayerPedId), frames = g_natives.find(kGetFrameCount),
+          thread = g_natives.find(kThisThread);
+     if (ped == g_natives.end() || frames == g_natives.end() || thread == g_natives.end()) {
+-        vhLog("PLAYER_PED_ID, GET_FRAME_COUNT or GET_ID_OF_THIS_THREAD missing: ViceHook stays off");
+-        return 0;
++        vhLog("PLAYER_PED_ID, GET_FRAME_COUNT or GET_ID_OF_THIS_THREAD missing");
++        return false;
+     }
+     g_frameCount = reinterpret_cast<Handler>(frames->second);
+     g_thisThread = reinterpret_cast<Handler>(thread->second);
+     void* target = ped->second;
+     MH_STATUS st = MH_Initialize();
+-    if (st != MH_OK) { vhLog("MinHook did not start (%s): ViceHook stays off", MH_StatusToString(st)); return 0; }
++    if (st != MH_OK) {
++        vhLog("MinHook initialization failed (%s)", MH_StatusToString(st));
++        return false;
++    }
+     st = MH_CreateHook(target, reinterpret_cast<void*>(&hkPlayerPedId), reinterpret_cast<void**>(&g_origPlayerPedId));
+-    if (st == MH_OK) st = MH_EnableHook(target);
+-    if (st != MH_OK) { vhLog("hooking the tick failed (%s): ViceHook stays off", MH_StatusToString(st)); return 0; }
+-    ped->second = reinterpret_cast<void*>(g_origPlayerPedId);  // plugins' own calls skip the detour
+-    vhLog("tick on PLAYER_PED_ID at game+0x%llX", static_cast<unsigned long long>(static_cast<uint8_t*>(target) - g_base));
++    if (st != MH_OK) {
++        vhLog("creating the game tick hook failed (%s)", MH_StatusToString(st));
++        MH_Uninitialize();
++        return false;
++    }
++
++    const std::wstring path = g_dir + L"\\Kerosene.asi";
++    HMODULE trainer = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    if (!trainer) {
++        vhLog("loading Kerosene.asi failed (Windows error %lu)", GetLastError());
++        MH_Uninitialize();
++        return false;
++    }
+
++    // Larp calls us before the title runs. The ASI registers its two fibers in DllMain.
++    st = MH_EnableHook(target);
++    if (st != MH_OK) {
++        vhLog("enabling the game tick hook failed (%s)", MH_StatusToString(st));
++        FreeLibrary(trainer);
++        MH_Uninitialize();
++        return false;
++    }
++    ped->second = reinterpret_cast<void*>(g_origPlayerPedId);
+     inputStart();
+     overlayStart();
+-    consoleStart();
+-    wchar_t temp[MAX_PATH];
+-    if (GetTempPathW(MAX_PATH, temp)) {
+-        g_shadowRoot = std::wstring(temp) + L"ViceHook";
+-        hookModuleNames();
+-        if (!g_shadowRoot.empty()) sweepShadows();
+-    }
+-    AddDllDirectory(g_dir.c_str());
+-    loadPlugins();
+-    vhLog("ready: ` opens the console, Insert reloads the plugins");
+-    return 0;
++    vhLog("Kerosene.asi loaded; F4 opens the story-mode menu");
++    return true;
+ }
+
+ }  // namespace
+@@ -655,7 +440,6 @@ DWORD WINAPI start(void*) {
+ // ---------------------------------------------------------------------------
+ // Exports
+ // ---------------------------------------------------------------------------
+-void requestReload() { g_reload = true; }
+ bool nativeHooked(uint64_t id) { return id == kPlayerPedId; }
+
+ VH_API void scriptRegister(HMODULE module, void (*main)()) {
+@@ -756,16 +540,25 @@ VH_API uint32_t getHookVersion() { return kHookVersion; }
+ VH_API void logLine(const char* utf8) { vhLog("%s", utf8); }
+ VH_API void* getGameBase() { return g_base; }
+
++VH_API BOOL vh_start_larp(void* image) {
++    if (g_log) return FALSE;
++    std::wstring path(32768, L'\0');
++    DWORD length = GetModuleFileNameW(g_self, path.data(), static_cast<DWORD>(path.size()));
++    if (length == 0 || length >= path.size()) return FALSE;
++    path.resize(length);
++    const auto slash = path.find_last_of(L"\\/");
++    if (slash == std::wstring::npos) return FALSE;
++    g_dir = path.substr(0, slash);
++    g_log = _wfsopen((g_dir + L"\\ViceHook.log").c_str(), L"w", _SH_DENYNO);
++    if (!g_log) return FALSE;
++    vhLog("ViceHook %d.%d.%d for Larp", kHookVersion >> 16, (kHookVersion >> 8) & 0xFF, kHookVersion & 0xFF);
++    if (startKerosene(static_cast<uint8_t*>(image))) return TRUE;
++    fclose(g_log);
++    g_log = nullptr;
++    return FALSE;
++}
++
+ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
+-    if (reason != DLL_PROCESS_ATTACH) return TRUE;
+-    g_self = inst;
+-    DisableThreadLibraryCalls(inst);
+-    wchar_t path[MAX_PATH];
+-    GetModuleFileNameW(inst, path, MAX_PATH);
+-    g_dir = path;
+-    g_dir.resize(g_dir.find_last_of(L"\\/"));
+-    g_log = _wfsopen((g_dir + L"\\ViceHook.log").c_str(), L"w", _SH_DENYNO);  // readable while the game runs
+-    vhLog("ViceHook %d.%d.%d", kHookVersion >> 16, (kHookVersion >> 8) & 0xFF, kHookVersion & 0xFF);
+-    if (HANDLE t = CreateThread(nullptr, 0, start, nullptr, 0, nullptr)) CloseHandle(t);
++    if (reason == DLL_PROCESS_ATTACH) g_self = inst;
+     return TRUE;
+ }
+diff --git a/src/input.cpp b/src/input.cpp
+index 8fef934..846d4b5 100644
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -42,7 +42,13 @@ bool blocked(uint32_t what) {
+     return (g_block.load(std::memory_order_relaxed) & what) && GetTickCount64() - g_blockAt.load() < 500;
+ }
+
+-SHORT WINAPI hkKey(int vk) { return blocked(VH_BLOCK_KEYBOARD) ? 0 : g_key(vk); }
++constexpr auto kBlockMenuKeys = 0x100u;  // Kerosene's menu navigation bit
++
++SHORT WINAPI hkKey(int vk) {
++    const bool menuKey = (vk >= VK_LEFT && vk <= VK_DOWN) ||
++        vk == VK_RETURN || vk == VK_BACK || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9);
++    return blocked(VH_BLOCK_KEYBOARD) || (menuKey && blocked(kBlockMenuKeys)) ? 0 : g_key(vk);
++}
+
+ DWORD WINAPI hkPad(DWORD slot, XINPUT_STATE* state) {
+     DWORD r = g_pad(slot, state);
+@@ -249,8 +255,7 @@ void inputStart() {
+     if (!hook(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetAsyncKeyState")),
+               reinterpret_cast<void*>(&hkKey), &g_key))
+         vhLog("input: GetAsyncKeyState not hooked, blockGameInput cannot block the keyboard");
+-    HMODULE x = GetModuleHandleW(L"xinput1_4.dll");
+-    if (!x) x = LoadLibraryW(L"xinput1_4.dll");
++    HMODULE x = LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+     void* get = x ? reinterpret_cast<void*>(GetProcAddress(x, "XInputGetState")) : nullptr;
+     if (!hook(get, reinterpret_cast<void*>(&hkPad), &g_pad)) {
+         g_pad = reinterpret_cast<PadFn>(get);
+diff --git a/src/overlay.cpp b/src/overlay.cpp
+index e8c5f61..ee68bbd 100644
+--- a/src/overlay.cpp
++++ b/src/overlay.cpp
+@@ -118,27 +118,19 @@ UINT dpiOf(HWND h) {
+     return fn && h ? fn(h) : 0;
+ }
+
+-// What is in front, for the log: window, class, size, and the program it belongs to.
++// Log window details only for windows owned by this process.
+ void describeForeground(char* out, size_t n) {
+     HWND fg = GetForegroundWindow();
+     if (!fg) { snprintf(out, n, "no window"); return; }
+     DWORD pid = 0;
+     GetWindowThreadProcessId(fg, &pid);
+-    wchar_t cls[64] = {}, exe[MAX_PATH] = {};
++    if (pid != GetCurrentProcessId()) { snprintf(out, n, "another program's window"); return; }
++    wchar_t cls[64] = {};
+     GetClassNameW(fg, cls, 64);
+-    if (HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+-        DWORD len = MAX_PATH;
+-        if (QueryFullProcessImageNameW(ph, 0, exe, &len)) {
+-            wchar_t* slash = wcsrchr(exe, L'\\');
+-            if (slash) wmemmove(exe, slash + 1, wcslen(slash));
+-        }
+-        CloseHandle(ph);
+-    }
+     RECT wr{};
+     GetWindowRect(fg, &wr);
+-    snprintf(out, n, "window %p, class %ls, %ldx%ld, process %lu %ls (this game is %lu)", static_cast<void*>(fg), cls,
+-             wr.right - wr.left, wr.bottom - wr.top, static_cast<unsigned long>(pid), exe,
+-             static_cast<unsigned long>(GetCurrentProcessId()));
++    snprintf(out, n, "window %p, class %ls, %ldx%ld", static_cast<void*>(fg), cls,
++             wr.right - wr.left, wr.bottom - wr.top);
+ }
+
+ const char* whyText(Why w) {

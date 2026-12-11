@@ -1,0 +1,210 @@
+diff --git a/src/bodyshape.cpp b/src/bodyshape.cpp
+index fae662b..8c73ff0 100644
+--- a/src/bodyshape.cpp
++++ b/src/bodyshape.cpp
+@@ -525,11 +525,11 @@ struct Hook {
+     uint8_t stub[0x60];
+     uint8_t trampCode[0x40];
+ };
+-struct HookSite { const char* what; const char* env; uint64_t magic; const Sig* sig; Hook* h; };
++struct HookSite { const char* what; uint64_t magic; const Sig* sig; Hook* h; };
+ HookSite g_sites[3] = {
+-    {"pose", "KEROSENE_POSE_HOOK", kPoseMagic, &kPoseRoutine, nullptr},
+-    {"copy job", "KEROSENE_COPY_HOOK", kCopyMagic, &kCopyRoutine, nullptr},
+-    {"pose job", "KEROSENE_POSEJOB_HOOK", kPoseJobMagic, &kPoseJobRoutine, nullptr},
++    {"pose", kPoseMagic, &kPoseRoutine, nullptr},
++    {"copy job", kCopyMagic, &kCopyRoutine, nullptr},
++    {"pose job", kPoseJobMagic, &kPoseJobRoutine, nullptr},
+ };
+ enum { H_POSE, H_COPY, H_POSEJOB };
+
+@@ -615,17 +615,6 @@ int patchCode(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard) {
+     }
+     return result == 1 ? count : result;
+ }
+-// A stub put in place by an earlier Kerosene in this game (before an Insert reload): found by its address, kept in
+-// the process environment.
+-Hook* findHook(const HookSite& s) {
+-    char v[40] = {};
+-    if (!GetEnvironmentVariableA(s.env, v, sizeof v)) return nullptr;
+-    const auto a = uintptr_t(_strtoui64(v, nullptr, 16));
+-    Hook probe{};
+-    if (a < 0x10000 || !readable(a, sizeof(Hook)) || !peek(a, &probe, sizeof probe) || probe.magic != s.magic || probe.target != g_base + s.sig->rva)
+-        return nullptr;
+-    return reinterpret_cast<Hook*>(a);
+-}
+ // Our jump: jmp [rip+0] to the stub, the rest nops.
+ void jumpBytes(const Hook* h, uint8_t* out, size_t n) {
+     memset(out, 0x90, n);
+@@ -637,7 +626,6 @@ void jumpBytes(const Hook* h, uint8_t* out, size_t n) {
+ // "" or why not.
+ std::string installHook(int which) {
+     HookSite& s = g_sites[which];
+-    if (!s.h) s.h = findHook(s);
+     const uintptr_t target = g_base + s.sig->rva;
+     if (s.h && s.h->installed) {
+         uint8_t want[24], now[24] = {};
+@@ -652,9 +640,6 @@ std::string installHook(int which) {
+         buildHook(h, target, s.sig->n, s.magic);
+         FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
+         if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h))) util::log("bodyshape: %s stub: unwind data not registered (continuing)", s.what);
+-        char v[40];
+-        snprintf(v, sizeof v, "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
+-        SetEnvironmentVariableA(s.env, v);
+         s.h = h;
+     }
+     uint8_t jmp[24];
+@@ -672,7 +657,6 @@ void attach(int which, void (*cb)(uintptr_t)) {
+ }
+ void detachAll(bool wait) {
+     for (HookSite& s : g_sites) {
+-        if (!s.h) s.h = findHook(s);
+         if (s.h) InterlockedExchangePointer(&s.h->cb, nullptr);
+     }
+     if (!wait) return;
+diff --git a/src/instance.cpp b/src/instance.cpp
+index 936c360..bb59a87 100644
+--- a/src/instance.cpp
++++ b/src/instance.cpp
+@@ -185,7 +185,6 @@ void scan() {
+         int k = 0;
+         const bool inMods = !mods.empty() && folderOf(path).size() == mods.size() && _wcsnicmp(folderOf(path).c_str(), mods.c_str(), mods.size()) == 0;
+         if (inMods) k = kind(me.modBaseAddr);
+-        if (inMods && k == 0) addons::found(m, path);
+         if (k == 1) {
+             scriptUnregister(m);
+             util::log("instance: %s at %p is another copy of Kerosene (older, or built from it): its scripts are stopped, "
+diff --git a/src/main.cpp b/src/main.cpp
+index b21b745..80a4e41 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -35,7 +35,6 @@ void buildMenus() {
+     const int visualsM = visuals::buildMenu();
+     const int timeM = world::buildTime();
+     const int mission = world::buildMission();
+-    const int addonsM = addons::buildMenu();
+     const int settingsM = settingsm::buildMenu();
+
+     ui::get(creator).link("Saved Locations", marks, "Your named X, Y, Z bookmarks.");
+@@ -57,7 +56,6 @@ void buildMenus() {
+         .link("Visuals", visualsM, "ESP for peds and vehicles, waypoint marker, crosshair, game minimap blips, overlay radar, info panel, hide from capture.")
+         .link("Time & Weather", timeM, "Slow motion, time-of-day scrubber, every weather type of the game, rain, wind and snow.")
+         .link("Mission", mission, "Force a mission fail.")
+-        .link("Addons", addonsM, "Pages added by other plugins that use Kerosene's addon API.")
+         .link("Menu Settings", settingsM, "Position, colours, themes, language (English or Simplified Chinese), hotkeys, clean recording mode, diagnostics.");
+ }
+
+@@ -87,7 +85,7 @@ void uiMain() {
+     if (ver != KEROSENE_GAME_BUILD)
+         util::toast("Kerosene v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
+     else
+-        util::toast("Kerosene v%s ready: %s opens the menu (pad: RB + d-pad left)", KEROSENE_VERSION_STRING, key.c_str());
++        util::toast("Kerosene v%s ready: %s opens the menu (pad: RB + D-pad right)", KEROSENE_VERSION_STRING, key.c_str());
+
+     bool recovered = false;
+     double last = util::now();
+@@ -133,8 +131,6 @@ void uiMain() {
+             animals::tick(now);
+             freecam::tick(now, dt);
+             firstperson::tick(now);
+-            selftest::tick(now);
+-            lab::tick(now);
+             bodyshape::tick(now);
+             addons::tick(now, dt);
+             npc::drawHud();
+diff --git a/src/pads.cpp b/src/pads.cpp
+index 7ef2aee..e4a894e 100644
+--- a/src/pads.cpp
++++ b/src/pads.cpp
+@@ -34,7 +34,7 @@
+ // settings.ini: pad_game_filter=0 turns the GameInput filter off (ViceHook's own XInput and SDL blocking stay).
+ #include "kerosene.h"
+
+-#if defined(_WIN32)
++#if defined(_WIN32) && !defined(KEROSENE_LARP)
+ extern "C" {
+ #include <hidsdi.h>  // some SDKs' hidsdi.h has no extern "C" of its own; wrapping it is harmless where it does
+ }
+@@ -1684,7 +1684,11 @@ void keepFromGame() {}
+ void tick() {}
+ void block(uint32_t what) {  // the simulator: ViceHook's flags (no keyboard filter here, so the menu's keys are every key)
+     uint32_t vh = what & (VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
++#ifdef KEROSENE_LARP
++    vh |= what & kBlockMenuKeys;  // Larp's ViceHook build handles this bit directly.
++#else
+     if (what & kBlockMenuKeys) vh |= VH_BLOCK_KEYBOARD;
++#endif
+     if (vh) blockGameInput(vh);
+ }
+ void shutdown() {}
+diff --git a/src/settings.cpp b/src/settings.cpp
+index aa28242..e96b6f8 100644
+--- a/src/settings.cpp
++++ b/src/settings.cpp
+@@ -180,7 +180,7 @@ int buildMenu() {
+             save();
+             util::notify("Menu UI reset");
+         })
+-        .action("Unload Kerosene", "Turns everything off and ignores the menu key until the game restarts (or ViceHook's Insert reload).", [] {
++        .action("Unload Kerosene", "Turns everything off and ignores the menu key until the game restarts.", [] {
+             freecam::ghost(false);
+             freecam::setActive(false);
+             noclip::off();
+@@ -256,8 +256,8 @@ int buildMenu() {
+                              ui::keyName(ui::hotkey(ui::Hotkey::Noclip)).c_str(), ui::keyName(ui::hotkey(ui::Hotkey::FirstPerson)).c_str());
+                 ui::refresh();
+             })
+-            .info("Pad", "On a pad the menu opens with RB + d-pad left (R1 + left on PlayStation). Not changeable.",
+-                  [] { return std::string("RB + Left"); })
++            .info("Pad", "On a pad the menu opens with RB + D-pad right (R1 + right on PlayStation). Not changeable.",
++                  [] { return std::string("RB + Right"); })
+             .info("Emulator", "The automatic keys depend on it: darner uses F1-F3, F7 and F8 for its own menus; larp F5 (force on foot), F6 (mouse), "
+                   "F7 (first person), F8 (camera auto-center), F9 and F10 (GIMZZY's build F2 too); Nerr F1-F4, F6, F7, F9 and F10; "
+                   "MiniXS F1, F3, F5-F8, F10 and F12; Vodka F5 to F10 (on foot, cursor, first person, camera, HUD, menu). Those keys can't be hotkeys.",
+diff --git a/src/ui.cpp b/src/ui.cpp
+index a23965e..3a55176 100644
+--- a/src/ui.cpp
++++ b/src/ui.cpp
+@@ -821,18 +821,18 @@ static void updateInput(double now) {
+         switch (b) {
+         case B_UP:     return any({VK_UP, VK_NUMPAD8, VK_GAMEPAD_DPAD_UP});
+         case B_DOWN:   return any({VK_DOWN, VK_NUMPAD2, VK_GAMEPAD_DPAD_DOWN});
+-        case B_LEFT: {
+-            auto r = any({VK_LEFT, VK_NUMPAD4});
+-            if (!rb) { r.first = r.first || g_down[VK_GAMEPAD_DPAD_LEFT]; r.second = r.second || g_pressedNow[VK_GAMEPAD_DPAD_LEFT]; }
++        case B_LEFT:   return any({VK_LEFT, VK_NUMPAD4, VK_GAMEPAD_DPAD_LEFT});
++        case B_RIGHT: {
++            auto r = any({VK_RIGHT, VK_NUMPAD6});
++            if (!rb) { r.first = r.first || g_down[VK_GAMEPAD_DPAD_RIGHT]; r.second = r.second || g_pressedNow[VK_GAMEPAD_DPAD_RIGHT]; }
+             return r;
+         }
+-        case B_RIGHT:  return any({VK_RIGHT, VK_NUMPAD6, VK_GAMEPAD_DPAD_RIGHT});
+         case B_SELECT: return any({VK_RETURN, VK_NUMPAD5, VK_GAMEPAD_A});
+         case B_BACK:   return any({VK_BACK, VK_NUMPAD0, VK_GAMEPAD_B});
+         case B_TOGGLE: {
+-            // The menu hotkey, or RB + d-pad LEFT on a pad (ViceMenu already uses RB + d-pad right).
+-            bool pad = rb && g_down[VK_GAMEPAD_DPAD_LEFT];
+-            bool padP = rb && g_pressedNow[VK_GAMEPAD_DPAD_LEFT];
++            // WorldSmith uses RB + D-pad left in Larp.
++            bool pad = rb && g_down[VK_GAMEPAD_DPAD_RIGHT];
++            bool padP = rb && g_pressedNow[VK_GAMEPAD_DPAD_RIGHT];
+             const int key = hotkey(Hotkey::Menu);
+             return {g_down[key] || pad, g_pressedNow[key] || padP};
+         }
+diff --git a/src/util.cpp b/src/util.cpp
+index 7b33a04..bab8ca5 100644
+--- a/src/util.cpp
++++ b/src/util.cpp
+@@ -368,10 +368,9 @@ bool util::padState(Pad* out) {
+     static bool tried = false;
+     if (!tried) {
+         tried = true;
+-        if (HMODULE vh = GetModuleHandleW(L"ViceHook.dll")) hook = reinterpret_cast<GetPadStateFn>(GetProcAddress(vh, "getPadState"));
++        if (HMODULE vh = GetModuleHandleW(L"larp_kerosene_hook.dll")) hook = reinterpret_cast<GetPadStateFn>(GetProcAddress(vh, "getPadState"));
+         if (!hook) {
+-            HMODULE m = GetModuleHandleW(L"xinput1_4.dll");
+-            if (!m) m = LoadLibraryW(L"xinput1_4.dll");
++            HMODULE m = LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+             if (m) xinput = reinterpret_cast<XInputGetStateFn>(GetProcAddress(m, "XInputGetState"));
+         }
+     }

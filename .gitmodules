@@ -1,3 +1,6 @@
 [submodule "worldsmith"]
 	path = third-party/worldsmith
 	url = https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI.git
+[submodule "kerosene"]
+	path = third-party/kerosene
+	url = https://github.com/ACDevkit/Kerosene.git

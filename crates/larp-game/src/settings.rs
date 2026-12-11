@@ -72,6 +72,8 @@ pub enum Target {
     Hdr,
     /// Optional WorldSmith story-mode trainer, loaded once at startup.
     WorldSmith,
+    /// Optional Kerosene story-mode trainer, loaded once at startup.
+    Kerosene,
     /// Legacy shader multiplication: 0 exact, 1 experimental data mode.
     LegacyMul,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
@@ -110,7 +112,7 @@ impl Target {
             Target::FirstPersonFov => Some("title"),
             Target::FirstPersonVehicleFov => Some("same as 1P FOV"),
             Target::Hdr => Some("off"),
-            Target::WorldSmith => Some("off"),
+            Target::WorldSmith | Target::Kerosene => Some("off"),
             Target::LegacyMul => Some("exact"),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),
@@ -139,6 +141,7 @@ impl Target {
             | Target::FirstPersonVehicleFov
             | Target::Hdr
             | Target::WorldSmith
+            | Target::Kerosene
             | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
@@ -563,6 +566,16 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::WorldSmith,
         choices: SWITCH,
         when: When::Start("WorldSmith installs its game hooks at startup"),
+        env: None,
+    },
+    Setting {
+        key: "kerosene",
+        page: Page::Gameplay,
+        label: "Kerosene mod menu",
+        about: "Kerosene by ACDevkit. Press F4 or RB + D-pad right in story mode after enabling it and restarting.",
+        target: Target::Kerosene,
+        choices: SWITCH,
+        when: When::Start("Kerosene installs its game hooks at startup"),
         env: None,
     },
     Setting {
