@@ -105,11 +105,11 @@ impl Target {
             | Target::UpscalerScale
             | Target::Sharpening
             | Target::Borderless
-            | Target::AntiLag2
             | Target::FrameGeneration
             | Target::FrameGenerator => None,
             Target::Exposure => Some("0.0 EV"),
             Target::Reflex => Some("on"),
+            Target::AntiLag2 => Some("auto"),
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
@@ -460,7 +460,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "antilag2",
         page: Page::Graphics,
         label: "AMD Anti-Lag 2",
-        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
+        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Default pauses during FSR, DLSS, and MVFG frame generation. Select On to override.",
         target: Target::AntiLag2,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,

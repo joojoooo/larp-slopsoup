@@ -15,7 +15,8 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::{
@@ -314,7 +315,7 @@ pub(crate) struct Running {
     enabled: bool,
     interpolated: u32,
     max_interpolated: u32,
-    last_frame: Option<std::time::Instant>,
+    present_timing: PresentTiming,
 }
 
 // SAFETY: used under the presenter's lock, one thread at a time.
@@ -326,10 +327,76 @@ pub(crate) fn on() -> bool {
     LIVE.load(Relaxed)
 }
 
+struct Timing {
+    api: &'static Api,
+    handle: usize,
+    /// Frame numbers allocated before the proxy was ready belong to an older context.
+    started_after: u64,
+}
+
+// The read lock keeps the handle alive through a call. Sleep may overlap
+// submission and presentation for earlier frames, so readers must not block each other.
+static TIMING: RwLock<Option<Timing>> = RwLock::new(None);
+static SUBMITTED: AtomicU64 = AtomicU64::new(0);
+
+fn with_timing(frame: u64, call: impl FnOnce(&Api, Handle, u32)) {
+    if on() {
+        let timing = TIMING.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(timing) = timing.as_ref().filter(|t| frame > t.started_after) {
+            call(timing.api, timing.handle as Handle, frame as u32);
+        }
+    }
+}
+
+fn begin_simulation(api: &Api, xell: Handle, id: u32) {
+    let _zone = larp_tracy::zone!("XeLL: sleep before simulation");
+    // SAFETY: the live context is held through both calls. Sleep starts this ID.
+    unsafe {
+        (api.xell_sleep)(xell, id);
+        (api.xell_marker)(xell, id, XELL_SIMULATION_START);
+    }
+}
+
+pub(crate) fn simulation_start(frame: u64) {
+    with_timing(frame, begin_simulation);
+}
+
+pub(crate) fn simulation_end(frame: u64) {
+    // SAFETY: with_timing holds the live context through the call.
+    with_timing(frame, |api, xell, id| unsafe {
+        (api.xell_marker)(xell, id, XELL_SIMULATION_END);
+    });
+}
+
+pub(crate) fn submit_begin(frame: u64, ticked: bool) {
+    with_timing(frame, |api, xell, id| {
+        if !ticked {
+            // Menus and loading frames can reach the submit thread without a game tick.
+            begin_simulation(api, xell, id);
+            // SAFETY: with_timing holds the context. There is no simulation for this ID.
+            unsafe {
+                (api.xell_marker)(xell, id, XELL_SIMULATION_END);
+            }
+        }
+        // SAFETY: with_timing holds the context. This ID has had its simulation start.
+        unsafe {
+            (api.xell_marker)(xell, id, XELL_RENDERSUBMIT_START);
+        }
+        SUBMITTED.store(frame, Relaxed);
+    });
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
-        LIVE.store(false, Relaxed);
-        SHOWN_EACH.store(0, Relaxed);
+        {
+            let mut timing = TIMING.write().unwrap_or_else(|e| e.into_inner());
+            if timing.as_ref().is_some_and(|t| t.handle == self.xell as usize) {
+                *timing = None;
+                LIVE.store(false, Relaxed);
+                SUBMITTED.store(0, Relaxed);
+                SHOWN_EACH.store(0, Relaxed);
+            }
+        }
         // SAFETY: the proxy has been released, and the presenter has drained its work.
         unsafe {
             if !self.fg.is_null() {
@@ -361,20 +428,19 @@ pub(crate) fn swap_chain(
         api,
         fg: null_mut(),
         xell: null_mut(),
-        id: 1,
+        id: 0,
         flags: INIT_INVERTED_DEPTH,
         enabled: false,
         interpolated: 0,
         max_interpolated: 0,
-        last_frame: None,
+        present_timing: PresentTiming::default(),
     };
     // SAFETY: the host device and room for the handle.
     if unsafe { (api.xell_create)(device.as_raw(), &mut r.xell) } != SUCCESS || r.xell.is_null() {
         tracing::warn!("XeSS frame generation: XeLL could not be made; presenting without it");
         return None;
     }
-    // SAFETY: a made XeLL context. Latency reduction on: XeSS FG generates nothing without it ("Latency reduction is
-    // not enabled"); its sleep is called once a frame ([`tag`]).
+    // SAFETY: a made XeLL context. XeSS FG requires XeLL low latency mode.
     if unsafe {
         (api.xell_sleep_mode)(
             r.xell,
@@ -474,8 +540,31 @@ pub(crate) fn swap_chain(
         multiplier = interpolated + 1,
         "XeSS frame generation: its swap chain presents"
     );
+    let mut timing = TIMING.write().unwrap_or_else(|e| e.into_inner());
+    *timing = Some(Timing {
+        api,
+        handle: xell as usize,
+        started_after: crate::reflex::last_number(),
+    });
     LIVE.store(true, Relaxed);
     Some((proxy, r))
+}
+
+/// Continue the frame the game submitted, or start a fresh ID for a repeated
+/// present without a new submission and for the first present of a new proxy.
+pub(crate) fn begin_frame(r: &mut Running, frame: u64) {
+    let submitted = SUBMITTED.swap(0, Relaxed);
+    if submitted != 0 && frame == submitted {
+        r.id = frame as u32;
+    } else {
+        r.id = crate::reflex::number() as u32;
+        begin_simulation(r.api, r.xell, r.id);
+        // SAFETY: the presenter's live context; this ID has no game tick or origin event.
+        unsafe {
+            (r.api.xell_marker)(r.xell, r.id, XELL_SIMULATION_END);
+            (r.api.xell_marker)(r.xell, r.id, XELL_RENDERSUBMIT_START);
+        }
+    }
 }
 
 /// Tags the frame about to be presented, on `list` (the one that copies it into the back buffer): its depth and
@@ -489,22 +578,6 @@ pub(crate) fn tag(
 ) {
     let api = r.api;
     let id = r.id;
-    // SAFETY: a live XeLL context; the frame's sleep, then its markers.
-    unsafe {
-        (api.xell_sleep)(r.xell, id);
-        for marker in [
-            XELL_SIMULATION_START,
-            XELL_SIMULATION_END,
-            XELL_RENDERSUBMIT_START,
-        ] {
-            (api.xell_marker)(r.xell, id, marker);
-        }
-    }
-    let now = std::time::Instant::now();
-    let elapsed_ms = r
-        .last_frame
-        .replace(now)
-        .map_or(0.0, |prev| now.duration_since(prev).as_secs_f32() * 1000.0);
     let mult = desired_multiplier();
     if mult < 2 {
         let _ = crate::dlssfg::take_for_xefg();
@@ -572,7 +645,9 @@ pub(crate) fn tag(
         jitter: input.jitter,
         motion_scale: input.vectors_scale,
         reset_history: u32::from(input.reset || !r.enabled),
-        frame_render_time: elapsed_ms,
+        // Tag-to-tag time already includes the proxy's pacing of the prior
+        // frame. Zero tells the SDK that an independent render time is unavailable.
+        frame_render_time: 0.0,
     };
     let raw = list.list.as_raw();
     // Intel records copies of RV_ONLY_NOW inputs into this list. Give the
@@ -638,11 +713,53 @@ static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static LAST_RESULT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static LAST_ENABLED: AtomicU32 = AtomicU32::new(0);
 
+#[derive(Default)]
+struct PresentTiming {
+    last_start: Option<Instant>,
+    start_intervals: Vec<Duration>,
+    call_durations: Vec<Duration>,
+}
+
+impl PresentTiming {
+    fn record(&mut self, start: Instant, call: Duration, interpolated: bool) {
+        if !interpolated {
+            self.last_start = None;
+            return;
+        }
+        if let Some(last) = self.last_start.replace(start) {
+            self.start_intervals.push(start.duration_since(last));
+            self.call_durations.push(call);
+        }
+    }
+
+    fn report(&mut self) {
+        let samples = self.start_intervals.len();
+        if samples == 0 {
+            return;
+        }
+        let [start_min, start_median, start_p95, start_max] = stats_ms(&mut self.start_intervals);
+        let [call_min, call_median, call_p95, call_max] = stats_ms(&mut self.call_durations);
+        tracing::info!(
+            samples,
+            "XeSS frame generation: between proxy calls {start_min:.1}/{start_median:.1}/{start_p95:.1}/{start_max:.1} ms; \
+             inside Present {call_min:.1}/{call_median:.1}/{call_p95:.1}/{call_max:.1} ms (min, median, p95, max)"
+        );
+        self.start_intervals.clear();
+        self.call_durations.clear();
+    }
+}
+
+fn stats_ms(values: &mut [Duration]) -> [f64; 4] {
+    values.sort_unstable();
+    let last = values.len() - 1;
+    [0, last.div_ceil(2), (last * 95 + 50) / 100, last].map(|i| values[i].as_secs_f64() * 1000.0)
+}
+
 /// Every 5 s while XeSS FG runs: what it was given and what it answered, so a "waiting" overlay says why.
-fn report() {
-    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+fn report(timing: &mut PresentTiming) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let now = std::time::Instant::now();
+    let now = Instant::now();
     match *last {
         Some(at) if now.duration_since(at) < std::time::Duration::from_secs(5) => return,
         None => {
@@ -651,6 +768,7 @@ fn report() {
         }
         _ => *last = Some(now),
     }
+    drop(last);
     let [tagged, no_inputs, presents, with_generated] =
         COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
     tracing::info!(
@@ -662,6 +780,7 @@ fn report() {
         reported_enabled = LAST_ENABLED.load(Relaxed),
         "XeSS frame generation: status over the last 5 s"
     );
+    timing.report();
 }
 
 fn set_enabled(api: &Api, r: &mut Running, on: bool) {
@@ -695,7 +814,7 @@ pub(crate) fn before_present(r: &Running) {
 }
 
 /// Right after the present call: what the present showed.
-pub(crate) fn after_present(r: &mut Running, succeeded: bool) {
+pub(crate) fn after_present(r: &mut Running, succeeded: bool, start: Instant, duration: Duration) {
     let api = r.api;
     let mut status = PresentStatus::default();
     // SAFETY: live contexts and room for the answer.
@@ -705,14 +824,14 @@ pub(crate) fn after_present(r: &mut Running, succeeded: bool) {
             (api.last_status)(r.fg, &mut status);
         }
     }
-    r.id = r.id.wrapping_add(1);
     COUNTS[PRESENTS].fetch_add(1, Relaxed);
     if status.frames_presented > 1 {
         COUNTS[WITH_GENERATED].fetch_add(1, Relaxed);
     }
     LAST_RESULT.store(status.frame_gen_result, Relaxed);
     LAST_ENABLED.store(status.is_frame_gen_enabled, Relaxed);
-    report();
+    r.present_timing.record(start, duration, status.frames_presented > 1);
+    report(&mut r.present_timing);
     if r.enabled && status.frame_gen_result < 0 {
         tracing::warn!(
             result = status.frame_gen_result,

@@ -5,6 +5,19 @@
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
+### Frame pacing
+
+- Start XeLL pacing before the game's simulation and carry its frame ID through
+  submission and presentation.
+- Let XeSS use its own timing data instead of feeding the previous proxy-paced
+  frame interval back as render time. Log intervals between proxy calls and
+  time inside `Present` to diagnose pacing independently of the overlay.
+- Keep AMD Anti-Lag 2 on by default with XeSS frame generation. In a porch
+  benchmark on the RX 7800 XT, enabling it lowered the 99th-percentile
+  display interval from 19.6 ms to 18.2 ms.
+- Pause Anti-Lag 2 automatically during FSR, DLSS, and MVFG frame generation.
+  Select On in F10 to override the pause, or Default to restore automatic behavior.
+
 ### Windows build launcher
 
 - Double-click `build-larp.cmd` to choose whether to assemble a fresh Larp runtime
@@ -30,8 +43,7 @@ the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
   within a range of 2 to 32 workers. Explicit `preload_threads` settings still apply.
 - Default vignette and motion blur to Off. Depth of field defaults to Off.
 - Default to borderless fullscreen at 2560×1440, with FSR Balanced, 0.5 upscaler
-  sharpening, and 2× XeSS frame generation. Anti-Lag 2 defaults to On and pauses
-  while frame generation is active, including with XeSS.
+  sharpening, and 2× XeSS frame generation.
 
 ### 2026-12-11 Ultimate Edition setting
 

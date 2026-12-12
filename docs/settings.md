@@ -39,7 +39,7 @@ name in F10 and its key in the file.
 | Graphics → Upscaler sharpening | `[graphics] upscaler_sharpening` | 0.5 |
 | Graphics → Frame generation | `[graphics] frame_generation` | 2× |
 | Graphics → Frame generator | `[graphics] frame_generator` | XeSS |
-| Graphics → AMD Anti-Lag 2 | `[graphics] antilag2` | On. Pauses while frame generation is active. |
+| Graphics → AMD Anti-Lag 2 | `[graphics] antilag2` | Automatic. Enabled with XeSS and with frame generation off. Pauses during FSR, DLSS, and MVFG frame generation. Select On in F10 to override the pause. |
 | Graphics → Vignette | `[graphics] vignette` | Off on game build 1.0.2.1 |
 | Graphics → Motion blur | `[graphics] motion_blur` | Off |
 | Gameplay → Depth of field | `[gameplay] depth_of_field` | Off after restart |

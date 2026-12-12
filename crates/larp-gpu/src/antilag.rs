@@ -1,4 +1,4 @@
-//! AMD Radeon Anti-Lag 2 is on by default in F10. It asks the AMD driver
+//! AMD Radeon Anti-Lag 2 defaults to automatic in F10. It asks the AMD driver
 //! (`amdxc64.dll`, `AmdExtD3DCreateInterface`) to pace each frame's game tick
 //! right before the title reads input.
 //!
@@ -19,9 +19,8 @@
 //!   The request reaches the driver at the next game tick. Turning it
 //!   off gives the driver `MODE_OFF` at that tick,
 //!   once, and then nothing more (the interface stays, unused).
-//! - Automatically off while frame generation runs (Anti-Lag 2 and
-//!   generated frames both pace the queue): the driver is told off once as
-//!   soon as frame generation starts, and on again once it stops.
+//! - In automatic mode, Anti-Lag 2 pauses while Larp paces generated frames
+//!   itself and resumes when that pacing stops. Explicit On keeps it enabled.
 //! - A silent no-op, logged once, when the AMD driver extension is
 //!   unavailable: a card of another make (`amdxc64.dll` not loaded) or a
 //!   driver that does not export `AmdExtD3DCreateInterface`/refuses the
@@ -33,7 +32,7 @@
 #![cfg(windows)]
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use windows::core::{GUID, HRESULT, Interface};
@@ -104,37 +103,42 @@ impl Drop for Api {
     }
 }
 
-/// What the layer's settings ask for, through `larp_hle::settings`.
-static WANTED: AtomicBool = AtomicBool::new(false);
+/// What F10 asks of the driver, applied on the next game tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Mode {
+    Off,
+    Auto,
+    On,
+}
+
+static WANTED: AtomicU8 = AtomicU8::new(Mode::Off as u8);
 /// The mode last given to the driver ([`MODE_ON`] or [`MODE_OFF`]),
 /// [`NONE`] before the first tick that gave one.
 static GIVEN: AtomicU32 = AtomicU32::new(NONE);
-/// The ask the driver was last given [`GIVEN`] for: whether the layer was
-/// asked for Anti-Lag 2 at that call, which tells a change of the option
-/// from one of frame generation in the log.
-static ASKED: AtomicBool = AtomicBool::new(false);
+/// The F10 mode at the last driver update, to log what prompted a change.
+static ASKED: AtomicU8 = AtomicU8::new(Mode::Off as u8);
 const NONE: u32 = u32::MAX;
 /// Serializes the driver's calls (the SDK's are not to overlap).
 static GIVING: Mutex<()> = Mutex::new(());
 
-/// Asks for Anti-Lag 2 (`on`) or for it off, from any thread at any time:
-/// the settings do this at start and the menu while the title runs. The
-/// driver hears it at the next game tick; while off, nothing is loaded.
-pub fn set(on: bool) {
-    WANTED.store(on, Relaxed);
+/// Sets the preference from startup settings or F10 while the title runs.
+pub fn set(mode: Mode) {
+    WANTED.store(mode as u8, Relaxed);
 }
 
 /// For the settings menu: how Anti-Lag 2 stands now. Empty while it runs;
 /// otherwise why it cannot, or where the last change went.
 pub fn status() -> String {
-    if !wanted() {
+    let mode = wanted();
+    if mode == Mode::Off {
         return String::new();
     }
     // The driver's absence first: frame generation stopping would not help.
     if let Some(Err(why)) = API.get() {
         return larp_core::i18n::format("status.not_there", &[why]);
     }
-    if fg_enabled() {
+    if !should_run(mode, fg_enabled()) {
         return larp_core::i18n::text("status.antilag2_frame_generation").to_owned();
     }
     match API.get() {
@@ -143,27 +147,35 @@ pub fn status() -> String {
     }
 }
 
-pub(crate) fn should_run(wanted: bool, fg_enabled: bool) -> bool {
-    wanted && !fg_enabled
+fn should_run(mode: Mode, fg_enabled: bool) -> bool {
+    match mode {
+        Mode::Off => false,
+        Mode::Auto => !fg_enabled,
+        Mode::On => true,
+    }
 }
 
 pub(crate) fn overlay_status() -> &'static str {
     match (wanted(), API.get()) {
-        (false, _) => "Off",
-        (true, Some(Err(_))) => "Unavailable",
-        (true, _) if fg_enabled() => "Paused for frame generation",
-        (true, Some(Ok(_))) if GIVEN.load(Relaxed) == MODE_ON => "On",
+        (Mode::Off, _) => "Off",
+        (_, Some(Err(_))) => "Unavailable",
+        (mode, _) if !should_run(mode, fg_enabled()) => "Paused for frame generation",
+        (_, Some(Ok(_))) if GIVEN.load(Relaxed) == MODE_ON => "On",
         _ => "Waiting",
     }
 }
 
-fn wanted() -> bool {
-    WANTED.load(Relaxed)
+fn wanted() -> Mode {
+    match WANTED.load(Relaxed) {
+        mode if mode == Mode::Auto as u8 => Mode::Auto,
+        mode if mode == Mode::On as u8 => Mode::On,
+        _ => Mode::Off,
+    }
 }
 
-/// Whether frame generation is pacing the queue.
+/// Whether Larp is pacing generated frames.
 fn fg_enabled() -> bool {
-    crate::dlssfg::generated_each() != 0 || crate::xefg::shown_per_frame() > 1
+    crate::dlssfg::generated_each() != 0
 }
 
 /// The driver's interface, or why there is none; looked for at the first
@@ -221,8 +233,7 @@ fn create(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Result
 }
 
 /// One game tick's start, on the title's update thread, before the tick
-/// reads the pad: on while no frame is generated, told off once when
-/// generation starts. The mode is given at every tick, as the SDK asks.
+/// reads the pad. While Anti-Lag 2 runs, the mode is given at every tick.
 ///
 /// Outside the game there is no tick, so the driver is not called there;
 /// the last mode it was given stands. Turning the option off (the menu) is
@@ -232,7 +243,7 @@ pub fn tick_start() {
     // Off, and the driver is not on (never told, or already told off):
     // nothing to load or take back. This is all a tick costs without the
     // option, before and after it was ever on.
-    if !wanted && GIVEN.load(Relaxed) != MODE_ON {
+    if wanted == Mode::Off && GIVEN.load(Relaxed) != MODE_ON {
         return;
     }
     let run = should_run(wanted, fg_enabled());
@@ -257,32 +268,32 @@ pub fn tick_start() {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| tracing::warn!(?hr, run, "Anti-Lag 2: the driver refused a tick's update (said once)"));
     } else if given != NONE && run != (given == MODE_ON) {
-        if wanted != ASKED.load(Relaxed) {
+        if wanted as u8 != ASKED.load(Relaxed) {
             tracing::info!("Anti-Lag 2 {}", if run { "on" } else { "off" });
         } else {
             tracing::info!("Anti-Lag 2: frame generation {}", if run { "stopped, on again" } else { "started, off" });
         }
     }
-    ASKED.store(wanted, Relaxed);
+    ASKED.store(wanted as u8, Relaxed);
     GIVEN.store(mode, Relaxed);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{set, should_run, wanted};
+    use super::{Mode, set, should_run, wanted};
 
     #[test]
-    fn antilag2_starts_off_is_asked_and_yields_to_framegen() {
-        // Off until the settings ask; asking loads nothing.
-        assert!(!wanted());
-        set(true);
-        assert!(wanted());
-        set(false);
-        assert!(!wanted());
-
-        assert!(!should_run(false, false));
-        assert!(!should_run(false, true));
-        assert!(should_run(true, false));
-        assert!(!should_run(true, true));
+    fn antilag2_pauses_generated_frames_in_auto_and_honors_manual_on() {
+        assert_eq!(wanted(), Mode::Off);
+        for (mode, without_fg, with_fg) in [
+            (Mode::Auto, true, false),
+            (Mode::On, true, true),
+            (Mode::Off, false, false),
+        ] {
+            set(mode);
+            assert_eq!(wanted(), mode);
+            assert_eq!(should_run(wanted(), false), without_fg);
+            assert_eq!(should_run(wanted(), true), with_fg);
+        }
     }
 }

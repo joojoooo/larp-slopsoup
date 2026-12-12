@@ -87,7 +87,7 @@ impl Opt {
         let label = match self.def.key {
             "frame_rate" => return Some(f64::from(DEFAULT_FRAME_RATE)),
             "vignette" | "motion_blur" | "depth_of_field" => "off",
-            "ultimate_edition" | "antilag2" | "borderless" => "on",
+            "ultimate_edition" | "borderless" => "on",
             "upscaler" => "fsr",
             "upscaler_mode" => "balanced",
             "upscaler_sharpening" => "0.5",
@@ -282,7 +282,14 @@ fn ours(target: Target, value: Option<f64>) {
             Some(2.0) => Mode::Boost,
             _ => Mode::On,
         }),
-        Target::AntiLag2 => larp_gpu::antilag::set(value == Some(1.0)),
+        Target::AntiLag2 => {
+            use larp_gpu::antilag::{self, Mode};
+            antilag::set(match value {
+                None => Mode::Auto,
+                Some(1.0) => Mode::On,
+                Some(_) => Mode::Off,
+            });
+        }
         Target::FrameGeneration => {
             larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
@@ -1035,7 +1042,6 @@ mod tests {
             ("upscaler_sharpening", "0.5", "off"),
             ("frame_generation", "2x", "off"),
             ("frame_generator", "xess", "fsr"),
-            ("antilag2", "on", "off"),
         ] {
             let def = SETTINGS.iter().find(|setting| setting.key == key).unwrap();
             let mut opt = Opt { def, wanted: None, running: None, queued: None, title: None };
@@ -1080,13 +1086,21 @@ mod tests {
     }
 
     #[test]
-    fn antilag2_takes_its_two_values_by_text_or_number() {
+    fn antilag2_preserves_default_and_explicit_values() {
         let s = SETTINGS.iter().find(|s| s.key == "antilag2").expect("the anti-lag option");
+        let mut opt = Opt { def: s, wanted: None, running: None, queued: None, title: None };
+        assert_eq!(parse(s, "default"), Some(None));
+        assert_eq!(opt.written(), None);
+        assert_eq!(opt.text(None), "default (auto)");
         assert_eq!(parse(s, "off"), Some(Some(Picked::Choice(0))));
         assert_eq!(parse(s, "on"), Some(Some(Picked::Choice(1))));
         assert_eq!(parse(s, "0"), Some(Some(Picked::Choice(0))));
         assert_eq!(parse(s, "1"), Some(Some(Picked::Choice(1))));
         assert_eq!(parse(s, "boost"), None);
+        opt.running = parse(s, "on").unwrap();
+        assert_eq!(opt.written(), Some(1.0));
+        opt.running = parse(s, "off").unwrap();
+        assert_eq!(opt.written(), Some(0.0));
     }
 
     #[test]

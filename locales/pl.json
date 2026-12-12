@@ -85,7 +85,7 @@
         "pool.upload": "wysyłanie",
         "setting.alpha_transmission.about": "Jakość światła przechodzącego przez cienkie powierzchnie (liście, tkanina).",
         "setting.alpha_transmission.label": "Światło przez cienkie",
-        "setting.antilag2.about": "Opóźnia logikę klatki dla mniejszego opóźnienia wejścia. Wyłączone podczas generowania klatek (AMD).",
+        "setting.antilag2.about": "Opóźnia logikę klatki dla mniejszego opóźnienia wejścia (AMD). Ustawienie domyślne wstrzymuje Anti-Lag 2 podczas generowania klatek przez FSR, DLSS i MVFG. Wybierz Wł., aby pozostawić je aktywne.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.async_compute_enabled.about": "Pozwala grze używać kolejki obliczeń asynchronicznych.",
         "setting.async_compute_enabled.label": "Obliczenia asynch.",

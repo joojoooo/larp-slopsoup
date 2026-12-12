@@ -14399,6 +14399,7 @@ impl Host {
         shown: &crate::resource::HostTexture,
         over: &[std::sync::Arc<crate::resource::HostTexture>],
         frame: u64,
+        latency_frame: u64,
     ) -> Option<bool> {
         let _zone = larp_tracy::zone!("present: copy and Present");
         let texture = &shown.texture;
@@ -14542,6 +14543,9 @@ impl Host {
         {
             p.meter.frame(p.hwnd);
             return Some(false);
+        }
+        if let Some(xefg) = &mut p.xefg {
+            crate::xefg::begin_frame(xefg, latency_frame);
         }
         let xefg_active = p.xefg.is_some();
         let captured_hudless = if xefg_active {
@@ -14704,13 +14708,15 @@ impl Host {
                     tracing::warn!(error = %e, "swap chain: the present queue's copy did not run");
                     return None;
                 }
-                if let Some(xefg) = &p.xefg {
+                let xefg_start = p.xefg.as_ref().map(|xefg| {
                     crate::xefg::before_present(xefg);
-                }
+                    std::time::Instant::now()
+                });
                 let result = p.swap_chain.Present(0, present_flags());
+                let xefg_timing = xefg_start.map(|start| (start, start.elapsed()));
                 presented(result);
-                if let Some(xefg) = &mut p.xefg {
-                    crate::xefg::after_present(xefg, result.is_ok());
+                if let (Some(xefg), Some((start, duration))) = (&mut p.xefg, xefg_timing) {
+                    crate::xefg::after_present(xefg, result.is_ok(), start, duration);
                 }
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());

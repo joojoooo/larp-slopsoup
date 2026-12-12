@@ -8,7 +8,7 @@
 //! say where a frame's simulation, its submission and its present begin and
 //! end, each with the frame's number. The title has neither (a console has
 //! no such driver), so the layer gives both from what it knows of the
-//! title's frame:
+//! title's frame. XeLL uses the same frame numbers and thread handoff:
 //!
 //! - The sleep and the simulation's markers stand around the title's
 //!   in-game tick (`larp_game::hooks::Hooks::ingame_tick`), on its update
@@ -272,8 +272,12 @@ fn load() -> Result<Api, String> {
 /// The counter the frames' numbers come from (the first is 1).
 static LAST: AtomicU64 = AtomicU64::new(0);
 
-fn number() -> u64 {
+pub(crate) fn number() -> u64 {
     LAST.fetch_add(1, Relaxed) + 1
+}
+
+pub(crate) fn last_number() -> u64 {
+    LAST.load(Relaxed)
 }
 
 /// The frame of the tick being run (only the update thread ticks), and the
@@ -330,8 +334,11 @@ fn mark(api: &Api, frame: u64, kind: Kind) {
 /// The title's update thread is about to run a game tick: the driver's
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
-    let Some(api) = api() else { return };
-    {
+    let api = api();
+    if api.is_none() && !crate::xefg::on() {
+        return;
+    }
+    if let Some(api) = api {
         let _zone = larp_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
         // SAFETY: the host device.
@@ -344,17 +351,21 @@ pub fn tick_begin() {
         LONGEST_US.fetch_max(slept, Relaxed);
     }
     let frame = number();
+    crate::xefg::simulation_start(frame);
     TICK.store(frame, Relaxed);
-    mark(api, frame, Kind::SimulationStart);
+    if let Some(api) = api {
+        mark(api, frame, Kind::SimulationStart);
+    }
 }
 
 /// The game tick [`tick_begin`] opened has returned.
 pub fn tick_end() {
     let frame = TICK.swap(0, Relaxed);
-    if frame != 0
-        && let Some(api) = api()
-    {
-        mark(api, frame, Kind::SimulationEnd);
+    if frame != 0 {
+        crate::xefg::simulation_end(frame);
+        if let Some(api) = api() {
+            mark(api, frame, Kind::SimulationEnd);
+        }
     }
 }
 
@@ -378,7 +389,7 @@ pub fn frame_posted(token: u64) {
         NOT_BEGUN.fetch_add(u64::from(built != 0), Relaxed);
         return;
     }
-    if !ACTIVE.load(Relaxed) {
+    if !ACTIVE.load(Relaxed) && !crate::xefg::on() {
         return;
     }
     let frame = if built != 0 { (built, true) } else { (number(), false) };
@@ -393,24 +404,35 @@ pub fn frame_posted(token: u64) {
 /// The title's submit thread begins a frame at the origin event: the oldest
 /// posted one, or with none posted one of its own.
 pub(crate) fn submit_begin() {
-    let Some(api) = api() else { return };
-    let frame = {
+    let api = api();
+    if api.is_none() && !crate::xefg::on() {
+        return;
+    }
+    let (frame, ticked) = {
         let mut submitting = submitting();
         let frame = submitting.posted.pop_front().unwrap_or_else(|| (number(), false));
         submitting.current = Some(frame);
-        frame.0
+        frame
     };
-    mark(api, frame, Kind::SubmitStart);
+    crate::xefg::submit_begin(frame, ticked);
+    if let Some(api) = api {
+        mark(api, frame, Kind::SubmitStart);
+    }
 }
 
 /// The title presents: the frame its submission ends and its present
 /// begins with, for [`present_end`]; 0 without the mode.
 pub(crate) fn present_begin() -> u64 {
-    let Some(api) = api() else { return 0 };
+    let api = api();
+    if api.is_none() && !crate::xefg::on() {
+        return 0;
+    }
     let (frame, ticked) = submitting().current.take().unwrap_or_else(|| (number(), false));
-    if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
-    mark(api, frame, Kind::SubmitEnd);
-    mark(api, frame, Kind::PresentStart);
+    if let Some(api) = api {
+        if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
+        mark(api, frame, Kind::SubmitEnd);
+        mark(api, frame, Kind::PresentStart);
+    }
     frame
 }
 
