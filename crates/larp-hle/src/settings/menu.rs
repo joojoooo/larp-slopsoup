@@ -1,9 +1,9 @@
 //! The settings menu over the game: toggled with F10, driven by a pad's
 //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
 //! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
-//! gives the buttons held at each of its polls). While it is open, and
-//! until everything is let go after it closes, the title is given no pad
-//! or keyboard input. Drawn by `larp_gpu::overlay`.
+//! gives the buttons held at each of its polls). The menu captures input while
+//! open. On close, only buttons and keys still held are masked until release.
+//! Drawn by `larp_gpu::overlay`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -33,17 +33,26 @@ pub const FIRST_PERSON: u32 = 0x200;
 
 const SWALLOW_MAX: Duration = Duration::from_secs(2);
 
+pub(crate) enum InputFilter {
+    None,
+    All,
+    Held { buttons: [u32; PADS], keys: [u64; 4] },
+}
+
+use crate::modules::gameinput::PADS;
+
 #[derive(Clone, Copy)]
 struct ClosingInput {
-    actions: u32,
-    buttons: u32,
+    buttons: [u32; PADS],
     keys: [u64; 4],
 }
 
 impl ClosingInput {
-    fn overlaps(self, current: Self) -> bool {
-        self.actions & current.actions != 0 || self.buttons & current.buttons != 0
-            || self.keys.into_iter().zip(current.keys).any(|(then, now)| then & now != 0)
+    fn retain(self, current: Self) -> Option<Self> {
+        let buttons = std::array::from_fn(|i| self.buttons[i] & current.buttons[i]);
+        let keys = std::array::from_fn(|i| self.keys[i] & current.keys[i]);
+        (buttons.iter().any(|&v| v != 0) || keys.iter().any(|&v| v != 0))
+            .then_some(Self { buttons, keys })
     }
 }
 
@@ -147,21 +156,20 @@ fn confirm_key(previous: [u64; 4], current: [u64; 4]) -> bool {
 }
 
 /// The menu's share of a poll of the input: `held`, the actions held now,
-/// and whether anything at all is pressed. True if the title is to get no
-/// input from this poll.
-pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
+/// and the raw buttons and keys from this poll.
+pub(crate) fn input(held: u32, buttons: [u32; PADS], keys: [u64; 4]) -> InputFilter {
     if !super::menu_open()
         && !SWALLOW.load(Ordering::Acquire)
         && (held & (TOGGLE | FIRST_PERSON)) == 0
         && !TRIGGER_HELD.load(Ordering::Acquire)
     {
-        return false;
+        return InputFilter::None;
     }
-    let current = ClosingInput { actions: held, buttons, keys };
+    let current = ClosingInput { buttons, keys };
     let now = Instant::now();
     let mut guard = state();
     let Some(s) = guard.as_mut() else {
-        return false;
+        return InputFilter::None;
     };
     let pressed = held & !s.menu.held;
     s.menu.held = held;
@@ -186,15 +194,19 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
             SWALLOW.store(false, Ordering::Release);
             show(s);
         }
-        return true;
+        return InputFilter::All;
     }
     if !s.menu.open {
-        if s.menu.swallow.is_some_and(|(closing, until)| now < until && closing.overlaps(current)) {
-            return true;
+        if let Some((closing, until)) = s.menu.swallow
+            && now < until
+            && let Some(closing) = closing.retain(current)
+        {
+            s.menu.swallow = Some((closing, until));
+            return InputFilter::Held { buttons: closing.buttons, keys: closing.keys };
         }
         s.menu.swallow = None;
         SWALLOW.store(false, Ordering::Release);
-        return false;
+        return InputFilter::None;
     }
     let mut act = pressed;
     if confirm_key(previous_keys, keys) {
@@ -219,7 +231,7 @@ pub fn input(held: u32, buttons: u32, keys: [u64; 4]) -> bool {
     if s.menu.open && (act != 0 || typed) {
         show(s);
     }
-    true
+    InputFilter::All
 }
 
 fn close(s: &mut State, current: ClosingInput, now: Instant) {
@@ -792,7 +804,7 @@ mod tests {
             live: false,
             applied: false,
         };
-        let current = ClosingInput { actions: CONFIRM, buttons: 0, keys: [0; 4] };
+        let current = ClosingInput { buttons: [0; PADS], keys: [0; 4] };
         act_on(&mut s, CONFIRM, current, Instant::now());
         assert!(s.menu.edit.is_none());
         assert_eq!(s.opts[0].running, on);
@@ -833,7 +845,7 @@ mod tests {
         std::fs::write(s.file.path(), &existing).unwrap();
         let now = Instant::now();
         for action in [CONFIRM, DOWN, DOWN, CONFIRM] {
-            let current = ClosingInput { actions: action, buttons: 0, keys: [0; 4] };
+            let current = ClosingInput { buttons: [0; PADS], keys: [0; 4] };
             act_on(&mut s, action, current, now);
         }
         let written = std::fs::read_to_string(s.file.path());
@@ -858,7 +870,7 @@ mod tests {
             applied: false,
         };
         let setting = startup::SETTINGS.iter().position(|opt| opt.key == "preload_threads").unwrap();
-        let current = ClosingInput { actions: CONFIRM, buttons: 0, keys: [0; 4] };
+        let current = ClosingInput { buttons: [0; PADS], keys: [0; 4] };
         let now = Instant::now();
         s.menu.cursor[s.menu.page] = startup::SETTINGS[setting].group;
         act_on(&mut s, CONFIRM, current, now);
@@ -896,7 +908,7 @@ mod tests {
             .iter()
             .position(|item| matches!(item, Item::ResetSettings))
             .unwrap();
-        let current = ClosingInput { actions: CONFIRM, buttons: 0, keys: [0; 4] };
+        let current = ClosingInput { buttons: [0; PADS], keys: [0; 4] };
         let now = Instant::now();
         act_on(&mut s, CONFIRM, current, now);
         assert!(s.menu.confirm_reset);

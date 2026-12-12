@@ -807,7 +807,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         }
     }
     let waited = started.elapsed();
-    if waited >= Duration::from_millis(100) && !holding_input() {
+    if waited >= Duration::from_millis(100) && !HOLD.load(Ordering::Relaxed) {
         static SAID: AtomicU64 = AtomicU64::new(0);
         let nth = SAID.fetch_add(1, Ordering::Relaxed) + 1;
         if nth <= 16 || nth.is_power_of_two() {
@@ -1174,8 +1174,8 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
         && !p.computes()
         && in_world_load(
             PHASES_HOOKED.load(Ordering::Relaxed),
-            HOLD.load(Ordering::Relaxed),
-            PHASES_DONE.load(Ordering::Relaxed),
+            holding_input(),
+            PHASES_DONE.load(Ordering::Acquire),
             HOLD_ENDED_MS.load(Ordering::Relaxed),
             crate::host::now_ms(),
         )
@@ -1250,7 +1250,7 @@ fn note_hold_ended() {
 
 /// Called when the detour of the title's render-phase build is placed.
 pub(crate) fn render_phases_hooked() {
-    PHASES_HOOKED.store(true, Ordering::Relaxed);
+    PHASES_HOOKED.store(true, Ordering::Release);
 }
 
 /// Whether a creation now falls in the world's load: the render-phase
@@ -1315,7 +1315,13 @@ fn listed() {
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
         );
-        LISTED_QUEUED.store(true, Ordering::Relaxed);
+        LISTED_QUEUED.store(true, Ordering::Release);
+        // Continue warming on workers. Entering the world still waits at the
+        // title's render-phase barrier after the known pipelines are queued.
+        if PHASES_HOOKED.load(Ordering::Acquire) {
+            note_hold_ended();
+            MENU_INPUT_READY.store(true, Ordering::Release);
+        }
     });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
@@ -1339,8 +1345,14 @@ static HOLD: AtomicBool = AtomicBool::new(false);
 /// more coming before a button is pressed. Held once: the pipelines the title creates
 /// later (the second batch of a first run, with no list; tens in play)
 /// are made beside the title.
+static MENU_INPUT_READY: AtomicBool = AtomicBool::new(false);
+
 pub fn holding_input() -> bool {
-    HOLD.load(Ordering::Relaxed)
+    HOLD.load(Ordering::Relaxed) && !MENU_INPUT_READY.load(Ordering::Acquire)
+}
+
+pub(crate) fn render_phases_ready() -> bool {
+    !PHASES_HOOKED.load(Ordering::Acquire) || PHASES_DONE.load(Ordering::Acquire)
 }
 
 const HOLD_EMPTY: Duration = Duration::from_secs(3);
@@ -1374,7 +1386,7 @@ pub fn wait_until_all_made() {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
-    PHASES_DONE.store(true, Ordering::Relaxed);
+    PHASES_DONE.store(true, Ordering::Release);
     tracing::info!(
         queued_at_its_start = waiting,
         ms = began.elapsed().as_millis() as u64,

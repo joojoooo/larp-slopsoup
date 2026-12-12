@@ -1009,6 +1009,10 @@ pub fn wait_until_all_made() {
 
 /// The detour that calls [`wait_until_all_made`] is placed
 /// (`make::render_phases_hooked`).
+pub(crate) fn render_phases_ready() -> bool {
+    make::render_phases_ready()
+}
+
 pub fn render_phases_hooked() {
     make::render_phases_hooked();
 }

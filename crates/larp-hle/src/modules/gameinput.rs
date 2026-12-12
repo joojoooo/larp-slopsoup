@@ -72,7 +72,7 @@ const LEFT_STICK: u32 = 0x1000;
 const RIGHT_STICK: u32 = 0x2000;
 
 /// Devices: host pad slots, the keyboard's stand-in pad, the keyboard.
-const PADS: usize = 4;
+pub(crate) const PADS: usize = 4;
 const FALLBACK: usize = PADS;
 const KEYBOARD: usize = PADS + 1;
 const DEVICES: usize = PADS + 2;
@@ -354,16 +354,27 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
             }
         }
     }
-    let buttons = pads.iter().flatten().fold(0, |all, pad| all | pad.buttons);
+    let buttons = pads.map(|p| p.map_or(0, |pad| pad.buttons));
     let mut key_bits = [0; 4];
     for key in &keys {
         let vk = usize::from(key.virtual_key);
         key_bits[vk / 64] |= 1u64 << (vk % 64);
     }
-    if menu::input(held, buttons, key_bits) {
-        (pads.map(|p| p.map(|_| PadState::default())), Vec::new())
-    } else {
-        (pads, keys)
+    match menu::input(held, buttons, key_bits) {
+        menu::InputFilter::All => (pads.map(|p| p.map(|_| PadState::default())), Vec::new()),
+        menu::InputFilter::None => (pads, keys),
+        menu::InputFilter::Held { buttons, keys: blocked_keys } => {
+            let pads = std::array::from_fn(|i| pads[i].map(|mut pad| {
+                pad.buttons &= !buttons[i];
+                pad
+            }));
+            let mut keys = keys;
+            keys.retain(|key| {
+                let vk = usize::from(key.virtual_key);
+                blocked_keys[vk / 64] & (1u64 << (vk % 64)) == 0
+            });
+            (pads, keys)
+        }
     }
 }
 
