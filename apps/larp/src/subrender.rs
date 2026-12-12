@@ -622,6 +622,10 @@ fn tag_stub(s: &Subrender) -> Vec<u8> {
 /// The recording threads to run, if more than the build's: what
 /// `subrender_workers` asks for, else `most`.
 fn asked(most: usize) -> Option<usize> {
+    if larp_gpu::async_compute() {
+        tracing::info!("recording threads: retaining the title's worker count for async compute");
+        return None;
+    }
     let Ok(text) = larp_core::startup::read("subrender_workers") else {
         return (most > BUILT).then_some(most);
     };

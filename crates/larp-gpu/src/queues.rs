@@ -64,7 +64,9 @@
 //! Settles and the title's fence waits order the queues on the CPU: what
 //! they wait for has run.
 
-use windows::Win32::Graphics::Direct3D12::{D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_DIRECT};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_COMMAND_LIST_TYPE, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_DIRECT,
+};
 
 /// The host queue of the title's graphics queue, of the layer's own sends,
 /// presents and synchronous submissions.
@@ -72,14 +74,54 @@ pub(crate) const GRAPHICS: usize = 0;
 /// The host queue of the title's compute queues.
 pub(crate) const COMPUTE: usize = 1;
 
-/// The type of host queue [`COMPUTE`]. A second direct queue takes the
-/// host lists as they are made (all direct) and every resource state the
-/// layer moves textures to. A compute queue (`D3D12_COMMAND_LIST_TYPE_COMPUTE`)
-/// would need the compute queues' host lists and their preludes made of
-/// that type, and no move to or from a state of the graphics stages
-/// (targets, depth, pixel-shader reads) on them. The waits between the
-/// queues are fence waits, which a compute queue takes as they are.
-pub(crate) const COMPUTE_TYPE: D3D12_COMMAND_LIST_TYPE = D3D12_COMMAND_LIST_TYPE_DIRECT;
+fn compute_requested(value: Option<&str>) -> bool {
+    value.is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+#[cfg(test)]
+#[test]
+fn async_compute_requires_an_explicit_opt_in() {
+    for value in [None, Some(""), Some("default"), Some("0"), Some("Off"), Some("unknown")] {
+        assert!(!compute_requested(value));
+    }
+    for value in ["1", "on", " TRUE ", "yes"] {
+        assert!(compute_requested(Some(value)));
+    }
+}
+
+/// Opt-in D3D12 compute queue for the title's asynchronous submission path.
+pub fn async_compute() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        if !compute_requested(larp_core::startup::value("async_compute")) {
+            return false;
+        }
+        if one() || !crate::host::late() {
+            tracing::warn!("host queues: async_compute requires separate queues and asynchronous submission");
+            return false;
+        }
+        tracing::info!("host queues: true async compute queue enabled (async_compute=on)");
+        true
+    })
+}
+
+/// The D3D12 command queue type for host queue [`COMPUTE`].
+pub(crate) fn compute_type() -> D3D12_COMMAND_LIST_TYPE {
+    if async_compute() {
+        D3D12_COMMAND_LIST_TYPE_COMPUTE
+    } else {
+        D3D12_COMMAND_LIST_TYPE_DIRECT
+    }
+}
+
+/// The `crate::allocators` kind for a list submitted to `compute_queue`.
+pub(crate) fn allocator_kind(compute_queue: bool) -> usize {
+    if compute_queue {
+        crate::allocators::COMPUTE
+    } else {
+        crate::allocators::DIRECT
+    }
+}
 
 /// The title's queue kind (`D3D12_COMMAND_LIST_TYPE`: 2 compute) as the
 /// host queue its submissions run on.

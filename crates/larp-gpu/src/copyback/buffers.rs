@@ -469,6 +469,10 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
         return Vec::new();
     }
     let mut work: Vec<(Arc<Kept>, Arc<HostTexture>)> = Vec::new();
+    // Newly registered textures (`kepts.first`) may be in graphics-only layouts
+    // (e.g. RENDER_TARGET / DEPTH_STENCIL_WRITE); only drain them on GRAPHICS
+    // submissions so a COMPUTE list never emits illegal graphics layout barriers.
+    let on_graphics = runs.first().is_none_or(|run| !run.compute);
     let any_first = {
         let kepts = kept();
         if kepts.by_resource.is_empty() {
@@ -483,7 +487,7 @@ pub(super) fn written(runs: &[&HostList]) -> Vec<(Arc<Kept>, Arc<HostTexture>)> 
                 }
             }
         }
-        !kepts.first.is_empty()
+        on_graphics && !kepts.first.is_empty()
     };
     if any_first {
         let mut first = std::mem::take(&mut kept_mut().first);

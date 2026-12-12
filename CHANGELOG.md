@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### KittyGasm performance ports
+
+- Reuse sequential inline ray queries in the translator and 49 replacement
+  shaders. This reduces the number of traversal stacks used by the shaders.
+  [KittyGasm ray queries](https://github.com/hawttawtyprincess/CNF-KittyGasm/commit/f0ff7ee4f65e62234daec01bb1545683ae19a725)
+- Reduce streaming stalls when aiming, zooming, or viewing the phone. Batch mip
+  copy barriers and descriptor refreshes, keep descriptor logs large enough for
+  a burst, and place small uploaded and mirrored buffers in shared zeroed heaps.
+  [KittyGasm streaming fixes](https://github.com/hawttawtyprincess/CNF-KittyGasm/releases/tag/v2.0.0)
+- Add experimental **D3D12 async compute** under **F10 → Startup → Performance**.
+  Set `async_compute = on` under `[startup]` and restart to enable it. It defaults
+  to off. Enabling it keeps the title's original recording worker count so the
+  game can submit compute and graphics work concurrently. Keep GPU timing
+  diagnostics and **Route compute to graphics** off when testing it.
+  [KittyGasm async compute](https://github.com/hawttawtyprincess/CNF-KittyGasm/releases/tag/v2.1.0-beta.1)
+
 ### 2026-12-12 RDNA 3 performance and compatibility
 
 - Reduce shader work for half-float rounding and normalized buffer reads. AMD

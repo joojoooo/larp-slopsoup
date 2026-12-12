@@ -78,6 +78,7 @@ Performance|dstorage_staging_mb|int,16,512|DirectStorage staging (MiB)|Changes t
 Performance|dstorage_cache_gb|int,0,1048576|DirectStorage cache limit (GiB)|Sets the cap for storing decoded DirectStorage data.
 Performance|present_queue|switch|Dedicated presentation queue|Presents on a separate high-priority D3D12 queue when available.
 Performance|one_queue|switch|Route compute to graphics|Submits title compute work on the graphics queue.
+Performance|async_compute|switch|Experimental D3D12 async compute|Uses a dedicated D3D12 compute queue on restart. Defaults to off and requires separate queues and GPU timing off.
 Performance|opt_copy_batch|switch|Batch GPU uploads|Combines and batches uploads where ordering allows it.
 Performance|copy_enhanced_barrier|switch|Copy queue enhanced barriers|Controls enhanced global barriers on the copy queue. Default disables these barriers on AMD.
 Performance|scoped_copy_barrier|switch|Scoped copy barriers|Narrows buffer-only copy synchronization to the relevant stages.
