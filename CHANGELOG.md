@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+### 2026-12-12 RDNA 3 performance and compatibility
+
+- Reduce shader work for half-float rounding and normalized buffer reads. AMD
+  graphics and compute pipelines place per-stage root constants first. Graphics
+  pipelines deny root access to unused stages. `root_constants_first = off` and
+  `root_deny_unused = off` under `[startup]` restore the previous layout for testing.
+  [Half rounding](https://github.com/larpcity/larp/pull/3825),
+  [Normalized reads](https://github.com/larpcity/larp/pull/5515),
+  [AMD root signatures](https://github.com/larpcity/larp/pull/5401)
+- Restore the breakable vehicle glass pass on RDNA 3, use the whole console wave
+  for car-paint and glass reflection masks, and preserve the order of small ray
+  endpoints. Local-light shadows combine both wave halves when resolving a tile.
+  [vodka-rdna 1.2.3](https://github.com/VGLALALA/vodka-rdna/releases/tag/v1.2.3),
+  [Darner shadow fix](https://git.gtahub.st/TrustNo1/Darner/commit/5ddd643726f62cf79fa94d81407519234b7fd37b)
+- Correct thick 3D mip layout for clouds and apply the game's secondary sampler
+  bias for upscalers. Check packed ray-tracing geometry bounds, discard invalid
+  positions from ray queries, and retain the original build flags during updates.
+  [Darp cloud layout](https://git.gtahub.st/Dankster/Darp/commit/e194fd94b8d62a1def7eda473e9c0bbd58e531f9),
+  [Darp sampler bias](https://git.gtahub.st/Dankster/Darp/commit/acf12ab29ace50028b0e314e2a144f4ff109a5b8),
+  [Sousa RC7](https://github.com/SousaTrashBin/larp/releases/tag/v1.3.0-experimental-rc.7),
+  [larp-amd 4.7](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.7)
+- Keep DirectStorage file handles alive across queued reads and retry temporary
+  Windows resource errors. Bound PE section and export ranges, restrict the
+  game's host DLL fallback to the System32 allowlist, and avoid starting D3D12
+  during an early CPU fence wait.
+  [DirectStorage lifetime](https://github.com/larpcity/larp/pull/5461),
+  [DirectStorage retries](https://github.com/VGLALALA/vodka-rdna/commit/add5f88a3720511ed5a83b4a902c7018bd64947f),
+  [PE bounds](https://github.com/larpcity/larp/pull/4358),
+  [DLL loading](https://github.com/larpcity/larp/pull/2027)
+- Restore input after F10 closes while masking buttons and keys that are still
+  held. The title menu accepts input during warmup when the render-phase hook is
+  installed. World entry still waits for pipelines and startup upscaler changes
+  wait until the render phases are ready.
+  [Jaxe releases](https://git.gtahub.st/MrEikka/jaxe/releases),
+  [LarpCity warmup](https://github.com/larpcity/larp/pull/6236),
+  [Darner startup fix](https://git.gtahub.st/TrustNo1/Darner/commit/8741ec243535d7003c3fc5d2eec12c5944195890)
+- Keep the caches when updating. The new translator and root signature layout
+  can cause shader translation and pipeline compilation on first launch.
+
 RDNA 3 update with selected changes from `strides-keep`, gamingwithhomie/larp,
 the GIMZZY 2.0.0 snapshot, Wizardslop, Jaxe, and the other sources linked below.
 
