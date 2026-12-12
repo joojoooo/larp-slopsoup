@@ -109,7 +109,7 @@ Shaders|loop_exit|switch|Use shader loop exits|Allows eligible loops to exit on 
 Shaders|bvh_fences|switch|Ray tracing shader fences|Controls translated synchronization instructions used by BVH construction shaders.
 Shaders|mesh_edge_flags|switch|Mesh edge flags|Enables the mesh edge flag experiment during shader translation.
 Shaders|native_f16|switch|Native 16-bit shader ops|Enables native 16-bit operations when the GPU supports them. Off keeps float32 emulation.
-Shaders|amd_glass_prepass|switch|AMD glass prepass|Keeps the game's breakable glass shader that is bypassed by default on AMD.
+Shaders|amd_glass_prepass|switch|AMD glass prepass|Overrides the breakable glass pass, which defaults to enabled on RDNA 3.
 Shaders|view_heap|choice,uncapped|Uncap descriptor view heap|Disables the normal safety cap when allocating the host descriptor view heap.
 Shaders|bcpack_old_bc7|switch|Old BC7 texture decoder|Selects the legacy BC7 path for comparison with the current texture decoder.
 

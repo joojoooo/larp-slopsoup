@@ -15150,10 +15150,15 @@ impl Host {
 
     /// Whether the host GPU adapter is an AMD GPU (`VendorId == 0x1002`).
     pub(crate) fn is_amd(&self) -> bool {
+        self.amd_device_id().is_some()
+    }
+
+    pub(crate) fn amd_device_id(&self) -> Option<u32> {
         self.adapter
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
-            .is_some_and(|d| d.VendorId == 0x1002)
+            .filter(|d| d.VendorId == AMD_VENDOR_ID)
+            .map(|d| d.DeviceId)
     }
 
     pub(crate) fn adapter_name(&self) -> Option<&str> {

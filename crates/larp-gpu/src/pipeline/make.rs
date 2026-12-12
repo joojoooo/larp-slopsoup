@@ -2089,8 +2089,8 @@ fn say_drained() {
 }
 
 /// Breakable-glass alpha prepass pixel shader that crashes AMD's `amdxc64`
-/// shader compiler on RX 9060 XT / 9070 XT (RDNA 3/4). Skipped automatically
-/// on AMD GPUs unless `amd_glass_prepass=1`.
+/// shader compiler on RX 9060 XT / 9070 XT (RDNA 4). RDNA 3 can compile it,
+/// and the pass supplies glass coverage needed by subsequent draws.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
 /// Parses `leave_out` hashes (with an optional `0x` prefix) and invalid entries.
@@ -2136,13 +2136,19 @@ fn leave_out() -> &'static [String] {
 }
 
 fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
-    static KEEP: OnceLock<bool> = OnceLock::new();
-    if *KEEP.get_or_init(|| larp_core::startup::read_os("amd_glass_prepass").is_some_and(|v| v == "1")) {
+    if !shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS)) {
         return false;
     }
-    static IS_AMD: OnceLock<bool> = OnceLock::new();
-    let is_amd = *IS_AMD.get_or_init(|| crate::host::host().is_some_and(|h| h.is_amd()));
-    is_amd && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
+    static DEVICE: OnceLock<Option<u32>> = OnceLock::new();
+    let Some(device) = *DEVICE.get_or_init(|| crate::host::host().and_then(|h| h.amd_device_id())) else {
+        return false;
+    };
+    match larp_core::startup::value("amd_glass_prepass") {
+        Some("1" | "on" | "true" | "yes") => false,
+        Some("0" | "off" | "false" | "no") => true,
+        // Navi 31–33, including Navi 32 (RX 7800 XT, 0x747e).
+        _ => !matches!(device, 0x7440..=0x74ff),
+    }
 }
 
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
