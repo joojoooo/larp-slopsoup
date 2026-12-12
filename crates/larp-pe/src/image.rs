@@ -154,7 +154,8 @@ impl ImageInfo {
                 file_size: s.size_of_raw_data.get(LE),
                 characteristics: s.characteristics.get(LE).0,
             })
-            .collect();
+            .collect::<Vec<_>>();
+        validate_section_ranges(&sections, opt.size_of_image(), data.len())?;
 
         let dir_present = |index: usize| {
             file.data_directory(index)
@@ -166,7 +167,7 @@ impl ImageInfo {
             None => Vec::new(),
         };
         let delay_imports = parse_delay_imports(&file, opt.size_of_image())?;
-        let exports = parse_exports(&file)?;
+        let exports = parse_exports(&file, opt.size_of_image())?;
         let tls = parse_tls(&file, data, opt.image_base())?;
         let codeview = file.pdb_info()?.map(|cv| CodeViewInfo {
             pdb_path: String::from_utf8_lossy(cv.path()).into_owned(),
@@ -254,6 +255,58 @@ fn convert_import(import: Import<'_>) -> ImportSymbol {
     }
 }
 
+fn validate_section_ranges(
+    sections: &[SectionInfo],
+    size_of_image: u32,
+    data_len: usize,
+) -> Result<(), PeError> {
+    for section in sections {
+        // Match rva_to_file_offset: raw padding beyond a nonzero VirtualSize is
+        // not mapped, while a zero VirtualSize falls back to SizeOfRawData.
+        let mapped_size = if section.virtual_size == 0 {
+            section.file_size
+        } else {
+            section.virtual_size
+        };
+        let end = section.rva.checked_add(mapped_size).ok_or_else(|| {
+            PeError::Malformed(format!(
+                "section {} RVA range at {:#x} with size {mapped_size:#x} overflows",
+                section.name, section.rva
+            ))
+        })?;
+        if end > size_of_image {
+            return Err(PeError::Malformed(format!(
+                "section {} RVA range {:#x}..{end:#x} exceeds SizeOfImage {size_of_image:#x}",
+                section.name, section.rva
+            )));
+        }
+        // The raw bytes backing the section must also lie in the file buffer,
+        // not merely have a mapped extent inside the image. An empty range
+        // is read by nobody (`rva_to_file_offset` returns `None` for a
+        // zero backed size), and linkers may leave `PointerToRawData`
+        // meaningless when `SizeOfRawData` is 0, so only sections that
+        // back bytes are checked.
+        if section.file_size != 0 {
+            let raw_end = usize::try_from(section.file_offset)
+                .ok()
+                .and_then(|offset| offset.checked_add(section.file_size as usize))
+                .ok_or_else(|| {
+                    PeError::Malformed(format!(
+                        "section {} raw range at {:#x} with size {:#x} overflows",
+                        section.name, section.file_offset, section.file_size
+                    ))
+                })?;
+            if raw_end > data_len {
+                return Err(PeError::Malformed(format!(
+                    "section {} raw range {:#x}..{raw_end:#x} exceeds file size {data_len:#x}",
+                    section.name, section.file_offset
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn parse_imports(
     table: &ImportTable<'_>,
     size_of_image: u32,
@@ -325,7 +378,27 @@ fn entries<'data>(
     Ok(entries)
 }
 
-fn parse_exports(file: &PeFile64<'_>) -> Result<Vec<ExportInfo>, PeError> {
+fn parse_exports(file: &PeFile64<'_>, size_of_image: u32) -> Result<Vec<ExportInfo>, PeError> {
+    // Header values are untrusted: the declared export directory span must
+    // lie inside the image before `object` is asked to walk it. `object`
+    // already refuses the malformed directories we can build, so this is
+    // defence in depth for future callers rather than a reachable rejection.
+    if let Some(dd) = file.data_directory(pe::IMAGE_DIRECTORY_ENTRY_EXPORT) {
+        let directory_rva = dd.virtual_address.get(LE);
+        let directory_size = dd.size.get(LE);
+        if directory_rva != 0 {
+            let directory_end = directory_rva.checked_add(directory_size).ok_or_else(|| {
+                PeError::Malformed(format!(
+                    "export directory RVA {directory_rva:#x} + size {directory_size:#x} overflows image bounds"
+                ))
+            })?;
+            if directory_end > size_of_image {
+                return Err(PeError::Malformed(format!(
+                    "export directory {directory_rva:#x}..{directory_end:#x} is outside the image (size {size_of_image:#x})"
+                )));
+            }
+        }
+    }
     let Some(table) = file.export_table()? else {
         return Ok(Vec::new());
     };
