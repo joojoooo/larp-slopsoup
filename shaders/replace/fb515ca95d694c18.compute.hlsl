@@ -4591,6 +4591,7 @@ bool site35_commits(float cand_t, uint cand_instance_id, uint cand_contribution,
 
 void comp_main()
 {
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
     uint4 _85 = asuint(_62_m0[1u]);
     uint _87 = gl_WorkGroupID.x + _85.w;
     uint _90 = WaveReadLaneFirst(gl_LocalInvocationIndex);
@@ -6971,7 +6972,6 @@ void comp_main()
                                     uint rq_count = 0u;
                                     if ((rq_tmin < rq_tmax) && !isnan(_3757) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                     {
-                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                         rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                         while (rq.Proceed())
@@ -7301,7 +7301,6 @@ void comp_main()
                                                     uint rq_count = 0u;
                                                     if ((rq_tmin < rq_tmax) && !isnan(_3757) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                     {
-                                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                         rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                         while (rq.Proceed())
@@ -7701,7 +7700,6 @@ void comp_main()
                                                 uint rq_count = 0u;
                                                 if ((rq_tmin < rq_tmax) && !isnan(_3823) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                 {
-                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                     rq.TraceRayInline(scene1, _11195, 0xA0u, rq_ray);
                                                     while (rq.Proceed())
@@ -8986,7 +8984,6 @@ void comp_main()
                                             uint rq_count = 0u;
                                             if ((rq_tmin < rq_tmax) && !isnan(_16226) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                             {
-                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                 rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                 while (rq.Proceed())
@@ -9244,7 +9241,6 @@ void comp_main()
                                                             uint rq_count = 0u;
                                                             if ((rq_tmin < rq_tmax) && !isnan(_16226) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                             {
-                                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                 rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                 while (rq.Proceed())
@@ -9542,7 +9538,6 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_16288) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
-                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene1, _23564, 0xA0u, rq_ray);
                                                             while (rq.Proceed())
@@ -12312,7 +12307,6 @@ void comp_main()
                                                 uint rq_count = 0u;
                                                 if ((rq_tmin < rq_tmax) && !isnan(_30917) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                 {
-                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                     rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                     while (rq.Proceed())
@@ -12655,7 +12649,6 @@ void comp_main()
                                                                 uint rq_count = 0u;
                                                                 if ((rq_tmin < rq_tmax) && !isnan(_30917) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                 {
-                                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                     rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                     while (rq.Proceed())
@@ -13060,7 +13053,6 @@ void comp_main()
                                                             uint rq_count = 0u;
                                                             if ((rq_tmin < rq_tmax) && !isnan(_30929) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                             {
-                                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                 rq.TraceRayInline(scene1, _38021, 0xA0u, rq_ray);
                                                                 while (rq.Proceed())
@@ -14496,7 +14488,6 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_43080) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
-                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                             while (rq.Proceed())
@@ -14750,7 +14741,6 @@ void comp_main()
                                                                         uint rq_count = 0u;
                                                                         if ((rq_tmin < rq_tmax) && !isnan(_43080) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                         {
-                                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                             rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                             while (rq.Proceed())
@@ -15033,7 +15023,6 @@ void comp_main()
                                                                     uint rq_count = 0u;
                                                                     if ((rq_tmin < rq_tmax) && !isnan(_43092) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                     {
-                                                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                         rq.TraceRayInline(scene1, _49981, 0xA0u, rq_ray);
                                                                         while (rq.Proceed())
@@ -18121,7 +18110,6 @@ void comp_main()
                                     uint rq_count = 0u;
                                     if ((rq_tmin < rq_tmax) && !isnan(_57504) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                     {
-                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                         rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                         while (rq.Proceed())
@@ -18443,7 +18431,6 @@ void comp_main()
                                                     uint rq_count = 0u;
                                                     if ((rq_tmin < rq_tmax) && !isnan(_57504) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                     {
-                                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                         rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                         while (rq.Proceed())
@@ -18830,7 +18817,6 @@ void comp_main()
                                                 uint rq_count = 0u;
                                                 if ((rq_tmin < rq_tmax) && !isnan(_57566) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                 {
-                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                     rq.TraceRayInline(scene1, _64886, 0xA0u, rq_ray);
                                                     while (rq.Proceed())
@@ -20097,7 +20083,6 @@ void comp_main()
                                             uint rq_count = 0u;
                                             if ((rq_tmin < rq_tmax) && !isnan(_69903) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                             {
-                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                 rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                 while (rq.Proceed())
@@ -20355,7 +20340,6 @@ void comp_main()
                                                             uint rq_count = 0u;
                                                             if ((rq_tmin < rq_tmax) && !isnan(_69903) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                             {
-                                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                 rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                 while (rq.Proceed())
@@ -20653,7 +20637,6 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_69965) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
-                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene1, _77238, 0xA0u, rq_ray);
                                                             while (rq.Proceed())
@@ -23409,7 +23392,6 @@ void comp_main()
                                                 uint rq_count = 0u;
                                                 if ((rq_tmin < rq_tmax) && !isnan(_84575) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                 {
-                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                     rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                     while (rq.Proceed())
@@ -23760,7 +23742,6 @@ void comp_main()
                                                                 uint rq_count = 0u;
                                                                 if ((rq_tmin < rq_tmax) && !isnan(_84575) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                 {
-                                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                     rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                     while (rq.Proceed())
@@ -24178,7 +24159,6 @@ void comp_main()
                                                             uint rq_count = 0u;
                                                             if ((rq_tmin < rq_tmax) && !isnan(_84587) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                             {
-                                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                 rq.TraceRayInline(scene1, _91700, 0xA0u, rq_ray);
                                                                 while (rq.Proceed())
@@ -25622,7 +25602,6 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_96777) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
-                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                             while (rq.Proceed())
@@ -25874,7 +25853,6 @@ void comp_main()
                                                                         uint rq_count = 0u;
                                                                         if ((rq_tmin < rq_tmax) && !isnan(_96777) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                         {
-                                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                             rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                             while (rq.Proceed())
@@ -26151,7 +26129,6 @@ void comp_main()
                                                                     uint rq_count = 0u;
                                                                     if ((rq_tmin < rq_tmax) && !isnan(_96789) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                     {
-                                                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                         rq.TraceRayInline(scene1, _103676, 0xA0u, rq_ray);
                                                                         while (rq.Proceed())
@@ -29103,7 +29080,6 @@ void comp_main()
                                 uint rq_count = 0u;
                                 if ((rq_tmin < rq_tmax) && !isnan(_111312) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                 {
-                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                     rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                     while (rq.Proceed())
@@ -29403,7 +29379,6 @@ void comp_main()
                                                 uint rq_count = 0u;
                                                 if ((rq_tmin < rq_tmax) && !isnan(_111312) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                 {
-                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                     rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                     while (rq.Proceed())
@@ -29767,7 +29742,6 @@ void comp_main()
                                             uint rq_count = 0u;
                                             if ((rq_tmin < rq_tmax) && !isnan(_111315) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                             {
-                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                 rq.TraceRayInline(scene1, _118634, 0xA0u, rq_ray);
                                                 while (rq.Proceed())
@@ -31029,7 +31003,6 @@ void comp_main()
                                         uint rq_count = 0u;
                                         if ((rq_tmin < rq_tmax) && !isnan(_123723) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                         {
-                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                             rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                             while (rq.Proceed())
@@ -31269,7 +31242,6 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_123723) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
-                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                             while (rq.Proceed())
@@ -31535,7 +31507,6 @@ void comp_main()
                                                     uint rq_count = 0u;
                                                     if ((rq_tmin < rq_tmax) && !isnan(_123726) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                     {
-                                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                         rq.TraceRayInline(scene1, _130972, 0xA0u, rq_ray);
                                                         while (rq.Proceed())
@@ -34249,7 +34220,6 @@ void comp_main()
                                             uint rq_count = 0u;
                                             if ((rq_tmin < rq_tmax) && !isnan(_138290) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                             {
-                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                 rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                 while (rq.Proceed())
@@ -34591,7 +34561,6 @@ void comp_main()
                                                             uint rq_count = 0u;
                                                             if ((rq_tmin < rq_tmax) && !isnan(_138290) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                             {
-                                                                RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                 RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                 rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                 while (rq.Proceed())
@@ -34997,7 +34966,6 @@ void comp_main()
                                                         uint rq_count = 0u;
                                                         if ((rq_tmin < rq_tmax) && !isnan(_138305) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                         {
-                                                            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                             RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                             rq.TraceRayInline(scene1, _145267, 0xA0u, rq_ray);
                                                             while (rq.Proceed())
@@ -36380,7 +36348,6 @@ void comp_main()
                                                     uint rq_count = 0u;
                                                     if ((rq_tmin < rq_tmax) && !isnan(_150185) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                     {
-                                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                         rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                         while (rq.Proceed())
@@ -36606,7 +36573,6 @@ void comp_main()
                                                                     uint rq_count = 0u;
                                                                     if ((rq_tmin < rq_tmax) && !isnan(_150185) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                     {
-                                                                        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
                                                                         RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                         rq.TraceRayInline(scene0, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xE5u, rq_ray);
                                                                         while (rq.Proceed())
@@ -36842,7 +36808,6 @@ void comp_main()
                                                                 uint rq_count = 0u;
                                                                 if ((rq_tmin < rq_tmax) && !isnan(_150200) && !any(isnan(rq_origin)) && !any(isnan(rq_direction)))
                                                                 {
-                                                                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
                                                                     RayDesc rq_ray = { rq_origin, rq_tmin, rq_direction, rq_tmax };
                                                                     rq.TraceRayInline(scene1, _157042, 0xA0u, rq_ray);
                                                                     while (rq.Proceed())

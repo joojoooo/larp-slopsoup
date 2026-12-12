@@ -820,6 +820,8 @@ struct Lower<'a> {
     /// The queries of the sites with a candidate body, by site ordinal
     /// ([`rayquery::OpenQuery`]).
     ray_queries: HashMap<u32, rayquery::OpenQuery>,
+    /// The entry-block handle for opaque queries that finish within one operation.
+    shared_opaque_query: Option<V>,
 }
 
 /// How 16-bit float results are rounded (`MODE` bits 3:2): default nearest even
@@ -3343,6 +3345,7 @@ impl<'a> Lower<'a> {
             round16: &fixed.round16,
             mode16: Round16::Default,
             ray_queries: HashMap::new(),
+            shared_opaque_query: None,
         }
     }
 
