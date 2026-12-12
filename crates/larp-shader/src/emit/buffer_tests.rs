@@ -1751,6 +1751,7 @@ mod gpu {
     /// neighbours over a stride of halves, both signs, the denormal, overflow and FTZ
     /// edges, infinity and NaN payloads.
     #[test]
+    #[ignore = "requires a D3D12 device with Shader Model 6.6"]
     fn f16_narrowing_to_nearest_even_matches_its_model_on_the_gpu() {
         let mut inputs = vec![
             0x0000_0000, 0x0000_0001, 0x007F_FFFF, 0x0080_0000, 0x3300_0000, 0x3300_0001,
