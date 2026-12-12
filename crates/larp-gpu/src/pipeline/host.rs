@@ -690,11 +690,23 @@ impl HostPipeline {
         let mut param_keys: Vec<RootParamKey> = Vec::new();
         let mut sampler_keys: Vec<StaticSamplerKey> = Vec::new();
         let mut bound = Vec::new();
-        for &(shader, visibility, quad) in &stages {
+        static IS_AMD: OnceLock<bool> = OnceLock::new();
+        let amd = *IS_AMD.get_or_init(|| host.is_amd());
+        let mut hoisted = Vec::new();
+        if amd && root_optimization_enabled("root_constants_first") {
+            for &(shader, visibility, quad) in &stages {
+                let dwords = translation(shader, quad)?.host.user_data_dwords();
+                hoisted.push(push_user_data(&mut param_keys, dwords, visibility));
+            }
+        }
+        for (index, &(shader, visibility, quad)) in stages.iter().enumerate() {
             let translated = translation(shader, quad)?;
             let t = &translated.host;
             let bindings =
-                collect_stage_root_keys(t, visibility, &mut param_keys, &mut sampler_keys);
+                collect_stage_root_keys(
+                    t, visibility, &mut param_keys, &mut sampler_keys,
+                    hoisted.get(index).copied().flatten(),
+                );
             bound.push(Stage {
                 shader: shader.clone(),
                 user_data: bindings.user_data,
@@ -712,11 +724,18 @@ impl HostPipeline {
                 plan: Plan::of(translated),
             });
         }
+        let deny = if amd && compute.is_none() && root_optimization_enabled("root_deny_unused") {
+            let visible: Vec<_> = stages.iter().map(|&(_, visibility, _)| visibility).collect();
+            denied_stages(&visible)
+        } else {
+            D3D12_ROOT_SIGNATURE_FLAG_NONE
+        };
         let cached_root = match cached_root_signature(
             &host.device,
             &host.root_signatures,
             RootSignatureKey {
                 compute: compute.is_some(),
+                deny: deny.0,
                 params: param_keys,
                 samplers: sampler_keys,
             },
@@ -1263,23 +1282,55 @@ struct StageRootBindings {
     root_uavs: Vec<(u8, u32)>,
 }
 
-fn collect_stage_root_keys(
-    t: &larp_shader::emit::HostShader,
+fn root_optimization_enabled(key: &str) -> bool {
+    !matches!(larp_core::startup::value(key), Some("0" | "off" | "false" | "no"))
+}
+
+fn push_user_data(
+    params: &mut Vec<RootParamKey>,
+    dwords: u32,
     visibility: D3D12_SHADER_VISIBILITY,
-    param_keys: &mut Vec<RootParamKey>,
-    sampler_keys: &mut Vec<StaticSamplerKey>,
-) -> StageRootBindings {
-    let mut user_data = None;
-    let dwords = t.user_data_dwords();
-    if dwords > 0 {
-        user_data = Some((param_keys.len() as u32, dwords));
-        param_keys.push(RootParamKey::Constants {
+) -> Option<(u32, u32)> {
+    (dwords > 0).then(|| {
+        let at = params.len() as u32;
+        params.push(RootParamKey::Constants {
             shader_register: 0,
             register_space: USER_DATA_SPACE,
             num_32bit_values: dwords,
             visibility: visibility.0,
         });
+        (at, dwords)
+    })
+}
+
+/// The stages a graphics root signature denies root access to: those no
+/// translated pipeline runs (hull, domain, amplification), plus any of vertex,
+/// mesh, and pixel absent from `visible`. Geometry access is kept because
+/// `rect_list_gs` may be attached after the root signature is created.
+pub(crate) fn denied_stages(visible: &[D3D12_SHADER_VISIBILITY]) -> D3D12_ROOT_SIGNATURE_FLAGS {
+    let mut deny = D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS
+        | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS
+        | D3D12_ROOT_SIGNATURE_FLAG_DENY_AMPLIFICATION_SHADER_ROOT_ACCESS;
+    for (stage, flag) in [
+        (D3D12_SHADER_VISIBILITY_VERTEX, D3D12_ROOT_SIGNATURE_FLAG_DENY_VERTEX_SHADER_ROOT_ACCESS),
+        (D3D12_SHADER_VISIBILITY_MESH, D3D12_ROOT_SIGNATURE_FLAG_DENY_MESH_SHADER_ROOT_ACCESS),
+        (D3D12_SHADER_VISIBILITY_PIXEL, D3D12_ROOT_SIGNATURE_FLAG_DENY_PIXEL_SHADER_ROOT_ACCESS),
+    ] {
+        if !visible.contains(&stage) {
+            deny |= flag;
+        }
     }
+    deny
+}
+
+fn collect_stage_root_keys(
+    t: &larp_shader::emit::HostShader,
+    visibility: D3D12_SHADER_VISIBILITY,
+    param_keys: &mut Vec<RootParamKey>,
+    sampler_keys: &mut Vec<StaticSamplerKey>,
+    hoisted: Option<(u32, u32)>,
+) -> StageRootBindings {
+    let user_data = hoisted.or_else(|| push_user_data(param_keys, t.user_data_dwords(), visibility));
     let mut root_cbvs = Vec::new();
     let mut root_srvs = Vec::new();
     let mut root_uavs = Vec::new();
@@ -1387,6 +1438,7 @@ struct StaticSamplerKey {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct RootSignatureKey {
     compute: bool,
+    deny: i32,
     params: Vec<RootParamKey>,
     samplers: Vec<StaticSamplerKey>,
 }
@@ -1561,7 +1613,7 @@ fn cached_root_signature(
 ) -> windows::core::Result<Arc<CachedRootSignature>> {
     cache.get_or_insert_with(key, |key| {
         let (root, blob) = with_root_signature_descs(key, |params, samplers| {
-            root_signature(device, params, samplers, key.compute)
+            root_signature(device, params, samplers, key.compute, D3D12_ROOT_SIGNATURE_FLAGS(key.deny))
         })?;
         Ok(CachedRootSignature { root, blob })
     })
@@ -1571,13 +1623,15 @@ fn serialize_root_signature(
     params: &[D3D12_ROOT_PARAMETER1],
     samplers: &[D3D12_STATIC_SAMPLER_DESC],
     compute: bool,
+    deny: D3D12_ROOT_SIGNATURE_FLAGS,
 ) -> windows::core::Result<Arc<[u8]>> {
     serialize_root_signature_with_flags(
         params,
         samplers,
         compute,
         D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
-            | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED,
+            | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED
+            | deny,
     )
 }
 
@@ -1634,8 +1688,9 @@ fn root_signature(
     params: &[D3D12_ROOT_PARAMETER1],
     samplers: &[D3D12_STATIC_SAMPLER_DESC],
     compute: bool,
+    deny: D3D12_ROOT_SIGNATURE_FLAGS,
 ) -> windows::core::Result<(ID3D12RootSignature, Arc<[u8]>)> {
-    let blob = serialize_root_signature(params, samplers, compute)?;
+    let blob = serialize_root_signature(params, samplers, compute, deny)?;
     // SAFETY: `blob` holds valid serialized root signature bytes.
     let root = unsafe { device.CreateRootSignature(0, &blob[..])? };
     Ok((root, blob))
@@ -1800,6 +1855,7 @@ mod tests {
         };
         let a = RootSignatureKey {
             compute: false,
+            deny: 0,
             params: vec![RootParamKey::Constants {
                 shader_register: 0,
                 register_space: USER_DATA_SPACE,
@@ -1814,6 +1870,9 @@ mod tests {
         same.compute = true;
         assert_ne!(a, same);
         same.compute = false;
+        same.deny = D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS.0;
+        assert_ne!(a, same);
+        same.deny = 0;
         same.params.push(RootParamKey::Table {
             uav: true,
             base_register: 0,
@@ -1842,6 +1901,7 @@ mod tests {
 
         let key = RootSignatureKey {
             compute: false,
+            deny: 0,
             params: vec![RootParamKey::Constants {
                 shader_register: 0,
                 register_space: USER_DATA_SPACE,
@@ -2012,6 +2072,7 @@ mod tests {
                     visibility,
                     &mut param_keys,
                     &mut sampler_keys,
+                    None,
                 ));
             }
             if !compute && stages.len() == 2 {
@@ -2025,6 +2086,7 @@ mod tests {
             }
             let key = RootSignatureKey {
                 compute,
+                deny: 0,
                 params: param_keys,
                 samplers: sampler_keys,
             };

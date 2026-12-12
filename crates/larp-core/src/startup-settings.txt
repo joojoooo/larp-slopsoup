@@ -87,6 +87,8 @@ Performance|kept_mips_mb|int,0,1048576|Unused mip cache (MiB)|Limits retained un
 Performance|commit_growth|switch|Account for page-file growth|Includes possible Windows page-file growth when deciding when to reclaim idle title memory.
 Performance|overbudget_reclaim|switch|Reclaim over-budget VRAM|Reclaims idle resources when reported GPU memory usage exceeds its budget.
 Performance|residency_priority|switch|GPU residency priorities|Assigns Windows residency priorities to groups of graphics allocations.
+Performance|root_constants_first|switch|AMD root constants first|Places per-stage constants before root views to reduce user-data register pressure.
+Performance|root_deny_unused|switch|AMD unused root stages|Denies graphics root signature access to inactive shader stages.
 Performance|alias_share|switch|Share alias pool pages|Controls sharing GPU-backed pages across pools used for aliased title memory.
 Performance|descriptor_stripes|choice,0,1,2|Descriptor locking mode|Chooses 64 low-bit locks, up to 1024 hashed locks, or up to 16384 hashed locks.
 Performance|cores|choice,fast,ccd,title,free|CPU placement|Controls which Windows logical processors the console and worker threads use.
