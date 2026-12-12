@@ -5334,6 +5334,8 @@ mod early_tests {
         assert_eq!(maker.join().unwrap(), MadeEarly::Made);
         assert_eq!(drain.join().unwrap(), Some(5), "the drain took the one made early");
         assert_eq!(makings.load(Relaxed), 1, "made once");
+    }
+}
 
 #[cfg(test)]
 mod slots_showing_tests {

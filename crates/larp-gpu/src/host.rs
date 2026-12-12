@@ -15886,6 +15886,53 @@ fn list_transition(compute: bool, texture: &ID3D12Resource, from: u32, to: u32) 
     (from != to).then(|| transition(texture, D3D12_RESOURCE_STATES(from as i32), D3D12_RESOURCE_STATES(to as i32)))
 }
 
+#[cfg(test)]
+mod async_compute_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a native D3D12 device with enhanced barriers; run alone"]
+    fn the_startup_switch_submits_a_native_compute_dispatch() {
+        use windows::core::s;
+
+        let path = std::env::temp_dir().join(format!("larp-async-compute-{}.ini", std::process::id()));
+        std::fs::write(&path, "[startup]\nasync_compute = on\n").unwrap();
+        larp_core::startup::initialize(path.clone()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(crate::queues::async_compute());
+
+        let host = host().expect("a D3D12 host");
+        let queued = &host.queues[crate::queues::COMPUTE];
+        let run = host.new_list_for(true).unwrap();
+        let root = root_signature_from_params(&host.device, &[]).unwrap();
+        let shader = compile("[numthreads(1,1,1)] void main() {}", s!("main"), s!("cs_5_1")).unwrap();
+
+        // SAFETY: the objects belong to the same live device. Shader bytes
+        // and the root signature live through creation of the pipeline.
+        unsafe {
+            assert_eq!(queued.GetDesc().Type, D3D12_COMMAND_LIST_TYPE_COMPUTE);
+            assert_eq!(run.list.GetType(), D3D12_COMMAND_LIST_TYPE_COMPUTE);
+            let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: std::mem::ManuallyDrop::new(Some(root.clone())),
+                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: shader.as_ptr().cast(), BytecodeLength: shader.len() },
+                ..Default::default()
+            };
+            let pipeline: windows::core::Result<ID3D12PipelineState> = host.device.CreateComputePipelineState(&desc);
+            std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
+            let pipeline = pipeline.unwrap();
+            run.list.SetComputeRootSignature(&root);
+            run.list.SetPipelineState(&pipeline);
+            run.list.Dispatch(1, 1, 1);
+            run.close();
+            let fence: ID3D12Fence = host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            queued.ExecuteCommandLists(&[Some(run.list.cast().unwrap())]);
+            queued.Signal(&fence, 1).unwrap();
+            fence.SetEventOnCompletion(1, HANDLE::default()).unwrap();
+            host.device.GetDeviceRemovedReason().unwrap();
+        }
+    }
+}
+
 pub(crate) fn transition(
     resource: &ID3D12Resource,
     before: D3D12_RESOURCE_STATES,
