@@ -1602,7 +1602,7 @@ mod queue_tests {
         assert_eq!(size(MEMORY_SOURCE | ZLIB | 2), 24 << 20);
     }
 
-    fn queue_for_test() -> *mut Instance<Queue> {
+    pub(super) fn queue_for_test() -> *mut Instance<Queue> {
         let desc = QueueDesc { source_type: 0, capacity: 8, priority: 0, name: std::ptr::null(), unknown: 1 };
         let mut raw = std::ptr::null_mut();
         assert_eq!(create_queue(std::ptr::null(), &desc, std::ptr::null(), &mut raw), S_OK);
@@ -2078,7 +2078,7 @@ mod reader_tests {
         // SAFETY: newly created file with refcount 1.
         assert_eq!(unsafe { &*file }.refs.load(Ordering::Acquire), 1);
 
-        let q = queue_for_test();
+        let q = super::queue_tests::queue_for_test();
         let mut array = std::ptr::null_mut();
         assert_eq!(create_status_array(std::ptr::null(), 1, std::ptr::null(), std::ptr::null(), &mut array), S_OK);
         let array: Array = array.cast();
