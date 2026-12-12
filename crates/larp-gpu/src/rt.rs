@@ -244,7 +244,7 @@ fn make_ready() -> Option<Ready> {
     }
     let device = host.device.cast::<ID3D12Device5>().ok()?;
     let decode = pass(&host.device, "packed indices", DECODE, &DECODE_ROOT)?;
-    let positions = pass(&host.device, "quantised positions", POSITIONS, &DECODE_ROOT)?;
+    let positions = pass(&host.device, "quantised positions", POSITIONS, &POSITIONS_ROOT)?;
     let size = pool_bytes();
     let Some(copies) = make_copies(&host.device, size) else {
         tracing::warn!(
@@ -842,6 +842,8 @@ struct Structure {
     top: bool,
     /// Built with `ALLOW_UPDATE`.
     updatable: bool,
+    /// D3D12 flags established by the original build, without PERFORM_UPDATE.
+    build_flags: u32,
     /// A top level: the bottom levels alive when it was built (what its instances may name,
     /// including their positions' copies).
     holds: Option<Arc<Holds>>,
@@ -2223,8 +2225,8 @@ struct Job {
     count: u32,
     /// Bottom level: the geometry descriptions (host addresses).
     geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
-    /// Bottom level: packed index buffers to decode (geometry, source, triangles, corner swap).
-    decodes: Vec<(usize, (u64, u64), u32, bool)>,
+    /// Bottom level: packed index buffers to decode (geometry, source, triangles, corner swap, ib bytes).
+    decodes: Vec<(usize, (u64, u64), u32, bool, u32)>,
     /// Bottom level: quantised positions (vertex format 16) to decode (geometry, source of the
     /// header and vertices, vertices, stride).
     positions: Vec<(usize, (u64, u64), u32, u32)>,
@@ -2557,6 +2559,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             return;
         };
         let (from_gpu, top, holds) = (from.gpu, from.top, from.holds.clone());
+        let build_flags = from.build_flags;
         // A compacted structure takes updates as its source did (D3D12 keeps in it what an
         // update needs while ALLOW_UPDATE is set, and an update's output needs its input's
         // bytes: the title updates it in place, in the range of the compacted size) and is not
@@ -2668,6 +2671,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 span,
                 top,
                 updatable,
+                build_flags,
                 holds,
                 range,
                 compactable,
@@ -2774,8 +2778,8 @@ fn job_with_header(dest: u64, hdr: Result<Header, Refusal>) -> Option<Job> {
         };
         match described.and_then(|d| geometry_from_described(d, &mut copies)) {
             Ok((g, decode, positions, transform, seen)) => {
-                if let Some((source, triangles, swap)) = decode {
-                    job.decodes.push((job.geometries.len(), source, triangles, swap));
+                if let Some((source, triangles, swap, ib_bytes)) = decode {
+                    job.decodes.push((job.geometries.len(), source, triangles, swap, ib_bytes));
                 }
                 if let Some((source, stride)) = positions {
                     // SAFETY: triangle descriptions (`geometry_from_described` makes only those).
@@ -2813,7 +2817,7 @@ fn size_job(ready: &Ready, job: &mut Job) {
     for &(g, _, _) in &job.transforms {
         job.geometries[g].Anonymous.Triangles.Transform3x4 = stand_in;
     }
-    for &(g, _, _, _) in &job.decodes {
+    for &(g, _, _, _, _) in &job.decodes {
         job.geometries[g].Anonymous.Triangles.IndexBuffer = stand_in;
     }
     for &(g, _, _, _) in &job.positions {
@@ -2827,7 +2831,7 @@ fn size_job(ready: &Ready, job: &mut Job) {
     for &(g, _, _) in &job.transforms {
         job.geometries[g].Anonymous.Triangles.Transform3x4 = 0;
     }
-    for &(g, _, _, _) in &job.decodes {
+    for &(g, _, _, _, _) in &job.decodes {
         job.geometries[g].Anonymous.Triangles.IndexBuffer = 0;
     }
     for &(g, _, _, _) in &job.positions {
@@ -3135,7 +3139,7 @@ fn geometry_from_described(
 ) -> Result<
     (
         D3D12_RAYTRACING_GEOMETRY_DESC,
-        Option<((u64, u64), u32, bool)>,
+        Option<((u64, u64), u32, bool, u32)>,
         Option<((u64, u64), u32)>,
         Option<(u64, [u32; 12])>,
         Seen,
@@ -3209,12 +3213,16 @@ fn geometry_from_described(
             if len == 0 {
                 return Err(Refusal::Unreadable);
             }
+            let ib_bytes = u32::try_from(len)
+                .ok()
+                .filter(|&n| n <= u32::MAX - 16)
+                .ok_or(Refusal::Unreadable)?;
             let gpu = copy_of(ib, len)?;
             if gpu % 4 != 0 {
                 return Err(Refusal::Alignment);
             }
             // (the decoded buffer's address is set when it is made)
-            (0, Some(((gpu & !15, gpu & 15), indices / 3, swap)))
+            (0, Some(((gpu & !15, gpu & 15), indices / 3, swap, ib_bytes)))
         }
     };
     // SAFETY: triangle descriptions (`describe` makes only those).
@@ -3379,11 +3387,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             ready.decode.bind(l);
         }
         for job in &mut jobs {
-            for &(g, (source, bias), triangles, swap) in &job.decodes {
+            for &(g, (source, bias), triangles, swap, ib_bytes) in &job.decodes {
                 // SAFETY: an open list, live buffers (the copy is held by the list).
                 unsafe {
-                    let constants = [triangles, u32::from(swap), bias as u32, 0];
-                    l.list.SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
+                    let vertex_count = job.geometries[g].Anonymous.Triangles.VertexCount;
+                    let constants = [triangles, u32::from(swap), bias as u32, vertex_count, ib_bytes];
+                    l.list.SetComputeRoot32BitConstants(0, 5, constants.as_ptr().cast(), 0);
                     l.list.SetComputeRootShaderResourceView(1, source);
                     l.list.SetComputeRootUnorderedAccessView(2, base + at);
                     l.list.Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
@@ -3509,7 +3518,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     // A qword of the call's post-build buffer for each structure built with ALLOW_COMPACTION
     // (one taken by a structure skipped below stays unused).
     let post = {
-        let compactable = jobs.iter().filter(|j| j.flags & ALLOW_COMPACTION != 0).count() as u64;
+        let compactable = jobs.iter().filter(|j| j.flags & (ALLOW_COMPACTION | PERFORM_UPDATE) != 0).count() as u64;
         (compactable > 0).then(|| post_build(compactable)).flatten()
     };
     let mut slots = 0u32;
@@ -3534,23 +3543,38 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             // buffer and address, its range of a slab, its positions range): the map is not
             // locked over the host's calls or pool/slab allocations below.
             let mapped = map().as_ref().and_then(|m| m.get(&job.dest)).map(|s| {
-                (s.top, s.updatable, s.size, s.resource.clone(), s.gpu, s.lease.clone(), s.range.clone())
+                (s.top, s.updatable, s.size, s.resource.clone(), s.gpu, s.lease.clone(), s.range.clone(), s.build_flags, s.compactable)
             });
             let mapped_size = mapped.as_ref().map(|s| s.2);
             let mapped_gpu = mapped.as_ref().map(|s| s.4);
             let mapped_range = mapped.as_ref().and_then(|s| s.6.clone());
             let mut flags = job.flags;
-            let update = flags & 0x20 != 0;
-            if update && !mapped.as_ref().is_some_and(|s| s.0 == job.top && s.1) {
-                C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
-                flags &= !0x20;
+            if flags & PERFORM_UPDATE != 0 {
+                if let Some(mapped) = mapped.as_ref().filter(|s| s.0 == job.top && s.1) {
+                    // Keep the full build flags. An update that drops ALLOW_COMPACTION
+                    // turns the next compacting copy into an oversized clone on AMD.
+                    flags = mapped.7 | PERFORM_UPDATE;
+                } else {
+                    C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
+                    flags &= !PERFORM_UPDATE;
+                }
             }
             // SAFETY: a live buffer.
             let instance_descs = instances.map_or(0, |t| unsafe { t.1.GetGPUVirtualAddress() });
             let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
-            let info = job.info;
-            let updating = flags & 0x20 != 0;
-            let compactable = flags & ALLOW_COMPACTION != 0;
+            let mut info = job.info;
+            if (flags ^ job.flags) & !PERFORM_UPDATE != 0 {
+                let mut prebuild = inputs;
+                prebuild.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS((flags & !PERFORM_UPDATE) as i32);
+                // SAFETY: the geometry descriptions and instance buffer are live.
+                unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&prebuild, &mut info) };
+            }
+            let updating = flags & PERFORM_UPDATE != 0;
+            let compactable = if updating {
+                mapped.as_ref().is_some_and(|s| s.8)
+            } else {
+                flags & ALLOW_COMPACTION != 0
+            };
             // (buffer, address, the structure's range of a slab) it is built into. One the
             // title allocated: at its destination, in its block ([`placed`]), the console's
             // structure the same bytes; an update is in place there. A rehydrate's (a prebuilt
@@ -3672,6 +3696,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                         span,
                         top: job.top,
                         updatable: flags & 0x1 != 0,
+                        build_flags: flags & !PERFORM_UPDATE,
                         holds,
                         range,
                         compactable,
@@ -3811,6 +3836,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     drop(jobs);
     passes
 }
+
+const PERFORM_UPDATE: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 as u32;
 
 /// D3D12's (and the title's build descriptions') `ALLOW_COMPACTION` build flag.
 const ALLOW_COMPACTION: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION.0 as u32;
@@ -4140,7 +4167,8 @@ struct RootShape {
     uavs: u32,
 }
 
-const DECODE_ROOT: RootShape = RootShape { constants: 4, srvs: 1, uavs: 1 };
+const DECODE_ROOT: RootShape = RootShape { constants: 5, srvs: 1, uavs: 1 };
+const POSITIONS_ROOT: RootShape = RootShape { constants: 4, srvs: 1, uavs: 1 };
 /// [`INSTANCES`]: the copies' offsets beside the table (t2), the instance array (u2).
 const INSTANCES_ROOT: RootShape = RootShape { constants: 4, srvs: 3, uavs: 3 };
 const TRIANGLES_ROOT: RootShape = RootShape { constants: 16, srvs: 3, uavs: 1 };
@@ -4215,7 +4243,7 @@ fn decoded_indices(triangles: u32) -> u64 {
 /// past the triangle dwords is 0 0 0. `swap`: corners 0 and 2 change places (the geometry's
 /// stride bit 15).
 const DECODE: &str = r"
-cbuffer C : register(b0) { uint triangles; uint swap; uint bias; uint unused; };
+cbuffer C : register(b0) { uint triangles; uint swap; uint bias; uint vertex_count; uint ib_bytes; };
 ByteAddressBuffer ib : register(t0);
 RWByteAddressBuffer outb : register(u0);
 uint u16at(uint o) {
@@ -4223,27 +4251,45 @@ uint u16at(uint o) {
     uint w = ib.Load(a & ~3u);
     return (w >> ((a & 2u) * 8u)) & 0xFFFFu;
 }
-uint3 corners(uint t, uint first, uint words) {
+uint3 corners(uint t, uint first, uint words, uint blocks, uint at) {
     if (t >= triangles || t >= words) return uint3(0u, 0u, 0u);
     uint tri = ib.Load(bias + first + 4u * t);
-    uint2 rec = ib.Load2(bias + 12u + 16u * (tri >> 21));
+    uint id = tri >> 21;
+    if (id >= blocks) return uint3(0u, 0u, 0u);
+    uint2 rec = ib.Load2(bias + 12u + 16u * id);
     uint base = (((rec.x >> 14) & 1u) << 16) | (rec.y & 0xFFFFu);
-    uint at = first + 4u * words;
     uint c0 = tri & 0x7Fu;
     uint c1 = (tri >> 7) & 0x7Fu;
     uint c2 = (tri >> 14) & 0x7Fu;
     if (swap != 0u) { uint c = c0; c0 = c2; c2 = c; }
-    return uint3(u16at(at + 2u * (base + c0)), u16at(at + 2u * (base + c1)), u16at(at + 2u * (base + c2)));
+    uint max_c = max(c0, max(c1, c2));
+    uint max_off = 2u * (base + max_c);
+    uint stream_bytes = ib_bytes - at;
+    if (stream_bytes < 4u || (max_off & ~3u) > stream_bytes - 4u) return uint3(0u, 0u, 0u);
+    uint3 v = uint3(u16at(at + 2u * (base + c0)), u16at(at + 2u * (base + c1)), u16at(at + 2u * (base + c2)));
+    if (v.x >= vertex_count || v.y >= vertex_count || v.z >= vertex_count) {
+        return uint3(0u, 0u, 0u);
+    }
+    return v;
 }
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint p = id.x;
     if (2u * p >= triangles) return;
+    if (ib_bytes < 12u) {
+        outb.Store3(12u * p, uint3(0u, 0u, 0u));
+        return;
+    }
     uint blocks = ib.Load(bias) & 0x1FFFFu;
     uint words = ib.Load(bias + 4u);
     uint first = 12u + 16u * blocks;
-    uint3 a = corners(2u * p, first, words);
-    uint3 b = corners(2u * p + 1u, first, words);
+    if (vertex_count == 0u || first > ib_bytes || words > ((ib_bytes - first) >> 2)) {
+        outb.Store3(12u * p, uint3(0u, 0u, 0u));
+        return;
+    }
+    uint at = first + 4u * words;
+    uint3 a = corners(2u * p, first, words, blocks, at);
+    uint3 b = corners(2u * p + 1u, first, words, blocks, at);
     outb.Store3(12u * p, uint3(a.x | (a.y << 16), a.z | (b.x << 16), b.y | (b.z << 16)));
 }
 ";
@@ -4288,7 +4334,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 q = float3(float(d.x >> 8), float(((d.y & 0xFFFFu) << 8) | (d.x & 0xFFu)), float(d.y >> 16));
     float3 p = q * scale + offset;
     float3 o = head.w == 0u ? p.zyx : (head.w == 1u ? p.yzx : p);
-    outb.Store3(12u * v, asuint(o));
+    uint3 u = asuint(o);
+    uint3 m = u & 0x7FFFFFFFu;
+    // Mark triangles that reference non-finite positions inactive in DXR.
+    if (any(m >= 0x7F800000u)) {
+        u = uint3(0x7FC00000u, 0x7FC00000u, 0x7FC00000u);
+    }
+    outb.Store3(12u * v, u);
 }
 ";
 
