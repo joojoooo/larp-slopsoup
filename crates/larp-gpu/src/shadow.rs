@@ -95,6 +95,7 @@ pub(crate) struct Shadow {
     /// With [`cards`], for a big title buffer: `buffer` is in the card's
     /// own memory, and this is the rest of the copy.
     card: Option<Card>,
+    slab: Option<crate::ownedslab::Placed>,
     /// The frame a title buffer's copy was last asked for in (for the
     /// count of small copies asked for per frame, [`SMALL`]).
     seen: AtomicU64,
@@ -1854,6 +1855,7 @@ impl Shadow {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             },
             card: None,
+            slab: None,
             seen: AtomicU64::new(u64::MAX),
             window: false,
             mapped: false,
@@ -2080,7 +2082,16 @@ impl Shadow {
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        let buffer = host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?;
+        let host = host()?;
+        let placed = crate::ownedslab::place(size).and_then(|(heap, offset, slab)| {
+            let buffer = host.uav_buffer_from(&heap, offset, size).filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
+            crate::host::note_buffer("unordered access, placed with other copies", &buffer, size);
+            Some((buffer, Some(slab)))
+        });
+        let (buffer, slab) = match placed {
+            Some(copy) => copy,
+            None => (host.uav_buffer(crate::hostmem::Pool::Copies, size)?, None),
+        };
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
@@ -2088,6 +2099,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.uploaded = Some(object);
+        shadow.slab = slab;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         UPLOADED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         Some(shadow)
@@ -4557,7 +4569,22 @@ fn fed_for(start: u64, len: u64, from: u64, to: u64) -> Option<Arc<Shadow>> {
 /// see, the one in the PC's memory then the CPU's side ([`card_for`]).
 fn mirrored(start: u64, len: u64) -> Option<Shadow> {
     let size = len.next_multiple_of(1 << 16);
-    let (buffer, data) = host()?.shared_buffer(crate::hostmem::Pool::Copies, size)?;
+    let host = host()?;
+    let placed = crate::ownedslab::place_shared(size).and_then(|(heap, offset, slab)| {
+        let (buffer, data) = host.shared_buffer_from(&heap, offset, size)?;
+        if !crate::poolheap::hold(&buffer, &heap) {
+            return None;
+        }
+        crate::host::note_buffer("shared, placed with other copies", &buffer, size);
+        Some((buffer, data, Some(slab)))
+    });
+    let (buffer, data, slab) = match placed {
+        Some(copy) => copy,
+        None => {
+            let (buffer, data) = host.shared_buffer(crate::hostmem::Pool::Copies, size)?;
+            (buffer, data, None)
+        }
+    };
     crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
     let (buffer, card) = match card_for(size) {
         Some(on_card) => {
@@ -4582,6 +4609,7 @@ fn mirrored(start: u64, len: u64) -> Option<Shadow> {
         tracing::trace!(start = format_args!("{start:#x}"), len, "host copy: a buffer's made");
     }
     let mut shadow = Shadow::new(buffer, data, gpu, start, len);
+    shadow.slab = slab;
     // A small one in the PC's memory alone: counted alive until its drop.
     if card.is_none() && size < CARD_LEAST {
         SMALL[0].fetch_add(1, Ordering::Relaxed);

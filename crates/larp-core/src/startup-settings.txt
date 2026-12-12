@@ -65,6 +65,7 @@ Audio|xma_dump|path|XMA dump folder|Writes XMA packets and decoder contexts to t
 
 Performance|preload_threads|threads|Pipeline preload workers|Enter low, medium, high, max or 1 to 32. Default is max, with one worker per available logical processor and a range of 2 to 32.
 Performance|pipeline_wait_ms|int,0,60000|Pipeline wait budget (ms)|Allows a per-frame stall up to this limit for a newly requested graphics pipeline.
+Performance|owned_slab|switch|Shared heaps for small buffer copies|Places small uploaded and mirrored buffers in zeroed heaps shared by several copies. Defaults to on.
 Performance|pipeline_commit_brake|switch|Pipeline memory brake|Pauses background compile jobs when estimated Windows commit headroom is low.
 Performance|keep_drawn_pipelines|switch|Keep drawn pipelines|Retains pipelines requested by previous draws while Windows commit headroom permits.
 Performance|keep_world_load|switch|Keep world-load pipelines|Keeps up to 256 pipelines made during first world load while commit headroom permits.

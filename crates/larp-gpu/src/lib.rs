@@ -32,6 +32,7 @@ mod sparse;
 mod commit;
 pub mod cardmem;
 mod hostmem;
+mod ownedslab;
 mod poolheap;
 pub mod heapfeed;
 /// What ends the host's render passes, counted.
