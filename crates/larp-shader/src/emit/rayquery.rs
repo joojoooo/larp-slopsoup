@@ -567,15 +567,25 @@ fn emit_is_finite_f32(s: &mut Shader, block: usize, f: V) -> V {
 /// finite (not NaN/Inf) and `max(tmin, 0.0) <= tmax` (accepting `tmax = +Inf` and
 /// `tmin == tmax`, rejecting `tmax = NaN` or `tmax = -Inf`), returning `(valid, clamped_tmin)`.
 fn emit_ray_valid(s: &mut Shader, block: usize, tmin: V, tmax: V, origin: [V; 3], direction: [V; 3]) -> (V, V) {
-    let zero = s.m.f32(0);
-    let t0 = s.op(block, "binary.f32", Attr::ReadNone, s.t.f32, 35, &[tmin, zero]);
-    // Ordered `<=`: rejects NaN / -Inf `tmax`, while preserving `+Inf` `tmax` and `tmin == tmax`.
-    let mut valid = s.m.cmp(block, pred::OLE, t0, tmax);
+    // Nonnegative IEEE encodings sort by magnitude. Compare the bits so a
+    // float comparison that flushes subnormals agrees with TraceRayInline.
+    let zero = s.m.i32(0);
+    let inf = s.m.i32(f32::INFINITY.to_bits());
+    let lo = s.m.cast(block, Cast::Bitcast, tmin, s.t.i32);
+    let hi = s.m.cast(block, Cast::Bitcast, tmax, s.t.i32);
+    let nonnegative_lo = s.m.cmp(block, pred::IULT, lo, inf);
+    let lo = s.m.select(block, nonnegative_lo, lo, zero);
+    let neg_zero = s.m.i32((-0.0_f32).to_bits());
+    let hi_is_neg_zero = s.m.cmp(block, pred::EQ, hi, neg_zero);
+    let hi = s.m.select(block, hi_is_neg_zero, zero, hi);
+    let hi_valid = s.m.cmp(block, pred::IULE, hi, inf);
+    let in_order = s.m.cmp(block, pred::IULE, lo, hi);
+    let mut valid = s.m.bin(block, Bin::And, hi_valid, in_order);
     for &v in [tmin].iter().chain(&origin).chain(&direction) {
         let finite = emit_is_finite_f32(s, block, v);
         valid = s.m.bin(block, Bin::And, valid, finite);
     }
-    (valid, t0)
+    (valid, s.m.cast(block, Cast::Bitcast, lo, s.t.f32))
 }
 
 #[cfg(test)]
@@ -603,6 +613,11 @@ mod tests {
         assert!(eval_valid(1.0, 1.0, o, d));
         assert!(eval_valid(0.0, 0.0, o, d));
         assert!(eval_valid(-1.0, 0.0, o, d));
+        assert!(eval_valid(-0.0, -0.0, o, d));
+        let smallest = f32::from_bits(1);
+        assert!(eval_valid(smallest, smallest, o, d));
+        assert!(!eval_valid(smallest, 0.0, o, d));
+        assert!(!eval_valid(0.0, -smallest, o, d));
 
         assert!(!eval_valid(0.01, f32::NEG_INFINITY, o, d));
         assert!(!eval_valid(0.01, f32::NAN, o, d));

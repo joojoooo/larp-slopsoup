@@ -1722,8 +1722,7 @@ mod edge_tests {
 
 #[cfg(test)]
 impl Module {
-    /// Evaluates a straight-line SSA `i1` expression emitted in tests (covering constants,
-    /// bitcasts, bitwise `And`, `OLE`/`IULT` compares, and `dx.op.binary.f32` `FMax`).
+    /// Evaluates the straight-line SSA predicates emitted by shader tests.
     pub(crate) fn eval_i1(&self, value: V) -> bool {
         fn eval_u32(m: &Module, v: V) -> u32 {
             match v {
@@ -1735,10 +1734,13 @@ impl Module {
                 V::Inst(i) => match &m.insts[i as usize].op {
                     Op::Cast(Cast::Bitcast, inner) => eval_u32(m, *inner),
                     Op::Bin(Bin::And, a, b) => eval_u32(m, *a) & eval_u32(m, *b),
+                    Op::Select(c, t, f) => eval_u32(m, if eval_u32(m, *c) != 0 { *t } else { *f }),
                     Op::Cmp(p, a, b) => {
                         let (lhs, rhs) = (eval_u32(m, *a), eval_u32(m, *b));
                         let ok = match *p {
+                            pred::EQ => lhs == rhs,
                             pred::IULT => lhs < rhs,
+                            pred::IULE => lhs <= rhs,
                             pred::OLE => f32::from_bits(lhs) <= f32::from_bits(rhs),
                             other => panic!("eval_i1: unexpected predicate {other}"),
                         };
