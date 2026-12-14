@@ -1072,6 +1072,8 @@ pub(crate) enum Wait {
     /// After the clamp's dispatch, before the executions read its scratch
     /// (`crate::indirect`).
     ClampAfter,
+    /// The window visibility list and draw arguments must be visible to later work on this queue.
+    WindowVisibility,
     /// Before a buffer-only copy on the card (`crate::list` `copy_owned` and
     /// `owned_footprint_source`): may use a scoped barrier that does not drain
     /// `RENDER_TARGET` or `DEPTH_STENCIL` pipelines (`scoped_copy_barrier`).
@@ -1114,6 +1116,10 @@ pub(crate) fn scoped_copy_barriers() -> bool {
 }
 
 impl Wait {
+    pub(crate) fn after_compute(hash: &str) -> Option<Self> {
+        (hash == "a1f6cdf8874960a9").then_some(Self::WindowVisibility)
+    }
+
     /// Pure helper for [`Wait::global`], parameterized by `scoped` and
     /// `raytracing` so unit tests can assert every mask bit deterministically.
     fn global_for(self, scoped: bool, raytracing: bool) -> Global {
@@ -1147,6 +1153,10 @@ impl Wait {
             Wait::ClampAfter => Global {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT],
                 access: [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT],
+            },
+            Wait::WindowVisibility => Global {
+                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL],
+                access: [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON],
             },
             Wait::BufferCopyBefore if scoped => Global {
                 sync: [buffer_sync(), SYNC_COPY],
@@ -1193,6 +1203,7 @@ impl Wait {
     fn name(self) -> &'static str {
         match self {
             Wait::ClampAfter => "after a clamp",
+            Wait::WindowVisibility => "after the window visibility dispatch",
             Wait::BufferCopyBefore => "before a buffer copy on the card",
             Wait::CopyBetween => "between the copies through a list buffer",
             Wait::BufferCopyAfter => "after a buffer copy on the card",
@@ -1206,6 +1217,7 @@ impl Wait {
     fn site(self) -> usize {
         match self {
             Wait::ClampAfter => stats::SITE_CLAMP_AFTER,
+            Wait::WindowVisibility => stats::SITE_WINDOW_VISIBILITY,
             Wait::BufferCopyBefore | Wait::TextureCopyBefore => stats::SITE_COPY_BEFORE,
             Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
             Wait::BufferCopyAfter | Wait::TextureCopyAfter => stats::SITE_COPY_AFTER,
@@ -1887,7 +1899,8 @@ pub(crate) mod stats {
     pub(crate) const TWINS_IN: usize = 31;
     pub(crate) const TWINS_OUT: usize = 32;
     pub(crate) const TWINS_NOT: usize = 33;
-    const COUNTERS: usize = 34;
+    pub(crate) const SITE_WINDOW_VISIBILITY: usize = 34;
+    const COUNTERS: usize = 35;
 
     static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
     /// Entries by their four values (all read, kept or not).

@@ -659,7 +659,26 @@ fn rules_digest(
             any = true;
         }
     }
+    if h == WATER_RESOLVE {
+        f.u64(19);
+        f.list(WATER_FALLBACK_LOADS, |f, &offset| f.usize(offset));
+        any = true;
+    }
+    if super::amd_kill_workaround(h) {
+        f.u64(20);
+        any = true;
+    }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
+}
+
+const WATER_RESOLVE: u64 = 0x9a33_a94e_2820_9a2f;
+const WATER_FALLBACK_LOADS: &[usize] = &[
+    0x12244, 0x12294, 0x122d0, 0x12314, 0x1236c,
+    0x1246c, 0x124bc, 0x124f8, 0x1253c, 0x12594,
+];
+
+pub(super) fn water_fallback_load(hash: u64, offset: usize) -> bool {
+    hash == WATER_RESOLVE && WATER_FALLBACK_LOADS.contains(&offset)
 }
 
 /// The encoding [`rules_for`] digests: every number as 8 bytes little-endian, a list with its

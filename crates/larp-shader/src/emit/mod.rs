@@ -545,7 +545,7 @@ fn translate_built(
     p: &ir::Program,
 ) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
-    if native.stage != HwStage::Ps {
+    if native.stage != HwStage::Ps || amd_kill_workaround(by_hash::hash(c)) {
         // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
@@ -556,6 +556,14 @@ fn translate_built(
         }
         r => r,
     }
+}
+
+/// Programs reported to hang AMD's Windows driver when killed lanes continue.
+fn amd_kill_workaround(hash: u64) -> bool {
+    lower::host_is_amd() && !on_wine()
+        && matches!(hash,
+            0x35df_f737_5942_8365 | 0x43fc_2af1_f709_20f1 | 0x59b1_ba49_4f18_c894
+            | 0xb375_6505_5f2f_7d3b | 0xc10e_7d95_d826_6d2a)
 }
 
 thread_local! {

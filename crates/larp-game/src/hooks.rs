@@ -667,6 +667,75 @@ pub struct SettingsManager {
     pub set_slot: usize,
 }
 
+/// The title's frame timer (`+0x22264d0`, once a frame on its update
+/// thread): it takes the frame's real time from QueryPerformanceCounter and
+/// gives each of its time sets (game time, game time not paused, the
+/// camera's, ...) a step of `max(nominal, min(1/15 s, measured))` times the
+/// time scale (`+0x2226040`, and again for the camera's set). `nominal` is
+/// one frame at the frame rate the settings aim for (`+0x6849844`, 1 / the
+/// frame-rate cap, set at every settings apply; 1/30 in the file). Every
+/// frame shorter than that steps the whole nominal time anyway, so the
+/// world runs ahead of real time whenever frames come faster than the cap
+/// or unevenly around it (larpcity/larp#1992: the world and animations ahead
+/// of their dialogue audio). The timer's own minimum step (`+0x6847660`,
+/// 1/30 in the file, 1/3000 s once its init has run, before its first
+/// step) is the floor the timer uses without its nominal switch.
+///
+/// Each floor is one `vmovss xmmN, dword [rip + disp32]` (`C5 FA 10 modrm
+/// disp32`, 8 bytes) that reads the nominal frame time; aimed at the
+/// minimum step instead, the step is the measured frame time from 1/3000 s
+/// to the title's own 1/15 s cap, real time at any frame rate from 15 up.
+///
+/// The places are leonida's (`nite/leonida` 2694497e, `frame_step.h`,
+/// measured under VIctory on 1.0.2.1); the code here is ours.
+#[derive(Debug, Clone, Copy)]
+pub struct TimeStep {
+    /// The time sets' and the camera's floor loads: offset in the image and
+    /// the XMM register each loads.
+    pub floors: [(usize, u8); 2],
+    /// Offset in the image of the nominal frame time (a f32) they read.
+    pub nominal: usize,
+    /// Offset in the image of the timer's minimum step (a f32, 1/30 in the
+    /// file) they read once patched.
+    pub min_step: usize,
+}
+
+/// The length of `vmovss xmmN, dword [rip + disp32]`.
+pub const VMOVSS_RIP_LEN: usize = 8;
+
+/// `vmovss xmm<reg>, dword [rip + disp32]` at `at` reading `target` (both
+/// offsets in the image); `None` for a register above xmm7 (another
+/// encoding) or a distance a disp32 cannot hold.
+pub fn vmovss_rip(at: usize, reg: u8, target: usize) -> Option<[u8; VMOVSS_RIP_LEN]> {
+    if reg > 7 {
+        return None;
+    }
+    let disp = i32::try_from(target as i64 - (at + VMOVSS_RIP_LEN) as i64).ok()?;
+    let d = disp.to_le_bytes();
+    Some([0xC5, 0xFA, 0x10, 0x05 | (reg << 3), d[0], d[1], d[2], d[3]])
+}
+
+impl TimeStep {
+    /// Each floor load: its offset, its stock bytes (reading the nominal
+    /// frame time) and its bytes reading the minimum step instead.
+    pub fn patches(&self) -> Option<[(usize, [u8; VMOVSS_RIP_LEN], [u8; VMOVSS_RIP_LEN]); 2]> {
+        let one = |(rva, reg): (usize, u8)| Some((rva, vmovss_rip(rva, reg, self.nominal)?, vmovss_rip(rva, reg, self.min_step)?));
+        Some([one(self.floors[0])?, one(self.floors[1])?])
+    }
+
+    /// The minimum step's bytes in the file, before the timer's init.
+    pub fn min_step_stock(&self) -> [u8; 4] {
+        (1.0f32 / 30.0).to_le_bytes()
+    }
+}
+
+/// The title's step for a frame of `measured` seconds: at least `floor`
+/// (the nominal frame time stock, the minimum step patched), at most the
+/// 1/15 s cap.
+pub fn title_step(measured: f32, floor: f32) -> f32 {
+    floor.max((1.0f32 / 15.0).min(measured))
+}
+
 /// The streaming pager's entry points, which the layer's allocator
 /// (`larp_gpu::pager`) replaces whole: every call the rest of the title
 /// makes into the pager for memory, and the readback's destination, which
@@ -1197,6 +1266,7 @@ pub struct Hooks {
     pub stream_band: Option<Function>,
     pub settings: Option<SettingsManager>,
     pub copy_back: Option<CopyBack>,
+    pub time_step: Option<TimeStep>,
     pub mip_counts: Option<MipCounts>,
     pub video_planes: Option<VideoPlanes>,
     pub heap_events: Option<HeapEvents>,
@@ -1657,6 +1727,11 @@ const HOOKS: &[Hooks] = &[Hooks {
         pending_flag_at: 0x2488,
         restart_flag_at: 0x248B,
         set_slot: 0x40,
+    }),
+    time_step: Some(TimeStep {
+        floors: [(0x222_605A, 4), (0x222_6854, 1)],
+        nominal: 0x684_9844,
+        min_step: 0x684_7660,
     }),
     copy_back: Some(CopyBack {
         // push rsi, rdi, rbx; sub rsp, 20h.

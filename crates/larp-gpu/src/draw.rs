@@ -39,7 +39,7 @@ enum Root {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct VertexView {
     address: u64,
     size: u32,
@@ -47,7 +47,7 @@ pub(crate) struct VertexView {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct IndexView {
     address: u64,
     size: u32,
@@ -2724,25 +2724,34 @@ impl State {
         }
     }
 
+    // Identical guest views can keep their host bindings. input_buffers still
+    // checks the list, descriptor, frame and input-slot state before reusing them.
     pub(crate) fn set_vertex_buffers(&mut self, start: u32, views: &[VertexView]) {
-        self.input_vertex = None;
-        for (i, v) in views.iter().enumerate() {
-            if let Some(slot) = self.vertex.get_mut(start as usize + i) {
-                *slot = *v;
+        for (i, view) in views.iter().enumerate() {
+            if let Some(slot) = self.vertex.get_mut(start as usize + i)
+                && *slot != *view
+            {
+                *slot = *view;
+                self.input_vertex = None;
             }
         }
     }
 
     pub(crate) fn clear_vertex_buffers(&mut self, start: u32, count: u32) {
-        self.input_vertex = None;
         for slot in self.vertex.iter_mut().skip(start as usize).take(count as usize) {
-            *slot = VertexView::default();
+            if *slot != VertexView::default() {
+                *slot = VertexView::default();
+                self.input_vertex = None;
+            }
         }
     }
 
     pub(crate) fn set_index_buffer(&mut self, view: Option<&IndexView>) {
-        self.input_index = None;
-        self.index = view.copied().unwrap_or_default();
+        let next = view.copied().unwrap_or_default();
+        if self.index != next {
+            self.index = next;
+            self.input_index = None;
+        }
     }
 
     /// Render targets and depth, set on the host list at once.
@@ -3995,6 +4004,13 @@ impl State {
         static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let mut alive = !GONE.load(Ordering::Relaxed) && crate::descriptor::host::device_removed().is_none();
         for (n, &index) in slots.iter().enumerate() {
+            // A buffer view slot the title freed keeps what it reads until
+            // the title's pool has it back (`HostHeap::buffer_slot_freeing`),
+            // for lists in flight that pick it: so does its entry here, and
+            // the slot is looked at when the hold ends, which names it.
+            if host.buffer_slot_held(index) {
+                continue;
+            }
             // For a slot of the sweep's share: whether the title wrote it
             // since the pass began, and the counts now. Taken before the
             // look, which may make a copy itself.
@@ -4003,6 +4019,9 @@ impl State {
                 .then(|| (host.buffer_changed(index), crate::descriptor::stage::seq(), crate::descriptor::ended_count()));
             let handle = heap.handle(index);
             let view = handle.and_then(|handle| host.mirror(index, handle, true));
+            if view.is_none() && host.buffer_slot_held(index) {
+                continue;
+            }
             let now = match (&view, handle) {
                 (Some(view), Some(handle)) => {
                     // Every 64 views while the device lives (a cheap query).
@@ -4359,6 +4378,7 @@ impl State {
             // SAFETY: an open list with everything set.
             _ => unsafe { list.list.Dispatch(x, y, z) },
         }
+        order_compute_output(list, p);
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
@@ -6646,8 +6666,7 @@ impl State {
             };
             // A piece's address is not memory: its system copy is read
             // (`crate::pieces`).
-            let address = from;
-            let from = crate::pieces::readable(from, rects * 3 * stride, crate::pieces::Reader::Rects);
+            let (from, piece) = crate::pieces::readable_piece(from, rects * 3 * stride, crate::pieces::Reader::Rects);
             // No live piece behind a piece's address: nothing to read.
             if crate::pieces::holds(from, 1) {
                 once!(slot, "rectangles: vertices at a piece's address with no piece, not drawn");
@@ -6657,7 +6676,6 @@ impl State {
             // whose blocks' pages are decommitted at their release
             // (`crate::pager`), which nothing orders with the submission
             // that reads them.
-            let system_copy = from != address;
             let (from, to, stride) = (from as usize, to as usize, stride as usize);
             let n = rects as usize;
             list.defer_host_read(from as *const u8, n * 3 * stride, move || {
@@ -6667,16 +6685,28 @@ impl State {
                 let _mapped = crate::watch::title_memory_reading(from, n * 3 * stride);
                 // SAFETY: the scratch memory is the list's.
                 let dst = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, n * 6 * stride) };
-                if system_copy {
+                if let Some(piece) = piece {
                     // A piece's system copy may be gone by now: copied with
                     // a read that fails instead of faulting. Gone, the
                     // vertices are zeros: every vertex the same, triangles
                     // of no area, nothing drawn (but by a vertex shader
                     // that places vertices by `SV_VertexID`).
-                    let mut src = vec![0u8; n * 3 * stride];
-                    if crate::safecopy::copy_known(from as *const u8, src.as_mut_ptr(), src.len()) {
-                        crate::primitive::expand_rects(&src, dst, stride, &elements);
-                    } else {
+                    let len = n * 3 * stride;
+                    thread_local! {
+                        static SNAPSHOT: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+                    }
+                    let copied = SNAPSHOT.with_borrow_mut(|src| {
+                        if src.len() < len {
+                            piece.with_source(from, len, || Some(()))?;
+                            src.resize(len, 0);
+                        }
+                        piece.with_source(from, len, || {
+                            crate::safecopy::copy_known(from as *const u8, src.as_mut_ptr(), len).then_some(())
+                        })?;
+                        crate::primitive::expand_rects(&src[..len], dst, stride, &elements);
+                        Some(())
+                    });
+                    if copied.is_none() {
                         dst.fill(0);
                         crate::pieces::rects_gone();
                     }
@@ -6978,11 +7008,20 @@ impl State {
         #[cfg(feature = "diagnostics")]
         self.note_views(list, kind == DISPATCH, Some(if parts.is_some() { None } else { Some((arguments, len)) }));
         if kind == DISPATCH {
+            order_compute_output(list, p);
             DISPATCHED.fetch_add(1, Ordering::Relaxed);
         } else {
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+}
+
+fn order_compute_output(list: &HostList, pipeline: &HostPipeline) {
+    if let Some(wait) = pipeline.stages.first().and_then(|s| crate::barriers::Wait::after_compute(&s.shader.hash)) {
+        crate::barriers::wait(list, wait);
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| tracing::info!("window visibility: ordered the culling dispatch's writes on the GPU"));
     }
 }
 

@@ -204,9 +204,20 @@ impl Pending {
         // A pipeline made only for its blob, whose blob the warm manifest
         // names and is on disk, is passed over without being described
         // (`super::manifest`): no translation, no root signature.
-        let expected = if warming { super::manifest::expected(&self.key) } else { None };
+        let manifest_mode = super::manifest::mode();
+        let scope = OnceLock::new();
+        let replacement_scope = || {
+            *scope.get_or_init(|| super::manifest::replacement_scope(
+                self.shaders.iter().map(|shader| crate::shader_replace::entry_identity(&shader.hash)),
+            ))
+        };
+        let expected = if warming && manifest_mode != super::manifest::Mode::Off {
+            super::manifest::expected(&self.key, replacement_scope())
+        } else {
+            None
+        };
         let decision = super::manifest::warm_decision(
-            super::manifest::mode(),
+            manifest_mode,
             warming,
             expected.is_some(),
             expected.as_deref().is_some_and(super::blobs::on_disk),
@@ -225,7 +236,9 @@ impl Pending {
                     _ => true,
                 };
                 if made.is_some() || passed {
-                    super::manifest::note(&self.key, name);
+                    if manifest_mode != super::manifest::Mode::Off {
+                        super::manifest::note(&self.key, replacement_scope(), name);
+                    }
                 } else if !checked {
                     super::manifest::forget(&self.key);
                 }
@@ -237,7 +250,9 @@ impl Pending {
                 let made = host();
                 if made.is_some() {
                     let name = super::blobs::take_last_name();
-                    super::manifest::note(&self.key, name);
+                    if manifest_mode != super::manifest::Mode::Off {
+                        super::manifest::note(&self.key, replacement_scope(), name);
+                    }
                 }
                 made
             },

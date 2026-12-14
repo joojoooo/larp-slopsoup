@@ -230,7 +230,8 @@ pub fn ask(count: u32) -> u32 {
 
 /// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 XeSS; `None`: the default, DLSS where it
 /// can generate, else FSR), from any thread at any time; taken at the
-/// title's next present (XeSS uses Intel's proxy swap chain configured at start).
+/// title's next present. Switching to or from the XeSS proxy rebuilds the
+/// swap chain after the settings menu closes.
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
         match which {
@@ -239,6 +240,16 @@ pub fn ask_generator(which: Option<u32>) {
         },
         Relaxed,
     );
+}
+
+static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn set_settings_open(open: bool) {
+    SETTINGS_OPEN.store(open, std::sync::atomic::Ordering::Release);
+}
+
+pub(crate) fn settings_open() -> bool {
+    SETTINGS_OPEN.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Multiplier (`2..=4`) asked for when the UI selects XeSS Frame Generation (`4`) and a
@@ -282,7 +293,11 @@ pub fn status() -> String {
     }
     if ASKED_GENERATOR.load(Relaxed) == GENERATOR_XESS {
         return if crate::xefg::dlls_present() {
-            "XeSS Frame Generation: takes effect at next start (Intel proxy swap chain).".to_owned()
+            if settings_open() {
+                "XeSS Frame Generation: switches when F10 closes.".to_owned()
+            } else {
+                "XeSS Frame Generation: waiting for the Intel swap chain.".to_owned()
+            }
         } else {
             "XeSS Frame Generation: SDK DLLs not found (libxess_fg.dll / libxell.dll in bin\\xess or LARP_XESS_PATH).".to_owned()
         };

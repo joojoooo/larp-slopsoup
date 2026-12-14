@@ -14,9 +14,10 @@
 //! passed over by the manifest still has its blob checked on disk
 //! (`super::blobs::on_disk`), so a missing or deleted blob is made as before.
 //!
-//! The file, `warm-manifest-v1.bin` beside the blobs: [`MAGIC`], the
-//! identity (32 bytes), then records of 32 bytes: the title pipeline's key
-//! and its blob's name, 16 bytes each (both are 32 hex digits). A torn last
+//! The file, `warm-manifest-scoped.bin` beside the blobs: [`MAGIC`], the
+//! identity (32 bytes), then records of 48 bytes: the title pipeline's key
+//! its replacement scope and its blob's name, 16 bytes each. Shader replacement
+//! edits invalidate only the pipelines using the changed programs. A torn last
 //! record is ignored; of two records of one key the later wins. It is written
 //! whole, to a temporary name renamed over it, by whoever saves the list of
 //! creations (`super::blobs::save_created`), when something changed.
@@ -35,18 +36,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-const FILE: &str = "warm-manifest-v1.bin";
-const MAGIC: &[u8; 8] = b"VICMAN01";
+const FILE: &str = "warm-manifest-scoped.bin";
+const MAGIC: &[u8; 8] = b"VICMSCP1";
 /// The first of the identity's parts: a change of the format or of what a
 /// name follows from changes it.
-const VERSION: &[u8] = b"warm-manifest-v1";
+const VERSION: &[u8] = b"warm-manifest-scoped";
 const IDENTITY: usize = 32;
 const HEADER: usize = MAGIC.len() + IDENTITY;
-const RECORD: usize = 32;
+const RECORD: usize = 48;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 15] = [
+const RUNTIME_ONLY: [&str; 18] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -62,6 +63,9 @@ const RUNTIME_ONLY: [&str; 15] = [
     "LARP_CARD_TIMES",
     "LARP_FSR_FG_VERSION",
     "LARP_WARM_MANIFEST",
+    "LARP_DESCRIPTOR_STRIPES",
+    "LARP_COPY_MEMO",
+    "LARP_OPT_SKIP_UNTOUCHED_LISTS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
@@ -116,7 +120,31 @@ pub(crate) fn warm_decision(mode: Mode, warming: bool, listed: bool, on_disk: bo
 pub(crate) static SKIPPED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MISMATCHED: AtomicU64 = AtomicU64::new(0);
 
-type Entries = HashMap<[u8; 16], [u8; 16]>;
+pub(crate) type Scope = [u8; 16];
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Entry {
+    scope: Scope,
+    blob: [u8; 16],
+}
+
+type Entries = HashMap<[u8; 16], Entry>;
+
+pub(crate) fn replacement_scope<'a>(stages: impl Iterator<Item = Option<&'a [u8; 32]>>) -> Scope {
+    let mut hash = blake3::Hasher::new();
+    for stage in stages {
+        hash.update(&[u8::from(stage.is_some())]);
+        if let Some(stage) = stage {
+            hash.update(stage);
+        }
+    }
+    hash.finalize().as_bytes()[..16].try_into().unwrap()
+}
+
+fn matching_blob(entries: &Entries, key: &[u8; 16], scope: Scope) -> Option<[u8; 16]> {
+    let entry = entries.get(key)?;
+    (entry.scope == scope).then_some(entry.blob)
+}
 
 struct Loaded {
     mode: Mode,
@@ -188,28 +216,29 @@ pub(crate) fn mode() -> Mode {
 }
 
 /// The blob's name the manifest has for the title pipeline with `key`.
-pub(crate) fn expected(key: &str) -> Option<String> {
+pub(crate) fn expected(key: &str, scope: Scope) -> Option<String> {
     let loaded = MANIFEST.get()?;
     let key = hex16(key)?;
-    let name = *state(loaded).entries.get(&key)?;
+    let name = matching_blob(&state(loaded).entries, &key, scope)?;
     Some(to_hex(&name))
 }
 
 /// The title pipeline with `key` was made, loaded or passed over under the
 /// blob's name `name` (`blobs::take_last_name`). A key or name that is not
 /// 32 lower-case hex digits is not kept.
-pub(crate) fn note(key: &str, name: Option<String>) {
+pub(crate) fn note(key: &str, scope: Scope, name: Option<String>) {
     let Some(loaded) = MANIFEST.get() else { return };
     let mut state = state(loaded);
-    if name.as_deref().is_some_and(|n| note_into(&mut state.entries, key, n)) {
+    if name.as_deref().is_some_and(|n| note_into(&mut state.entries, key, scope, n)) {
         state.dirty = true;
     }
 }
 
 /// Puts `key`'s `name` in `entries`; whether that changed them.
-fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
-    let (Some(key), Some(name)) = (hex16(key), hex16(name)) else { return false };
-    entries.insert(key, name) != Some(name)
+fn note_into(entries: &mut Entries, key: &str, scope: Scope, name: &str) -> bool {
+    let (Some(key), Some(blob)) = (hex16(key), hex16(name)) else { return false };
+    let entry = Entry { scope, blob };
+    entries.insert(key, entry) != Some(entry)
 }
 
 /// Drops the entry of the title pipeline with `key`.
@@ -245,7 +274,7 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
 pub(crate) fn flush() -> Option<io::Result<usize>> {
     let loaded = MANIFEST.get()?;
     let _one = FLUSHING.lock().unwrap_or_else(|e| e.into_inner());
-    let entries: Vec<([u8; 16], [u8; 16])> = {
+    let entries: Vec<([u8; 16], Entry)> = {
         let mut state = state(loaded);
         if !state.dirty {
             return None;
@@ -280,23 +309,24 @@ fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
     let mut entries = Entries::new();
     // `chunks_exact` leaves a torn last record out.
     for record in bytes[HEADER..].chunks_exact(RECORD) {
-        let (key, name) = record.split_at(16);
-        if let (Ok(key), Ok(name)) = (key.try_into(), name.try_into()) {
-            entries.insert(key, name);
-        }
+        let key = record[..16].try_into().unwrap();
+        let scope = record[16..32].try_into().unwrap();
+        let blob = record[32..].try_into().unwrap();
+        entries.insert(key, Entry { scope, blob });
     }
     Some(entries)
 }
 
 /// The file of `entries` (in sorted order, so that one content is one file).
-fn encode(identity: &[u8; IDENTITY], mut entries: Vec<([u8; 16], [u8; 16])>) -> Vec<u8> {
+fn encode(identity: &[u8; IDENTITY], mut entries: Vec<([u8; 16], Entry)>) -> Vec<u8> {
     entries.sort_unstable();
     let mut bytes = Vec::with_capacity(HEADER + entries.len() * RECORD);
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(identity);
-    for (key, name) in entries {
+    for (key, entry) in entries {
         bytes.extend_from_slice(&key);
-        bytes.extend_from_slice(&name);
+        bytes.extend_from_slice(&entry.scope);
+        bytes.extend_from_slice(&entry.blob);
     }
     bytes
 }
@@ -304,7 +334,7 @@ fn encode(identity: &[u8; IDENTITY], mut entries: Vec<([u8; 16], [u8; 16])>) -> 
 /// Writes `bytes` to a temporary name beside `path`, renamed over it when
 /// whole: the file under `path` is always a whole one.
 fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_file_name(format!("warm-manifest-v1.{}.tmp", std::process::id()));
+    let tmp = path.with_file_name(format!("warm-manifest-scoped.{}.tmp", std::process::id()));
     let written = File::create(&tmp)
         .and_then(|mut file| {
             file.write_all(bytes)?;
@@ -355,7 +385,7 @@ struct Parts {
     /// translator is in [`Parts::exe`].
     translation: [u8; 32],
     diagnostics: bool,
-    /// The shader replacements (`crate::shader_replace::identity`).
+    /// The global replacement mode (`crate::shader_replace::identity`).
     replacements: [u8; 32],
     /// The loaded D3D12 runtime's modules: path, size and time.
     modules: [Vec<u8>; 2],
@@ -587,10 +617,32 @@ mod tests {
         [n; 16]
     }
 
+    fn entry(n: u8) -> Entry {
+        Entry { scope: [n + 1; 16], blob: name(n) }
+    }
+
+    #[test]
+    fn only_a_pipeline_using_the_edited_replacement_misses() {
+        let original = [1; 32];
+        let other = [2; 32];
+        let edited = [3; 32];
+        let before = replacement_scope([Some(&original), None].into_iter());
+        let unrelated = replacement_scope([Some(&other), None].into_iter());
+        let entries = Entries::from([
+            (name(1), Entry { scope: before, blob: name(11) }),
+            (name(2), Entry { scope: unrelated, blob: name(22) }),
+        ]);
+        let after = replacement_scope([Some(&edited), None].into_iter());
+        assert_eq!(matching_blob(&entries, &name(1), before), Some(name(11)));
+        assert_eq!(matching_blob(&entries, &name(1), after), None);
+        assert_eq!(matching_blob(&entries, &name(2), unrelated), Some(name(22)));
+        assert_eq!(matching_blob(&entries, &name(1), replacement_scope([None, None].into_iter())), None);
+    }
+
     #[test]
     fn the_file_round_trips_and_reads_safely() {
         let identity = [7u8; IDENTITY];
-        let entries = vec![(name(1), name(2)), (name(3), name(4)), (name(5), name(6))];
+        let entries = vec![(name(1), entry(2)), (name(3), entry(4)), (name(5), entry(6))];
         let bytes = encode(&identity, entries.clone());
         assert_eq!(bytes.len(), HEADER + 3 * RECORD);
         let expected: Entries = entries.iter().copied().collect();
@@ -614,8 +666,9 @@ mod tests {
         // Of two records of one key, the later wins.
         let mut twice = bytes.clone();
         twice.extend_from_slice(&name(3));
+        twice.extend_from_slice(&entry(9).scope);
         twice.extend_from_slice(&name(9));
-        assert_eq!(decode(&twice, &identity).unwrap().get(&name(3)), Some(&name(9)));
+        assert_eq!(decode(&twice, &identity).unwrap().get(&name(3)), Some(&entry(9)));
 
         // Written whole and read back.
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
@@ -635,8 +688,8 @@ mod tests {
         let name = "fedcba9876543210fedcba9876543210";
         assert_eq!(hex16(key).map(|b| to_hex(&b)).as_deref(), Some(key));
         let mut entries = Entries::new();
-        assert!(note_into(&mut entries, key, name));
-        assert!(!note_into(&mut entries, key, name), "the same entry is no change");
+        assert!(note_into(&mut entries, key, [0; 16], name));
+        assert!(!note_into(&mut entries, key, [0; 16], name), "the same entry is no change");
         for bad in [
             "",
             "abc",
@@ -647,11 +700,11 @@ mod tests {
             "0123456789abcdef0123456789abcdé",
         ] {
             assert_eq!(hex16(bad), None, "{bad:?}");
-            assert!(!note_into(&mut entries, bad, name));
-            assert!(!note_into(&mut entries, key, bad));
+            assert!(!note_into(&mut entries, bad, [0; 16], name));
+            assert!(!note_into(&mut entries, key, [0; 16], bad));
         }
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries.get(&hex16(key).unwrap()).map(to_hex).as_deref(), Some(name));
+        assert_eq!(entries.get(&hex16(key).unwrap()).map(|entry| to_hex(&entry.blob)).as_deref(), Some(name));
     }
 
     #[test]

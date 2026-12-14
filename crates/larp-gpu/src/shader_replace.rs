@@ -174,13 +174,11 @@ static UNTRANSLATED: AtomicU64 = AtomicU64::new(0);
 /// Programs replaced without a translation (an interface from the layout and the file).
 static WITHOUT: AtomicU64 = AtomicU64::new(0);
 
-/// What the folder [`open`] read holds, taken just before [`read`]: its path
-/// and every file in it, by name and bytes ([`folder_identity`]).
-static READ_IDENTITY: OnceLock<[u8; 32]> = OnceLock::new();
+/// Replacement and sidecar identities from the snapshot the renderer uses.
+static ENTRY_IDENTITIES: OnceLock<HashMap<ReplacementHash, [u8; 32]>> = OnceLock::new();
 
 /// What identifies the replacements this run uses, for the pipelines' warm
-/// manifest (`pipeline::manifest`): whether they are switched off, whether
-/// and why the folder was not read, and what it holds ([`READ_IDENTITY`]).
+/// manifest. Each pipeline separately keys the replacements it uses.
 pub(crate) fn identity() -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     hash.update(&[u8::from(switched_off())]);
@@ -194,36 +192,51 @@ pub(crate) fn identity() -> [u8; 32] {
         }
         Some(Ok(_)) => {
             hash.update(b"read");
-            hash.update(READ_IDENTITY.get().map_or(&[0u8; 32][..], |id| &id[..]));
         }
     }
     *hash.finalize().as_bytes()
 }
 
-/// The folder's path and its files, each by its name and its bytes, in sorted
-/// order; a file that does not read counts by its error's kind.
-fn folder_identity(dir: &Path) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new();
-    let mut part = |bytes: &[u8]| {
-        hash.update(&(bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    };
-    part(dir.as_os_str().as_encoded_bytes());
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        part(b": none");
-        return *hash.finalize().as_bytes();
-    };
-    let mut names: Vec<_> = entries.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name()).collect();
-    names.sort();
-    part(format!(": {}", names.len()).as_bytes());
-    for name in names {
-        part(name.as_encoded_bytes());
-        match std::fs::read(dir.join(&name)) {
-            Ok(bytes) => part(&bytes),
-            Err(e) => part(format!("unreadable: {:?}", e.kind()).as_bytes()),
-        }
+pub(crate) fn entry_identity(hash: &str) -> Option<&'static [u8; 32]> {
+    ENTRY_IDENTITIES.get()?.get(&ReplacementHash::parse(hash)?)
+}
+
+fn entry_identities(files: &HashMap<(ReplacementHash, &'static str), File>) -> HashMap<ReplacementHash, [u8; 32]> {
+    let mut identities = HashMap::new();
+    for &(program, _) in files.keys() {
+        identities.entry(program).or_insert_with(|| {
+            let mut hash = blake3::Hasher::new();
+            for (stage, _) in STAGES {
+                let Some(file) = files.get(&(program, stage)) else {
+                    hash.update(&[0]);
+                    continue;
+                };
+                hash.update(&[1, u8::from(file.heap)]);
+                hash.update(&(file.bytes.len() as u64).to_le_bytes());
+                hash.update(&file.bytes);
+                hash.update(&(file.views.len() as u64).to_le_bytes());
+                for view in &file.views {
+                    hash.update(&[view.k, view.slot, u8::from(view.positions)]);
+                    hash.update(&view.dword.to_le_bytes());
+                }
+                if let Some(interface) = &file.interface {
+                    hash.update(&[1, u8::from(interface.strides), u8::from(interface.group_base.is_some())]);
+                    hash.update(&interface.group_base.unwrap_or_default().to_le_bytes());
+                    hash.update(&(interface.samplers.len() as u64).to_le_bytes());
+                    for (words, comparison) in &interface.samplers {
+                        for word in words {
+                            hash.update(&word.to_le_bytes());
+                        }
+                        hash.update(&[u8::from(*comparison)]);
+                    }
+                } else {
+                    hash.update(&[0]);
+                }
+            }
+            *hash.finalize().as_bytes()
+        });
     }
-    *hash.finalize().as_bytes()
+    identities
 }
 
 /// The programs whose replacement in use picks structures from the view heap, by hash.
@@ -266,9 +279,9 @@ pub fn open() -> Result<(), String> {
                 return Ok(HashMap::new());
             }
             folder().and_then(|dir| {
-                // Before the files load: an edit while reading changes this, so it fails closed.
-                let _ = READ_IDENTITY.set(folder_identity(&dir));
-                read(&dir).map(compact)
+                let files = compact(read(&dir)?);
+                let _ = ENTRY_IDENTITIES.set(entry_identities(&files));
+                Ok(files)
             })
         })
         .as_ref()
@@ -1062,6 +1075,20 @@ mod tests {
         let (_, load) = source.split_once("uint _6363 = ").unwrap();
         assert_eq!(load.split_once(';').unwrap().0.trim(), "_65[0u]");
         assert!(source.contains("_190 ? _6363 : _6333"));
+    }
+
+    #[test]
+    fn checkerboard_shadow_raw_loads_apply_their_own_slot_shift() {
+        let source = include_str!("../../../shaders/replace/559d9f0184e15fe3.compute.hlsl");
+        // An outer shifted load cannot supply the shift of a nested lookup.
+        let mut loads = 0;
+        for tail in source.split("heap_srv_raw(").skip(1) {
+            let (slot, call) = tail.split_once(')').unwrap();
+            let Some(args) = call.strip_prefix(".Load<uint>(") else { continue };
+            assert!(args.starts_with(&format!("shifted({slot}, ")), "unshifted raw slot {slot}");
+            loads += 1;
+        }
+        assert_eq!(loads, 65);
     }
 
     #[test]

@@ -3822,7 +3822,7 @@ struct CardRange {
     /// As declared (title addresses), for the statistics.
     declared: (usize, usize),
     span: crate::shadow::CardSpan,
-    /// Its first piece's dword in the compare's results.
+    /// Its first piece's dword in the compare's results; unused when `compared` is false.
     at: u32,
     /// Whether the card compares it; else every piece is fetched.
     compared: bool,
@@ -3848,6 +3848,91 @@ struct CardPlan {
     /// The `CardInflight::landed` its [`CARD_FETCH`] was told: which of its
     /// tickets got a slot ([`inflight_gets_slot`]).
     inflight_landed: u32,
+}
+
+/// One compare (and optional in-flight fetch) for consecutive pieces of one buffer.
+struct PieceRun {
+    owner: usize,
+    skew: u32,
+    first: u32,
+    pieces: u32,
+    at: u32,
+}
+
+#[cfg(test)]
+#[path = "host/compare_landing_tests.rs"]
+mod compare_landing_tests;
+
+fn plan_pieces(
+    runs: &mut Vec<PieceRun>,
+    floor: usize,
+    owner: usize,
+    skew: u32,
+    first: u32,
+    pieces: u32,
+    next: &mut u32,
+    capacity: u64,
+) -> Option<u32> {
+    let end = first.checked_add(pieces)?;
+    if runs.len() > floor
+        && let Some(last) = runs.last_mut()
+        && last.skew == skew
+        && last.first <= first
+        && first <= last.first + last.pieces
+    {
+        let extra = end.saturating_sub(last.first + last.pieces);
+        if u64::from(*next) + u64::from(extra) > capacity {
+            return None;
+        }
+        last.pieces += extra;
+        *next += extra;
+        return Some(last.at + (first - last.first));
+    }
+    if u64::from(*next) + u64::from(pieces) > capacity {
+        return None;
+    }
+    let at = *next;
+    runs.push(PieceRun {
+        owner,
+        skew,
+        first,
+        pieces,
+        at,
+    });
+    *next += pieces;
+    Some(at)
+}
+
+#[cfg(test)]
+#[test]
+fn disjoint_declarations_share_flags_only_for_the_same_buffers_pieces() {
+    let mut runs = Vec::new();
+    let mut next = 7;
+    assert_eq!(plan_pieces(&mut runs, 0, 0, 0, 1, 2, &mut next, 12), Some(7));
+    assert_eq!(plan_pieces(&mut runs, 0, 1, 0, 2, 2, &mut next, 12), Some(8));
+    assert_eq!(plan_pieces(&mut runs, 0, 2, 0, 6, 1, &mut next, 12), Some(10));
+    assert_eq!(plan_pieces(&mut runs, 2, 3, 0, 6, 1, &mut next, 12), Some(11));
+    assert_eq!(plan_pieces(&mut runs, 2, 4, 0, 6, 2, &mut next, 12), None);
+    assert_eq!(plan_pieces(&mut runs, 2, 5, 0, 6, 1, &mut next, 12), Some(11));
+    assert_eq!(next, 12);
+    assert_eq!(
+        runs.iter()
+            .map(|r| (r.owner, r.first, r.pieces))
+            .collect::<Vec<_>>(),
+        [(0, 1, 3), (2, 6, 1), (3, 6, 1)]
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn different_skews_never_share_compare_flags() {
+    for first in [1, 2] { // overlapping and adjacent pieces
+        let mut runs = Vec::new();
+        let mut next = 0;
+        assert_eq!(plan_pieces(&mut runs, 0, 0, 4, 1, 1, &mut next, 2), Some(0));
+        assert_eq!(plan_pieces(&mut runs, 0, 1, 12, first, 1, &mut next, 2), Some(1));
+        assert_eq!(runs.iter().map(|r| (r.owner, r.skew)).collect::<Vec<_>>(), [(0, 4), (1, 12)]);
+    }
 }
 
 /// What made a copy or fill step (`Step::Copy`, `Step::Fill`), for the
@@ -8568,7 +8653,9 @@ impl Host {
         // Each byte once, as the copy-back joins the declared ranges. The
         // results go behind those of plans still in the air.
         let mut at = work.taken;
+        let mut compares = Vec::new();
         for (shadow, ranges) in &declared {
+            let floor = compares.len();
             let mut sorted = ranges.clone();
             sorted.sort_unstable();
             let mut spans: Vec<(usize, usize)> = Vec::new();
@@ -8583,23 +8670,22 @@ impl Host {
                 let Some(span) = shadow.card_span(from, to) else {
                     continue;
                 };
-                let compared = twin && u64::from(at + span.pieces) * 4 <= work.differs.2;
+                let result = twin.then(|| plan_pieces(
+                    &mut compares, floor, plan.ranges.len(), span.skew, span.first, span.pieces, &mut at, work.differs.2 / 4,
+                )).flatten();
                 plan.ranges.push(CardRange {
                     shadow: shadow.clone(),
                     declared: (from, to),
                     span,
-                    at,
-                    compared,
+                    at: result.unwrap_or(0),
+                    compared: result.is_some(),
                 });
-                if compared {
-                    at += span.pieces;
-                }
             }
         }
         work.taken = at;
         let compute_check = queue == crate::queues::COMPUTE && crate::queues::async_compute();
         let check_slot = usize::from(compute_check);
-        if plan.ranges.iter().any(|r| r.compared) {
+        if !compares.is_empty() {
             let Some(check) = work.check[check_slot].pop().or_else(|| self.own_pair_for(compute_check)) else {
                 fail(format_args!("no host list for the compare of host copies in the card's memory"));
             };
@@ -8625,16 +8711,17 @@ impl Host {
                     list.SetComputeRootSignature(&work.root);
                     list.SetPipelineState(&work.pso);
                     list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
-                    for r in plan.ranges.iter().filter(|r| r.compared) {
+                    for run in &compares {
+                        let r = &plan.ranges[run.owner];
                         let Some((_, Some(before), size)) = r.shadow.card_sides() else {
                             continue;
                         };
                         let store = flown;
-                        let constants = [r.span.first, r.span.skew, size as u32, r.span.pieces, r.at * 4, if store { 2 } else { 1 }];
+                        let constants = [run.first, run.skew, size as u32, run.pieces, run.at * 4, if store { 2 } else { 1 }];
                         list.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
                         list.SetComputeRootShaderResourceView(1, r.shadow.buffer.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(2, before.GetGPUVirtualAddress());
-                        list.Dispatch(r.span.pieces, 1, 1);
+                        list.Dispatch(run.pieces, 1, 1);
                         CARD_PASSES[2].fetch_add(1, Ordering::Relaxed);
                     }
                     // The fetch inside the flight (`inflight_fetch`): behind
@@ -8656,14 +8743,15 @@ impl Host {
                         list.SetComputeRootUnorderedAccessView(3, inflight.table.0.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(4, inflight.fetched.0.GetGPUVirtualAddress());
                         let mut every = true;
-                        for r in plan.ranges.iter().filter(|r| r.compared) {
+                        for run in &compares {
+                            let r = &plan.ranges[run.owner];
                             let Some((_, Some(_), size)) = r.shadow.card_sides() else {
                                 every = false;
                                 continue;
                             };
-                            let groups = r.span.pieces.clamp(1, 65535);
+                            let groups = run.pieces.clamp(1, 65535);
                             let constants =
-                                [r.span.first, r.span.skew, size as u32, r.span.pieces, r.at * 4, inflight.landed, inflight.fetched.2, groups];
+                                [run.first, run.skew, size as u32, run.pieces, run.at * 4, inflight.landed, inflight.fetched.2, groups];
                             list.SetComputeRoot32BitConstants(0, 8, constants.as_ptr().cast(), 0);
                             list.SetComputeRootShaderResourceView(1, r.shadow.buffer.GetGPUVirtualAddress());
                             list.Dispatch(groups, 1, 1);
@@ -13828,6 +13916,7 @@ struct Presenter {
     // Drop the returned DXGI proxy before its XeSS context.
     swap_chain: IDXGISwapChain3,
     xefg: Option<crate::xefg::Running>,
+    requested_xess: bool,
     /// With a present queue of its own: the plain present's way into the
     /// swap chain's buffers.
     relay: Option<Relay>,
@@ -13841,6 +13930,21 @@ struct Presenter {
     ahead: Vec<(HostList, u64)>,
     hwnd: HWND,
     meter: Meter,
+}
+
+/// Only crossing the XeSS boundary needs a different swap chain. Compare
+/// with the previous request so SDK failures don't cause a rebuild loop.
+fn replace_xess_swap_chain(previous: bool, requested: bool, settings_open: bool) -> bool {
+    !settings_open && previous != requested
+}
+
+#[test]
+fn xess_swap_chain_changes_once_after_the_settings_menu_closes() {
+    for previous in [false, true] {
+        assert!(!replace_xess_swap_chain(previous, !previous, true));
+        assert!(replace_xess_swap_chain(previous, !previous, false));
+        assert!(!replace_xess_swap_chain(previous, previous, false));
+    }
 }
 
 /// The profiler's plots (`larp_tracy`), at each present: the frame's
@@ -14533,6 +14637,20 @@ mod meter_tests {
 
 }
 
+fn xefg_scene_copy_needed(separate_planes: bool, hdr: bool, has_captured_scene: bool) -> bool {
+    separate_planes || (hdr && !has_captured_scene)
+}
+
+#[test]
+fn xefg_hdr_falls_back_to_the_pre_overlay_picture() {
+    assert!(xefg_scene_copy_needed(false, true, false));
+    assert!(!xefg_scene_copy_needed(false, true, true));
+    assert!(!xefg_scene_copy_needed(false, false, false));
+    assert!(!xefg_scene_copy_needed(false, false, true));
+    assert!(xefg_scene_copy_needed(true, false, false));
+    assert!(xefg_scene_copy_needed(true, true, false));
+}
+
 impl Host {
     /// Shows `shown`, a title texture's host copy, as frame `frame` (saved
     /// if captures are on), with the planes `over` laid over it in their
@@ -14622,28 +14740,32 @@ impl Host {
             }
         }
         let mut presenter = self.presenter.lock().unwrap_or_else(|e| e.into_inner());
+        let requested_xess = crate::xefg::requested();
+        let mut reuse_window = None;
         // The window the swap chain was made for can be destroyed after it
         // (#1325: the title's first window went at frame 3 and another took
         // its place). Presents to a dead window show nothing, so the visible
         // one stayed white: make the swap chain again for the current window.
-        if let Some(p) = presenter.as_ref()
-            // IsWindow alone can succeed for a recycled handle.
-            && (SHOWN_IN.load(Ordering::Acquire) != p.hwnd.0 as usize || !window_alive(p.hwnd))
-        {
-            tracing::warn!(
-                hwnd = format_args!("{:p}", p.hwnd.0),
-                frame,
-                "swap chain: its window was destroyed; making it again for the title's current window"
-            );
-            // As before a resize: nothing of ours still holds a back buffer.
-            settle_now(WHY_SYNC);
-            crate::dlssfg::release_swap_chain();
-            // Also retire windows whose destruction we did not observe.
-            window_destroyed(p.hwnd.0);
-            *presenter = None;
+        if let Some(p) = presenter.as_ref() {
+            let window_gone = SHOWN_IN.load(Ordering::Acquire) != p.hwnd.0 as usize || !window_alive(p.hwnd);
+            let switching = replace_xess_swap_chain(p.requested_xess, requested_xess, crate::dlssfg::settings_open());
+            if window_gone || switching {
+                settle_now(WHY_SYNC);
+                if !self.present_idle() {
+                    return None;
+                }
+                crate::dlssfg::release_swap_chain();
+                if window_gone {
+                    window_destroyed(p.hwnd.0);
+                } else {
+                    reuse_window = Some(p.hwnd);
+                }
+                tracing::info!(frame, window_gone, requested_xess, "swap chain: replacing the presenter");
+                *presenter = None;
+            }
         }
         if presenter.is_none() {
-            *presenter = match self.presenter(width, height, format) {
+            *presenter = match self.presenter(width, height, format, reuse_window, requested_xess) {
                 Ok(p) => Some(p),
                 Err(e) => {
                     tracing::warn!(error = %e, "swap chain: not made");
@@ -14762,22 +14884,27 @@ impl Host {
                 to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                 list.CopyResource(&target, texture);
             }
-            let mut plane_hudless = None;
-            if drawn {
+            if !whole {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                if !whole {
-                    crate::planes::record(self, list, &target, [width, height], format, texture, format, false);
-                }
-                if xefg_active && !over.is_empty()
-                    && let Some(bare) = crate::xefg::hudless_like(&target)
-                {
-                    to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                    list.ResourceBarrier(&[transition(&bare, crate::xefg::HUDLESS_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
-                    list.CopyResource(&bare, &target);
-                    list.ResourceBarrier(&[transition(&bare, D3D12_RESOURCE_STATE_COPY_DEST, crate::xefg::HUDLESS_REST)]);
-                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                    plane_hudless = Some(bare);
-                }
+                crate::planes::record(self, list, &target, [width, height], format, texture, format, false);
+            }
+            let captured_scene = captured_hudless.as_ref().filter(|bare| {
+                let d = bare.GetDesc();
+                over.is_empty() && whole && d.Format == format && d.Width == u64::from(width) && d.Height == height
+            });
+            let mut plane_hudless = None;
+            if xefg_active
+                && xefg_scene_copy_needed(!over.is_empty(), crate::hdr::hdr_active(), captured_scene.is_some())
+                && let Some(bare) = crate::xefg::hudless_like(&target)
+            {
+                to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                list.ResourceBarrier(&[transition(&bare, crate::xefg::HUDLESS_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                list.CopyResource(&bare, &target);
+                list.ResourceBarrier(&[transition(&bare, D3D12_RESOURCE_STATE_COPY_DEST, crate::xefg::HUDLESS_REST)]);
+                plane_hudless = Some(bare);
+            }
+            if !over.is_empty() {
+                to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 for plane in &over {
                     crate::planes::record(self, list, &target, [width, height], format, &plane.0.texture, plane.1, true);
                 }
@@ -14811,16 +14938,11 @@ impl Host {
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
             if let Some(xefg) = &mut p.xefg {
-                let single = captured_hudless.as_ref().filter(|bare| {
-                    let d = bare.GetDesc();
-                    over.is_empty() && whole && d.Format == format
-                        && d.Width == u64::from(width) && d.Height == height
-                });
-                if let Some(bare) = single {
+                if let Some(bare) = captured_scene {
                     copy.hold(Box::new(std::sync::Arc::clone(bare)));
                 }
                 let hudless = plane_hudless.as_ref().map(|bare| (bare, crate::xefg::HUDLESS_REST))
-                    .or_else(|| single.map(|bare| (bare.as_ref(), D3D12_RESOURCE_STATE_COPY_DEST)));
+                    .or_else(|| captured_scene.map(|bare| (bare.as_ref(), D3D12_RESOURCE_STATE_COPY_DEST)));
                 crate::xefg::tag(xefg, copy, hudless, [width, height]);
             }
             crate::cardzones::layer_close(list);
@@ -14883,8 +15005,10 @@ impl Host {
         width: u32,
         height: u32,
         format: DXGI_FORMAT,
+        reuse_window: Option<HWND>,
+        requested_xess: bool,
     ) -> windows::core::Result<Presenter> {
-        let hwnd = match title_window() {
+        let hwnd = match reuse_window.or_else(title_window) {
             Some(hwnd) => hwnd,
             None => window(width, height)?,
         };
@@ -14917,13 +15041,14 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
-            let (swap_chain, xefg) = match crate::xefg::swap_chain(
+            let proxy = requested_xess.then(|| crate::xefg::swap_chain(
                 &factory,
                 &self.device,
                 &self.queues[crate::queues::GRAPHICS],
                 hwnd,
                 &desc,
-            ) {
+            )).flatten();
+            let (swap_chain, xefg) = match proxy {
                 Some((chain, context)) => (chain, Some(context)),
                 None => (
                     factory
@@ -14980,6 +15105,7 @@ impl Host {
             Ok(Presenter {
                 swap_chain,
                 xefg,
+                requested_xess,
                 relay,
                 width,
                 height,
