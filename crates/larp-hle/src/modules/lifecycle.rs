@@ -202,7 +202,8 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
             mnk::on_raw_input(lparam);
             return Some(0);
         }
-        wm::WM_SETCURSOR if mnk::native_mouse_enabled() && (lparam & 0xffff) == wm::HTCLIENT as isize => {
+        wm::WM_SETCURSOR if mnk::native_mouse_enabled() && (lparam & 0xffff) == wm::HTCLIENT as isize
+            && unsafe { wm::GetForegroundWindow() == hwnd } => {
             // SAFETY: plain cursor calls on the window's thread.
             unsafe {
                 wm::SetCursor(if mnk::mouse_captured() {

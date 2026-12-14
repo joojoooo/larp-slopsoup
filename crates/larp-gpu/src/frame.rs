@@ -28,6 +28,7 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 struct Clock {
     start: Instant,
     interval: Duration,
+    title_interval: Duration,
     /// The tick number at `start` (ticks go on across interval changes).
     first: u64,
 }
@@ -37,7 +38,17 @@ static FRAME: AtomicU64 = AtomicU64::new(0);
 static FRAME_CAP: AtomicU32 = AtomicU32::new(0);
 
 pub fn set_cap(rate: Option<u32>) {
-    FRAME_CAP.store(rate.unwrap_or(0), Ordering::Relaxed);
+    let rate = rate.unwrap_or(0);
+    let mut clock = clock();
+    FRAME_CAP.store(rate, Ordering::Relaxed);
+    if let Some(clock) = clock.as_mut() {
+        let interval = capped_interval(clock.title_interval, cap_for(rate));
+        if clock.interval != interval {
+            clock.first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
+            clock.start = Instant::now();
+            clock.interval = interval;
+        }
+    }
 }
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
@@ -60,6 +71,7 @@ pub(crate) extern "system" fn set_interval(
     };
     // The title rounds its interval to a whole fraction of the display rate.
     // A cap of 40 FPS can otherwise become 60 FPS on a 60 Hz display.
+    let mut clock = clock();
     let interval = capped_interval(asked, cap_for(FRAME_CAP.load(Ordering::Relaxed)));
     tracing::info!(?asked, ?interval, "frame interval: asked by the title");
     // A new interval starts from now, after the last tick handed out.
@@ -68,9 +80,10 @@ pub(crate) extern "system" fn set_interval(
         .map(|t| t.load(Ordering::Relaxed))
         .max()
         .unwrap_or(0);
-    *clock() = Some(Clock {
+    *clock = Some(Clock {
         start: Instant::now(),
         interval,
+        title_interval: asked,
         first,
     });
     S_OK
@@ -166,6 +179,7 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),
         interval: SIXTIETH,
+        title_interval: SIXTIETH,
         first: 0,
     });
     let elapsed = c.start.elapsed().as_nanos();

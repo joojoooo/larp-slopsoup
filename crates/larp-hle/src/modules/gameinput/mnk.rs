@@ -595,6 +595,8 @@ static CAPTURED: AtomicBool = AtomicBool::new(false);
 static USER_WANTS: AtomicBool = AtomicBool::new(true);
 /// The mouse buttons the window's messages have seen down (bit = virtual key 1, 2, 4).
 static LATCHED: AtomicU32 = AtomicU32::new(0);
+static PRESSED: AtomicU32 = AtomicU32::new(0);
+static POINTER_LIVE: AtomicBool = AtomicBool::new(false);
 /// Buttons held when the mouse was taken: not given to the title until let go.
 static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 /// The block and time of the last delta handed out, and the delta: both of
@@ -711,7 +713,7 @@ pub(crate) fn on_raw_input(lparam: isize) {
             size_of::<RAWINPUTHEADER>() as u32,
         )
     };
-    if read == u32::MAX || (read as usize) < size_of::<RAWINPUTHEADER>() {
+    if read == u32::MAX || (read as usize) < size_of::<RAWINPUT>() {
         return;
     }
     // SAFETY: 8-byte aligned, holds at least the header.
@@ -722,7 +724,8 @@ pub(crate) fn on_raw_input(lparam: isize) {
     // SAFETY: a mouse's data.
     let mouse = unsafe { &raw.data.mouse };
     // Absolute pointers (tablets, remote desktop) give positions, not motion: left out.
-    if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 {
+    if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && (mouse.lLastX != 0 || mouse.lLastY != 0) {
+        POINTER_LIVE.store(true, Ordering::Relaxed);
         RAW_DX.fetch_add(mouse.lLastX, Ordering::Relaxed);
         RAW_DY.fetch_add(mouse.lLastY, Ordering::Relaxed);
     }
@@ -789,6 +792,7 @@ fn apply_capture(capture: bool) {
     }
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
+    PRESSED.store(0, Ordering::Relaxed);
     MINIGAME_STICK.store(false, Ordering::Release);
     let mut stick = lock(&MOUSE_STICK);
     *stick = MouseStick { mode: MouseStickMode::Camera, x: 0.0, y: 0.0 };
@@ -830,7 +834,11 @@ pub(crate) fn on_button(message: u32) -> bool {
         _ => return false,
     };
     if down {
+        POINTER_LIVE.store(true, Ordering::Relaxed);
         LATCHED.fetch_or(bit, Ordering::Relaxed);
+        if mouse_captured() {
+            PRESSED.fetch_or(bit & !SWALLOWED.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
     } else {
         LATCHED.fetch_and(!bit, Ordering::Relaxed);
         SWALLOWED.fetch_and(!bit, Ordering::Relaxed);
@@ -846,7 +854,14 @@ pub(crate) fn on_button(message: u32) -> bool {
 /// The window lost the focus: no button-up messages are coming.
 pub(crate) fn on_focus_lost() {
     LATCHED.store(0, Ordering::Relaxed);
+    PRESSED.store(0, Ordering::Relaxed);
+    POINTER_LIVE.store(false, Ordering::Relaxed);
+    crate::mapmouse::release();
     apply_capture(false);
+}
+
+pub(super) fn input_pending() -> bool {
+    POINTER_LIVE.swap(false, Ordering::Relaxed)
 }
 
 /// F6: let the mouse go, or take it back.
@@ -889,7 +904,8 @@ fn mouse_pad(seat: VehicleSeat, minigame: bool) -> PadState {
     if !mouse_captured() {
         return pad;
     }
-    let held = LATCHED.load(Ordering::Relaxed) & !SWALLOWED.load(Ordering::Relaxed);
+    let held = (LATCHED.load(Ordering::Relaxed) & !SWALLOWED.load(Ordering::Relaxed))
+        | PRESSED.swap(0, Ordering::Relaxed);
     let (lmb, rmb, mmb) = (held & 1 << 1 != 0, held & 1 << 2 != 0, held & 1 << 4 != 0);
     if mmb {
         pad.buttons |= RIGHT_STICK;
@@ -914,8 +930,12 @@ fn mouse_pad(seat: VehicleSeat, minigame: bool) -> PadState {
 /// or lets it go for what is on the screen.
 pub(super) fn pad(keys: &[KeyState]) -> PadState {
     let seat = mousehook::vehicle_seat();
-    let minigame = mouse_captured() && keys.iter().any(|key| same_key(0x12, key.virtual_key));
+    let minigame = mouse_captured() && (mousehook::minigame_active()
+        || keys.iter().any(|key| same_key(0x12, key.virtual_key)));
     let mut k = stand_in_pad(keys, if minigame { VehicleSeat::None } else { seat });
+    if keys.iter().any(|key| key.virtual_key == 0x14) {
+        k.buttons |= super::FOCUS_BINDING;
+    }
     (k.left_x, k.left_y) = super::unit_stick(k.left_x, k.left_y);
     (k.right_x, k.right_y) = keyboard_stick(keys, &BINDINGS);
     let m = mouse_pad(seat, minigame);

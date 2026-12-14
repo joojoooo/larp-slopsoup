@@ -211,6 +211,7 @@ unsafe fn text(s: *const c_char) -> String {
 #[derive(Clone, Copy)]
 struct Snapshot {
     state: PadState,
+    playstation: bool,
     /// What is down, in [`Packets`]' layout.
     down: u32,
     /// The changes of the slot's state the thread has seen.
@@ -231,6 +232,7 @@ struct Shared {
 pub(super) struct Sdl {
     shared: Arc<Shared>,
     packets: Packets,
+    playstation: [bool; PADS],
 }
 
 impl Source for Sdl {
@@ -239,12 +241,17 @@ impl Source for Sdl {
             self.packets.gone(slot);
             return None;
         };
+        self.playstation[slot] = pad.playstation;
         self.packets.read(slot, pad.changes, pad.down, &pad.state);
         Some(pad.state)
     }
 
     fn keys(&mut self) -> Vec<KeyState> {
         host::keys()
+    }
+
+    fn is_playstation(&self, slot: usize) -> bool {
+        self.playstation[slot]
     }
 
     /// Leaves the speeds for the thread, which owns SDL.
@@ -279,6 +286,7 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
             Ok(Box::new(Sdl {
                 shared,
                 packets: Packets::default(),
+                playstation: [false; PADS],
             }))
         }
         Ok(Err(why)) => Err(why),
@@ -327,6 +335,7 @@ struct Pad {
     id: u32,
     gamepad: Gamepad,
     name: String,
+    playstation: bool,
     raw: Raw,
     /// The speeds being held, and when they were last sent.
     rumble: Option<((u16, u16), Instant)>,
@@ -487,17 +496,23 @@ impl Thread<'_> {
             // SAFETY: an open gamepad; its name or null.
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
             tracing::info!(slot, "host pads: connected: {name}");
+            let normalized = name.to_ascii_lowercase();
+            let playstation = ["playstation", "dualshock", "dualsense", "ps4 controller", "ps5 controller"]
+                .iter()
+                .any(|tag| normalized.contains(tag));
             let raw = Raw::read(&self.api, gamepad);
             self.pads[slot] = Some(Pad {
                 id,
                 gamepad,
                 name,
+                playstation,
                 raw,
                 rumble: None,
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
                 state: raw.state(),
+                playstation,
                 down: raw.down(),
                 changes: self.changes[slot],
             });
@@ -517,6 +532,7 @@ impl Thread<'_> {
                 self.changes[slot] = self.changes[slot].wrapping_add(1);
                 changed[slot] = Some(Snapshot {
                     state: raw.state(),
+                    playstation: pad.playstation,
                     down: raw.down(),
                     changes: self.changes[slot],
                 });

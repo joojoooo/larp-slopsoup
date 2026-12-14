@@ -52,7 +52,9 @@ pub fn mnk_enabled() -> bool {
 static RAW_DX: AtomicI32 = AtomicI32::new(0);
 static RAW_DY: AtomicI32 = AtomicI32::new(0);
 static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
+static WHEEL_GAP: AtomicBool = AtomicBool::new(false);
 static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
+static POINTER_LIVE: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
@@ -71,6 +73,8 @@ const MB_RIGHT: u32 = 1 << 1;
 const MB_MIDDLE: u32 = 1 << 2;
 const MB_X1: u32 = 1 << 3;
 const MB_X2: u32 = 1 << 4;
+const HELD_BUTTONS: u32 = MB_LEFT | MB_RIGHT | MB_MIDDLE | MB_X1 | MB_X2;
+const PRESSED_SHIFT: u32 = 16;
 
 struct Bindings {
     // Map of virtual key code -> button bit
@@ -82,6 +86,7 @@ struct Bindings {
     move_left: u8,
     move_right: u8,
     right_stick: [u8; 4],
+    drag: [u8; 2],
     melee_mouse: u32,
 }
 
@@ -99,6 +104,11 @@ fn parse_vk(name: &str) -> Option<u8> {
         }
     }
     match s.as_str() {
+        "MOUSE1" | "LMB" => Some(1),
+        "MOUSE2" | "RMB" => Some(2),
+        "MOUSE3" | "MMB" => Some(4),
+        "MOUSE4" | "X1" => Some(5),
+        "MOUSE5" | "X2" => Some(6),
         "SPACE" | "SPACEBAR" => Some(0x20),
         "SHIFT" => Some(0x10),
         "LSHIFT" | "LEFT_SHIFT" | "LEFTSHIFT" => Some(0xA0),
@@ -252,6 +262,7 @@ fn load_config() -> &'static Bindings {
         push_bind(&["rb", "cover"], b'Q', RIGHT_SHOULDER);
         push_bind(&["ls", "crouch"], 0x11, LEFT_STICK);
         push_bind(&["rs", "look_behind"], b'C', RIGHT_STICK);
+        push_bind(&["focus"], 0x14, super::FOCUS_BINDING);
         push_bind(&["dpadup", "dpad_up"], 0x26, UP);
         push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
         push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
@@ -289,6 +300,7 @@ fn load_config() -> &'static Bindings {
             move_left: single_key(&["moveleft", "move_left"], b'A'),
             move_right: single_key(&["moveright", "move_right"], b'D'),
             melee_mouse,
+            drag: [single_key(&["left_stick_drag"], 0), single_key(&["right_stick_drag"], 0)],
             right_stick: [
                 single_key(&["right_stick_left", "rightstickleft", "lookleft"], b'J'),
                 single_key(&["right_stick_right", "rightstickright", "lookright"], b'L'),
@@ -349,6 +361,8 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
         } else {
             ClipCursor(std::ptr::null());
             MOUSE_BUTTONS.store(0, Ordering::Relaxed);
+            WHEEL_ACCUM.store(0, Ordering::Relaxed);
+            WHEEL_GAP.store(false, Ordering::Relaxed);
             RAW_DX.store(0, Ordering::Relaxed);
             RAW_DY.store(0, Ordering::Relaxed);
             if let Ok(mut f) = LOOK_FILTER.lock() {
@@ -400,6 +414,17 @@ fn should_hide_pad_cursor(message: u32, lparam: isize, foreground: bool) -> bool
     message == wm::WM_SETCURSOR && foreground && (lparam as u16) == wm::HTCLIENT as u16
 }
 
+pub(super) fn input_pending() -> bool {
+    POINTER_LIVE.swap(false, Ordering::Relaxed)
+}
+
+fn mouse_press(bit: u32, capture: bool) {
+    POINTER_LIVE.store(true, Ordering::Relaxed);
+    if capture {
+        MOUSE_BUTTONS.fetch_or(bit | (bit << PRESSED_SHIFT), Ordering::Relaxed);
+    }
+}
+
 #[cfg(windows)]
 pub fn handle_window_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
@@ -424,6 +449,10 @@ pub fn handle_window_message(
     }
     let lost = matches!(message, wm::WM_KILLFOCUS | wm::WM_NCDESTROY)
         || (message == wm::WM_ACTIVATE && wparam & 0xffff == wm::WA_INACTIVE as usize);
+    if lost {
+        crate::mapmouse::release();
+        POINTER_LIVE.store(false, Ordering::Relaxed);
+    }
     let (capture, hidden) = if lost { (false, false) } else { cursor_policy_for(hwnd) };
     if !REGISTERED.load(Ordering::Relaxed) && foreground {
         register_raw_mouse(hwnd);
@@ -451,7 +480,7 @@ pub fn handle_window_message(
     }
     match message {
         wm::WM_LBUTTONDOWN => {
-            MOUSE_BUTTONS.fetch_or(MB_LEFT, Ordering::Relaxed);
+            mouse_press(MB_LEFT, capture);
             false
         }
         wm::WM_LBUTTONUP => {
@@ -459,7 +488,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_RBUTTONDOWN => {
-            MOUSE_BUTTONS.fetch_or(MB_RIGHT, Ordering::Relaxed);
+            mouse_press(MB_RIGHT, capture);
             false
         }
         wm::WM_RBUTTONUP => {
@@ -467,7 +496,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MBUTTONDOWN => {
-            MOUSE_BUTTONS.fetch_or(MB_MIDDLE, Ordering::Relaxed);
+            mouse_press(MB_MIDDLE, capture);
             false
         }
         wm::WM_MBUTTONUP => {
@@ -477,9 +506,9 @@ pub fn handle_window_message(
         wm::WM_XBUTTONDOWN => {
             let hi = (wparam >> 16) as u16;
             if hi == 1 {
-                MOUSE_BUTTONS.fetch_or(MB_X1, Ordering::Relaxed);
+                mouse_press(MB_X1, capture);
             } else if hi == 2 {
-                MOUSE_BUTTONS.fetch_or(MB_X2, Ordering::Relaxed);
+                mouse_press(MB_X2, capture);
             }
             false
         }
@@ -493,6 +522,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MOUSEWHEEL => {
+            POINTER_LIVE.store(true, Ordering::Relaxed);
             if !crate::mapmouse::wheel(wparam) && CAPTURED.load(Ordering::Relaxed) {
                 let delta = ((wparam >> 16) as u16) as i16;
                 let signed = if WHEEL_INVERT.load(Ordering::Relaxed) {
@@ -500,12 +530,13 @@ pub fn handle_window_message(
                 } else {
                     i32::from(delta)
                 };
-                WHEEL_ACCUM.fetch_add(signed, Ordering::Relaxed);
+                let _ = WHEEL_ACCUM.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
+                    |n| Some((n + signed).clamp(-960, 960)));
             }
             false
         }
         wm::WM_INPUT => {
-            if !CAPTURED.load(Ordering::Relaxed) {
+            if !foreground {
                 return false;
             }
             let mut raw = std::mem::MaybeUninit::<RAWINPUT>::zeroed();
@@ -519,14 +550,17 @@ pub fn handle_window_message(
                     size_of::<RAWINPUTHEADER>() as u32,
                 )
             };
-            if got != u32::MAX {
+            if got != u32::MAX && got >= size_of::<RAWINPUT>() as u32 {
                 let raw = unsafe { raw.assume_init() };
                 if raw.header.dwType == RIM_TYPEMOUSE as u32 {
                     let m = unsafe { raw.data.mouse };
-                    if (m.usFlags & 1) == 0 {
+                    if (m.usFlags & 1) == 0 && (m.lLastX != 0 || m.lLastY != 0) {
+                        POINTER_LIVE.store(true, Ordering::Relaxed);
                         // Relative motion
-                        RAW_DX.fetch_add(m.lLastX, Ordering::Relaxed);
-                        RAW_DY.fetch_add(m.lLastY, Ordering::Relaxed);
+                        if capture {
+                            RAW_DX.fetch_add(m.lLastX, Ordering::Relaxed);
+                            RAW_DY.fetch_add(m.lLastY, Ordering::Relaxed);
+                        }
                     }
                 }
             }
@@ -563,6 +597,41 @@ static LOOK_FILTER: Mutex<LookFilter> = Mutex::new(LookFilter {
     vy: 0.0,
     last: None,
     last_motion: None,
+});
+
+#[derive(Default)]
+struct PuzzleDrag {
+    stick: [Option<(f32, f32)>; 2],
+    held: [bool; 2],
+    last: usize,
+}
+
+impl PuzzleDrag {
+    fn update(&mut self, held: [bool; 2], automatic: bool, freeze: bool, motion: (f32, f32)) {
+        for (i, &down) in held.iter().enumerate() {
+            if down && !self.held[i] {
+                self.last = i;
+            }
+            if !down && !(i == 1 && automatic) {
+                self.stick[i] = None;
+            }
+        }
+        self.held = held;
+        if let Some(target) = [self.last, 1 - self.last].into_iter().find(|&i| held[i])
+            .or(automatic.then_some(1))
+        {
+            let (x, y) = self.stick[target].get_or_insert((0.0, 0.0));
+            if target != 1 || !freeze {
+                (*x, *y) = super::unit_stick(*x + motion.0, *y + motion.1);
+            }
+        }
+    }
+}
+
+static PUZZLE_DRAG: Mutex<PuzzleDrag> = Mutex::new(PuzzleDrag {
+    stick: [None; 2],
+    held: [false; 2],
+    last: 1,
 });
 
 /// Converts raw mouse counts into a responsive right-stick vector using Darner's
@@ -628,11 +697,14 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         .filter(|(vk, _)| on(*vk) != 0.0)
         .fold(0u32, |all, (_, bit)| all | bit);
 
-    let mb = if CAPTURED.load(Ordering::Relaxed) {
-        MOUSE_BUTTONS.load(Ordering::Relaxed)
+    let captured = mouse_captured();
+    let mb = if captured {
+        MOUSE_BUTTONS.fetch_and(HELD_BUTTONS, Ordering::Relaxed)
     } else {
         0
     };
+    let held = mb & HELD_BUTTONS;
+    let mb = held | (mb >> PRESSED_SHIFT);
     if mb & MB_MIDDLE != 0 {
         buttons |= RIGHT_STICK;
     }
@@ -647,11 +719,13 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         buttons |= RIGHT_SHOULDER;
     }
 
-    let wheel = WHEEL_ACCUM.swap(0, Ordering::Relaxed);
-    if wheel > 0 {
-        buttons |= LEFT;
-    } else if wheel < 0 {
-        buttons |= RIGHT;
+    if captured && !WHEEL_GAP.swap(false, Ordering::Relaxed) {
+        if let Ok(wheel) = WHEEL_ACCUM.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
+            |n| (n.abs() >= 120).then(|| n - 120 * n.signum()))
+        {
+            buttons |= if wheel > 0 { LEFT } else { RIGHT };
+            WHEEL_GAP.store(true, Ordering::Relaxed);
+        }
     }
 
     let (map_open, [zoom_out, zoom_in]) = crate::mapmouse::input();
@@ -661,10 +735,28 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let dx = RAW_DX.swap(0, Ordering::Relaxed) as f32;
     let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
     let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed)).max(0.01);
+    let invert = INVERT_Y.load(Ordering::Relaxed);
+    let drag_key = |vk| match vk {
+        0 => false,
+        1 => held & MB_LEFT != 0,
+        2 => held & MB_RIGHT != 0,
+        4 => held & MB_MIDDLE != 0,
+        5 => held & MB_X1 != 0,
+        6 => held & MB_X2 != 0,
+        _ => key_held(keys, vk),
+    };
+    let puzzle = captured && !map_open && !crate::mousehook::is_radial_wheel_active();
+    let automatic = puzzle && crate::mousehook::minigame_active();
+    let [left_drag, right_drag] = {
+        let mut drag = PUZZLE_DRAG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        drag.update(cfg.drag.map(|vk| puzzle && drag_key(vk)), automatic, key_held(keys, 0xA2),
+            (dx * sens * 0.012, if invert { dy } else { -dy } * sens * 0.012));
+        drag.stick
+    };
     let (mut rx, mut ry) = if map_open {
         (0.0, 0.0)
     } else {
-        smooth_mouse_stick(dx, dy, sens, INVERT_Y.load(Ordering::Relaxed))
+        smooth_mouse_stick(dx, dy, sens, invert)
     };
 
     // If vehicle auto-center is disabled, keep tiny deadzone-breaking nudge only when moving
@@ -677,20 +769,34 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         (rx, ry) = super::unit_stick(right - left, up - down);
     }
 
+    let (left_x, left_y) = left_drag.unwrap_or((on(cfg.move_right) - on(cfg.move_left), on(cfg.move_up) - on(cfg.move_down)));
+    let (right_x, right_y) = right_drag.unwrap_or((rx, ry));
+    let (right_x, right_y) = if left_drag.is_some() && right_drag.is_none() { (0.0, 0.0) } else { (right_x, right_y) };
     PadState {
         buttons,
         left_trigger,
         right_trigger,
-        left_x: on(cfg.move_right) - on(cfg.move_left),
-        left_y: on(cfg.move_up) - on(cfg.move_down),
-        right_x: rx,
-        right_y: ry,
+        left_x,
+        left_y,
+        right_x,
+        right_y,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn cursor_is_visible_in_menus_and_when_the_window_loses_focus() {
+        for mode in [ControlsMode::Auto, ControlsMode::Mnk, ControlsMode::Pad] {
+            assert_eq!(cursor_policy(true, true, mode, false), (false, false));
+            assert_eq!(cursor_policy(false, false, mode, false), (false, false));
+            assert_eq!(cursor_policy(true, false, mode, false), (mode != ControlsMode::Pad, true));
+        }
+        assert_eq!(cursor_policy(true, false, ControlsMode::Auto, true), (false, true));
+    }
 
     #[test]
     #[cfg(windows)]

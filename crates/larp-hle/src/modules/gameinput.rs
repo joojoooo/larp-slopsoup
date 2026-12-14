@@ -30,6 +30,9 @@ mod playstation;
 mod script;
 mod sdl;
 mod stats;
+mod taps;
+
+const FOCUS_BINDING: u32 = 1 << 31;
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
 pub fn playstation_pad_present() -> bool {
@@ -170,7 +173,9 @@ impl Packets {
             );
             self.down[slot] = down;
         }
-        if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed() {
+        if mouse::controls_mode() != mouse::ControlsMode::Auto
+            && !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed()
+        {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
             tracing::debug!(slot, "input: a host pad is in use, the keyboard no longer presses the pads");
         }
@@ -198,6 +203,9 @@ const _: () = assert!(size_of::<KeyState>() == 12 && size_of::<PadState>() == 28
 trait Source: Send {
     /// The pad in host slot `slot`, `None` when the slot is empty.
     fn pad(&mut self, slot: usize) -> Option<PadState>;
+    fn is_playstation(&self, _slot: usize) -> bool {
+        false
+    }
     /// Keys held down; none while the title's window lacks focus.
     fn keys(&mut self) -> Vec<KeyState>;
     /// What sets a pad's motor speeds on the host (slot; low frequency,
@@ -577,6 +585,9 @@ struct Slot {
 
 struct State {
     slots: [Slot; DEVICES],
+    taps: [taps::Taps; DEVICES],
+    prompt_pads: [PadState; PADS],
+    prompt_keys: [u64; 4],
     callbacks: Vec<Registration>,
     /// Asynchronous enumerations, delivered by the next poll.
     pending: Vec<Event>,
@@ -631,6 +642,9 @@ impl Hub {
             source: Mutex::new(source),
             state: Mutex::new(State {
                 slots: Default::default(),
+                taps: Default::default(),
+                prompt_pads: Default::default(),
+                prompt_keys: Default::default(),
                 callbacks: Vec::new(),
                 pending: Vec::new(),
                 running: Vec::new(),
@@ -689,7 +703,7 @@ impl Hub {
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
         stats::poll_begins();
-        let (pads, keys) = {
+        let (pads, keys, playstation) = {
             let asked = Instant::now();
             let mut source = lock(&self.source);
             let wait = asked.elapsed();
@@ -705,17 +719,33 @@ impl Hub {
             let typed = Instant::now();
             let keys = source.keys();
             stats::poll_host(wait, typed.elapsed());
-            (pads, keys)
+            let playstation = if larp_game::prompts::hook::live() {
+                std::array::from_fn(|slot| pads[slot].is_some() && source.is_playstation(slot))
+            } else {
+                [false; PADS]
+            };
+            (pads, keys, playstation)
         };
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
+        let focused = {
+            let window = larp_gpu::presentation_hwnd();
+            // SAFETY: a plain window query.
+            !window.is_null() && unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == window
+            }
+        };
+        if mouse::controls_mode() == mouse::ControlsMode::Auto {
+            self.state().active_device(&pads, &keys, playstation, focused);
+        }
         let (pads, keys) = held_at_menu(menu_input(pads, perf_key(keys)));
         if mnk::enabled() {
             mnk::refresh_capture();
         } else {
             mouse::refresh_cursor_after_poll();
         }
-        let events = self.state().poll(&self.devices, pads, keys);
+        let taps_active = focused && !crate::settings::is_open() && !larp_gpu::pipeline::holding_input();
+        let events = self.state().poll(&self.devices, pads, keys, taps_active);
         stats::polled();
         self.deliver(events);
     }
@@ -756,11 +786,49 @@ impl Hub {
 }
 
 impl State {
+    fn active_device(
+        &mut self,
+        pads: &[Option<PadState>; PADS],
+        keys: &[KeyState],
+        playstation: [bool; PADS],
+        focused: bool,
+    ) {
+        use larp_game::prompts::{Style, hook};
+        let mut key_bits = [0; 4];
+        for key in keys {
+            let vk = usize::from(key.virtual_key);
+            key_bits[vk / 64] |= 1u64 << (vk % 64);
+        }
+        let key_press = key_bits.iter().zip(self.prompt_keys).any(|(held, previous)| held & !previous != 0);
+        self.prompt_keys = key_bits;
+        if focused && (key_press || mouse::input_pending() || mnk::input_pending()) {
+            HOST_PAD_USED.store(false, Ordering::Relaxed);
+            hook::set_active(Some(Style::KeyCaps));
+        } else if focused {
+            for (slot, (pad, previous)) in pads.iter().zip(self.prompt_pads).enumerate() {
+                if pad.is_some_and(|p| p.pressed() && (p.buttons != previous.buttons
+                    || (p.left_x - previous.left_x).abs() > 0.18
+                    || (p.left_y - previous.left_y).abs() > 0.18
+                    || (p.right_x - previous.right_x).abs() > 0.18
+                    || (p.right_y - previous.right_y).abs() > 0.18
+                    || (p.left_trigger - previous.left_trigger).abs() > 0.18
+                    || (p.right_trigger - previous.right_trigger).abs() > 0.18))
+                {
+                    HOST_PAD_USED.store(true, Ordering::Relaxed);
+                    hook::set_active(playstation[slot].then_some(Style::PlayStation));
+                    break;
+                }
+            }
+        }
+        self.prompt_pads = pads.map(Option::unwrap_or_default);
+    }
+
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
         pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
+        taps_active: bool,
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
@@ -782,9 +850,11 @@ impl State {
             // interface, a virtual copy of a pad), and with one listed the
             // stand-in is gone, so a title waiting on "its" pad (at its
             // start screen) never heard the keyboard.
+            let typed = self.taps[slot].poll(typed, taps_active && pad.is_some(), now);
             let pad = pad.map(|p| with_keys(p, &typed));
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
+        let typed = self.taps[FALLBACK].poll(typed, taps_active && !any_pad, now);
         let fallback = (!any_pad).then_some(Value::Pad(typed));
         self.update(devices, FALLBACK, fallback, now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
@@ -1374,8 +1444,15 @@ extern "system" fn key_state(this: *const Reading, count: u32, out: *mut KeyStat
     n as u32
 }
 extern "system" fn gamepad_state(this: *const Reading, out: *mut PadState) -> bool {
-    match &reading(this).value {
+    let reading = reading(this);
+    match &reading.value {
         Value::Pad(state) if !out.is_null() => {
+            // SAFETY: readings refer to the hub's devices, which live for the process.
+            let device = unsafe { &*reading.device };
+            let mut hub = unsafe { &*device.hub }.state();
+            if hub.slots[device.index].connected && hub.slots[device.index].sequence == reading.sequence {
+                hub.taps[device.index].read(*state);
+            }
             // SAFETY: checked non-null.
             unsafe { out.write(*state) };
             true
@@ -1572,6 +1649,10 @@ mod host {
             }
             PS_SLOT_IDS[slot].store(u64::MAX, Ordering::Relaxed);
             None
+        }
+
+        fn is_playstation(&self, slot: usize) -> bool {
+            PS_SLOT_IDS[slot].load(Ordering::Relaxed) != u64::MAX
         }
 
         fn keys(&mut self) -> Vec<KeyState> {

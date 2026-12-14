@@ -446,7 +446,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Graphics,
         label: "Frame generator",
-        about: "The frame generator for DLSS, FSR, or XeSS upscaling: DLSS, FSR, MVFG (up to 4x), or Intel XeSS (takes effect on next launch if started with another swap chain).",
+        about: "The frame generator for DLSS, FSR, or XeSS upscaling. Switching to or from Intel XeSS rebuilds the display after F10 closes.",
         target: Target::FrameGenerator,
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("xess", 4.0)],
         when: When::Now,

@@ -125,12 +125,18 @@ pub fn run(
     }
     // Native PlayStation button prompts (Cross / Circle / Square / Triangle / L1-R2 / Touchpad)
     // and PC Keyboard key-cap prompts:
-    //   prompts=auto (default): PlayStation prompts if a DualSense/DS4 pad is connected
+    //   prompts=auto (default): follow the last active input device
     //   prompts=playstation|ps|dualsense: force PlayStation prompts
     //   prompts=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
     //   prompts=xbox: keep stock Xbox prompts
     {
-        let style = match prompts_asked(larp_core::startup::read_os("prompts").as_deref()) {
+        use larp_hle::modules::gameinput::mouse::{ControlsMode, controls_mode};
+        let asked = prompts_asked(larp_core::startup::read_os("prompts").as_deref());
+        let live = asked == PromptsAsked::Auto && controls_mode() == ControlsMode::Auto;
+        let style = match asked {
+            PromptsAsked::Auto if controls_mode() == ControlsMode::Mnk => {
+                Some(larp_game::prompts::Style::KeyCaps)
+            }
             PromptsAsked::Auto => {
                 if larp_hle::modules::gameinput::playstation_pad_present() {
                     Some(larp_game::prompts::Style::PlayStation)
@@ -141,7 +147,14 @@ pub fn run(
             PromptsAsked::Xbox => None,
             PromptsAsked::Forced(style) => Some(style),
         };
-        if let Some(style) = style {
+        if live {
+            if let Some(b) = build {
+                match unsafe { larp_game::prompts::hook::install_live(&image, b.key_prompts, style) } {
+                    Ok(()) => println!("prompts        automatic device icons: hook placed"),
+                    Err(refused) => println!("prompts        automatic device icons: {refused}"),
+                }
+            }
+        } else if let Some(style) = style {
             let label = match style {
                 larp_game::prompts::Style::PlayStation => "PlayStation symbols",
                 larp_game::prompts::Style::KeyCaps => "Keyboard key caps",
@@ -160,6 +173,7 @@ pub fn run(
     // The settings file before the hooks that read it.
     larp_hle::settings::load();
     if let Some(res) = larp_hle::settings::requested_resolution() {
+        larp_gpu::planes::set_native_output(res);
         crate::hooks::ui_pool_for_resolution(
             &hash,
             image.base(),
@@ -195,6 +209,8 @@ pub fn run(
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
+    crate::hooks::camera_turn_limit(&hash, image.base());
+    crate::hooks::time_step(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
     // SAFETY: this is the mapped title image, and its code is not running yet.
     unsafe { larp_hle::vignette::install(&hash, image.base()) };
@@ -214,7 +230,7 @@ pub fn run(
     crate::heap_events::heap_events(&hash, image.base());
     // Mouse and keyboard (`darner_mouse=1`): the mouse camera hook, before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { larp_hle::mousehook::install(image.base()) };
+    unsafe { larp_hle::mousehook::install(&hash, image.base()) };
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

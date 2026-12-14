@@ -21,7 +21,10 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use larp_loader::callhook::{self, Regs};
 
-use crate::modules::gameinput::mnk;
+use crate::modules::gameinput::{mnk, mouse};
+
+mod minigame;
+pub(crate) use minigame::active as minigame_active;
 
 const PREFERRED: usize = 0x1_4000_0000;
 const LOOK_PULL: usize = 0x00e4_e3d0;
@@ -541,7 +544,10 @@ pub fn vehicle_seat() -> VehicleSeat {
 ///
 /// # Safety
 /// `base` is the mapped title image and no title thread runs yet.
-pub unsafe fn install(base: usize) {
+pub unsafe fn install(hash: &str, base: usize) {
+    if mouse::mnk_enabled() || mnk::native_mouse_allowed() {
+        unsafe { minigame::install(hash, base) };
+    }
     // (also with mouse and keyboard off at the start: the F10 menu may turn it on; the hook
     // acts only while it is on, `look_returned`)
     let found = bytes(base, LOOK_PULL, LOOK_PULL_PROLOGUE.len());

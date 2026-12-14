@@ -230,6 +230,7 @@ fn effective_block_value(
 
 pub(super) fn set_menu_open(open: bool) {
     MENU_OPEN.store(open, Ordering::Relaxed);
+    larp_gpu::dlssfg::set_settings_open(open);
 }
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
