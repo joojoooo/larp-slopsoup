@@ -913,8 +913,6 @@ fn mouse_pad(seat: VehicleSeat, minigame: bool) -> PadState {
 /// One poll's stand-in pad from the keys and the mouse; also takes the mouse
 /// or lets it go for what is on the screen.
 pub(super) fn pad(keys: &[KeyState]) -> PadState {
-    let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
-    apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
     let minigame = mouse_captured() && keys.iter().any(|key| same_key(0x12, key.virtual_key));
     let mut k = stand_in_pad(keys, if minigame { VehicleSeat::None } else { seat });
@@ -931,6 +929,11 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         right_x: if m.right_x != 0.0 || m.right_y != 0.0 { m.right_x } else { k.right_x },
         right_y: if m.right_x != 0.0 || m.right_y != 0.0 { m.right_y } else { k.right_y },
     }
+}
+
+pub(super) fn refresh_capture() {
+    let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open() || crate::mapmouse::input().0;
+    apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
 }
 
 #[cfg(test)]

@@ -220,6 +220,7 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
             }
         }
         wm::WM_KILLFOCUS | wm::WM_NCDESTROY => mnk::on_focus_lost(),
+        wm::WM_ACTIVATE if wparam & 0xffff == wm::WA_INACTIVE as usize => mnk::on_focus_lost(),
         wm::WM_MOVE | wm::WM_SIZE => mnk::refresh_cursor_clip(hwnd),
         wm::WM_KEYDOWN if (lparam & (1 << 30)) == 0 => match wparam as u32 {
             mnk::VK_TOGGLE => {

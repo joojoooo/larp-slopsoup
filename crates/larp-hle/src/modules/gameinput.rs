@@ -710,6 +710,11 @@ impl Hub {
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
         let (pads, keys) = held_at_menu(menu_input(pads, perf_key(keys)));
+        if mnk::enabled() {
+            mnk::refresh_capture();
+        } else {
+            mouse::refresh_cursor_after_poll();
+        }
         let events = self.state().poll(&self.devices, pads, keys);
         stats::polled();
         self.deliver(events);

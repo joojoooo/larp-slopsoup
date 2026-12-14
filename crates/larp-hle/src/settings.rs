@@ -300,6 +300,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Exposure => larp_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::DepthOfField => larp_gpu::shader_cache::set_depth_of_field(value == Some(1.0)),
         Target::Vignette => crate::vignette::set_disabled(value == Some(0.0)),
+        Target::HeatHaze => larp_gpu::pipeline::set_heat_haze(value != Some(0.0)),
         Target::WeatherFix => crate::weather::set(value.map(|value| value == 1.0)),
         Target::Borderless => larp_gpu::ask_borderless(value.map(|v| v >= 0.5)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
@@ -376,7 +377,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::WeatherFix => crate::weather::status(),
-        Target::Language | Target::Borderless | Target::DepthOfField | Target::Vignette | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::UltimateEdition | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::Borderless | Target::DepthOfField | Target::Vignette | Target::HeatHaze | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::UltimateEdition | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -719,6 +720,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Exposure
             | Target::DepthOfField
             | Target::Vignette
+            | Target::HeatHaze
             | Target::WeatherFix
             | Target::UltimateEdition
             | Target::Borderless
@@ -770,6 +772,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Exposure
             | Target::DepthOfField
             | Target::Vignette
+            | Target::HeatHaze
             | Target::WeatherFix
             | Target::UltimateEdition
             | Target::Borderless

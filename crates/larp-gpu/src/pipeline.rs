@@ -962,6 +962,7 @@ pub(crate) use blobs::{WindowsIdentity, set_windows_identity};
 mod created;
 pub(crate) mod host;
 mod make;
+pub use make::set_heat_haze;
 mod manifest;
 
 /// Has the blobs' writer append to the lists of the title's creations

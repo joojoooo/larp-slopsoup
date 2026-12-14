@@ -5,14 +5,14 @@
 //!   MMB = Right Stick Click, XButton1 = LB, XButton2 = RB
 //! - Scroll wheel (`WM_MOUSEWHEEL`) for weapon/radio cycling (`wheel_sens`, `wheel_scroll_invert`)
 //! - Natural PC GTA keybinds configurable in `settings.ini` under `[keyboard_mouse]`
-//! - Auto cursor capture on window click (when in `mnk` mode or no controller used),
-//!   auto release on focus loss, `F10` menu open, or `Alt+Tab`
+//! - Auto cursor capture in focused gameplay, and release in the game's menus,
+//!   in F10, and when leaving the window
 //! - In gamepad-only mode, hide the OS cursor only over the client area while
 //!   the game window is foreground; keep title-bar and resize cursors visible
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use larp_core::config::KEYBOARD_SECTION;
@@ -55,7 +55,11 @@ static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
 static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
-static MENU_RELEASED_CAPTURE: AtomicBool = AtomicBool::new(false);
+static WINDOW: AtomicUsize = AtomicUsize::new(0);
+#[cfg(windows)]
+static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static REFRESH_QUEUED: AtomicBool = AtomicBool::new(false);
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
 static INVERT_Y: AtomicBool = AtomicBool::new(false);
@@ -302,7 +306,7 @@ pub fn mouse_captured() -> bool {
 #[cfg(windows)]
 pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
-    if !mnk_enabled() || REGISTERED.swap(true, Ordering::Relaxed) {
+    if !mnk_enabled() || REGISTERED.load(Ordering::Relaxed) {
         return;
     }
     let _ = load_config();
@@ -316,6 +320,7 @@ pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
     if ok == 0 {
         tracing::warn!("mouse: RegisterRawInputDevices failed");
     } else {
+        REGISTERED.store(true, Ordering::Relaxed);
         tracing::info!("mouse: Raw Input registered for KB+M camera control");
     }
 }
@@ -324,11 +329,8 @@ pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
 pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, ShowCursor};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect};
     let prev = CAPTURED.swap(capture, Ordering::Relaxed);
-    if !capture {
-        crate::mapmouse::release();
-    }
     if prev == capture {
         return;
     }
@@ -343,11 +345,9 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
                 let clip = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
                 ClipCursor(&clip);
             }
-            while ShowCursor(0) >= 0 {}
             tracing::debug!("mouse: captured for camera look");
         } else {
             ClipCursor(std::ptr::null());
-            while ShowCursor(1) < 0 {}
             MOUSE_BUTTONS.store(0, Ordering::Relaxed);
             RAW_DX.store(0, Ordering::Relaxed);
             RAW_DY.store(0, Ordering::Relaxed);
@@ -359,6 +359,38 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
             }
             tracing::debug!("mouse: released");
         }
+    }
+}
+
+#[cfg(windows)]
+fn cursor_policy(foreground: bool, menu: bool, mode: ControlsMode, pad_used: bool) -> (bool, bool) {
+    let playing = foreground && !menu;
+    let capture = playing && (mode == ControlsMode::Mnk || (mode == ControlsMode::Auto && !pad_used));
+    (capture, playing)
+}
+
+#[cfg(windows)]
+fn cursor_policy_for(hwnd: windows_sys::Win32::Foundation::HWND) -> (bool, bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    let foreground = unsafe { wm::GetForegroundWindow() == hwnd };
+    let menu = crate::settings::is_open() || crate::mousehook::is_menu_or_paused() || crate::mapmouse::input().0;
+    cursor_policy(foreground, menu, controls_mode(), super::HOST_PAD_USED.load(Ordering::Relaxed))
+}
+
+/// Refresh on the window thread even when the pointer has not moved.
+#[cfg(windows)]
+pub(super) fn refresh_cursor_after_poll() {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    let hwnd = WINDOW.load(Ordering::Acquire) as windows_sys::Win32::Foundation::HWND;
+    if hwnd.is_null() || super::mnk::enabled() {
+        return;
+    }
+    let (capture, hidden) = cursor_policy_for(hwnd);
+    if (capture != mouse_captured() || hidden != CURSOR_HIDDEN.load(Ordering::Relaxed))
+        && !REFRESH_QUEUED.swap(true, Ordering::AcqRel)
+        && unsafe { wm::PostMessageW(hwnd, wm::WM_NULL, 0, 0) } == 0
+    {
+        REFRESH_QUEUED.store(false, Ordering::Release);
     }
 }
 
@@ -380,53 +412,45 @@ pub fn handle_window_message(
     };
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
-    if !mnk_enabled() {
-        if CAPTURED.load(Ordering::Relaxed) {
-            set_capture(hwnd, false);
-        }
-        let foreground = unsafe { wm::GetForegroundWindow() == hwnd };
-        if should_hide_pad_cursor(message, lparam, foreground) {
-            unsafe { wm::SetCursor(std::ptr::null_mut()) };
-            return true;
-        }
+    let foreground = unsafe { wm::GetForegroundWindow() == hwnd };
+    if foreground && (larp_gpu::is_title_window(hwnd) || WINDOW.load(Ordering::Relaxed) == 0) {
+        WINDOW.store(hwnd as usize, Ordering::Release);
+    }
+    if WINDOW.load(Ordering::Acquire) != hwnd as usize {
         return false;
     }
-    if !REGISTERED.load(Ordering::Relaxed) {
+    if message == wm::WM_NULL {
+        REFRESH_QUEUED.store(false, Ordering::Release);
+    }
+    let lost = matches!(message, wm::WM_KILLFOCUS | wm::WM_NCDESTROY)
+        || (message == wm::WM_ACTIVATE && wparam & 0xffff == wm::WA_INACTIVE as usize);
+    let (capture, hidden) = if lost { (false, false) } else { cursor_policy_for(hwnd) };
+    if !REGISTERED.load(Ordering::Relaxed) && foreground {
         register_raw_mouse(hwnd);
     }
-
-    let menu_open = crate::settings::is_open();
-    if menu_open && CAPTURED.load(Ordering::Relaxed) {
-        MENU_RELEASED_CAPTURE.store(true, Ordering::Relaxed);
-        set_capture(hwnd, false);
-    } else if !menu_open
-        && matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT)
-        && unsafe { wm::GetForegroundWindow() == hwnd }
-        && MENU_RELEASED_CAPTURE.swap(false, Ordering::Relaxed)
-    {
-        set_capture(hwnd, true);
+    set_capture(hwnd, capture);
+    if message == wm::WM_NCDESTROY {
+        WINDOW.store(0, Ordering::Release);
+        REGISTERED.store(false, Ordering::Relaxed);
+        REFRESH_QUEUED.store(false, Ordering::Release);
+    }
+    let changed = CURSOR_HIDDEN.swap(hidden, Ordering::Relaxed) != hidden;
+    let client_message = should_hide_pad_cursor(message, lparam, foreground);
+    let outside_client = message == wm::WM_SETCURSOR && !client_message;
+    if client_message || (!outside_client && foreground && changed && cursor_over_client(hwnd)) {
+        // SAFETY: this is the title-window thread. Leave non-client cursors to Windows.
+        unsafe {
+            wm::SetCursor(if hidden { std::ptr::null_mut() } else { wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW) });
+        }
+        if message == wm::WM_SETCURSOR {
+            return true;
+        }
+    }
+    if lost || !mnk_enabled() {
+        return false;
     }
     match message {
-        wm::WM_KILLFOCUS => {
-            MENU_RELEASED_CAPTURE.store(false, Ordering::Relaxed);
-            set_capture(hwnd, false);
-            false
-        }
-        wm::WM_ACTIVATE => {
-            if (wparam & 0xFFFF) == 0 {
-                MENU_RELEASED_CAPTURE.store(false, Ordering::Relaxed);
-                set_capture(hwnd, false);
-            }
-            false
-        }
         wm::WM_LBUTTONDOWN => {
-            if !menu_open && !CAPTURED.load(Ordering::Relaxed)
-                && (controls_mode() == ControlsMode::Mnk
-                    || !super::HOST_PAD_USED.load(Ordering::Relaxed))
-            {
-                set_capture(hwnd, true);
-                return true;
-            }
             MOUSE_BUTTONS.fetch_or(MB_LEFT, Ordering::Relaxed);
             false
         }
@@ -469,7 +493,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MOUSEWHEEL => {
-            if CAPTURED.load(Ordering::Relaxed) && !crate::mapmouse::wheel(wparam) {
+            if !crate::mapmouse::wheel(wparam) && CAPTURED.load(Ordering::Relaxed) {
                 let delta = ((wparam >> 16) as u16) as i16;
                 let signed = if WHEEL_INVERT.load(Ordering::Relaxed) {
                     -i32::from(delta)
@@ -509,6 +533,21 @@ pub fn handle_window_message(
             false
         }
         _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn cursor_over_client(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos, WindowFromPoint};
+    let mut point = POINT::default();
+    let mut rect = RECT::default();
+    // SAFETY: both output pointers refer to stack locals and `hwnd` is the title window.
+    unsafe {
+        GetCursorPos(&mut point) != 0 && WindowFromPoint(point) == hwnd
+            && ScreenToClient(hwnd, &mut point) != 0 && GetClientRect(hwnd, &mut rect) != 0
+            && (rect.left..rect.right).contains(&point.x) && (rect.top..rect.bottom).contains(&point.y)
     }
 }
 

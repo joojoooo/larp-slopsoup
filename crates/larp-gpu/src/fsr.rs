@@ -132,6 +132,10 @@ fn pre_exposure_override() -> Option<f32> {
         .get_or_init(|| parse_pre_exposure(larp_core::startup::read("fsr_pre_exposure").ok().as_deref()))
 }
 
+fn safe_pre_exposure(title: f32, configured: Option<f32>) -> f32 {
+    configured.unwrap_or_else(|| if title.is_finite() && title > 0.0 { title } else { 1.0 })
+}
+
 /// The runtime's answer, at the first ask.
 static PREPARED: OnceLock<Result<String, String>> = OnceLock::new();
 
@@ -489,9 +493,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);
             d.sharpness = sharpness;
-            if let Some(pre_exposure) = pre_exposure_override() {
-                d.pre_exposure = pre_exposure;
-            }
+            d.pre_exposure = safe_pre_exposure(d.pre_exposure, pre_exposure_override());
             if runtime.reset_next.swap(false, Relaxed) {
                 d.reset = 1;
             }

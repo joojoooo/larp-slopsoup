@@ -421,6 +421,7 @@ fn translation_settings() -> [u8; 32] {
     hash.update(&larp_shader::emit::view_heap_limit().to_le_bytes());
     hash.update(&larp_shader::emit::view_title_limit().to_le_bytes());
     hash.update(&[
+        u8::from(super::make::heat_haze_enabled()),
         u8::from(larp_shader::emit::host_uses_wave32()),
         u8::from(larp_shader::emit::host_can_retry_wave32()),
         u8::from(larp_shader::emit::bvh_fences_enabled()),

@@ -47,6 +47,8 @@ pub enum Target {
     DepthOfField,
     /// The title's vignette and screen gradient: 0 off, 1 on.
     Vignette,
+    /// The title's heat shimmer pass, selected before pipeline warmup.
+    HeatHaze,
     /// Experimental recovery for stuck title weather, enabled at launch.
     WeatherFix,
     /// Offline XStore licence for the Ultimate Edition Upgrade.
@@ -108,6 +110,7 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator => None,
             Target::Exposure => Some("0.0 EV"),
+            Target::HeatHaze => Some("on"),
             Target::Reflex => Some("on"),
             Target::AntiLag2 => Some("auto"),
             Target::TextureDetail => Some("full"),
@@ -137,6 +140,7 @@ impl Target {
             | Target::Exposure
             | Target::DepthOfField
             | Target::Vignette
+            | Target::HeatHaze
             | Target::WeatherFix
             | Target::UltimateEdition
             | Target::Borderless
@@ -665,6 +669,15 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Vignette,
         choices: SWITCH,
         when: When::Now,
+    },
+    Setting {
+        key: "heat_haze",
+        page: Page::Graphics,
+        label: "Heat haze",
+        about: "Draws the shimmer over hot air, roads, and exhausts.",
+        target: Target::HeatHaze,
+        choices: SWITCH,
+        when: When::Start("the heat-haze pipeline is selected at startup"),
     },
     Setting {
         key: "motion_blur",

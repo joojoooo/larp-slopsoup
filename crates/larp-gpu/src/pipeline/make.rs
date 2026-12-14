@@ -1356,6 +1356,26 @@ pub(crate) fn render_phases_ready() -> bool {
 }
 
 const HOLD_EMPTY: Duration = Duration::from_secs(3);
+const HOLD_STUCK: Duration = Duration::from_secs(180);
+
+struct HoldProgress {
+    completed: u64,
+    since: Instant,
+}
+
+impl HoldProgress {
+    fn new(completed: u64, now: Instant) -> Self {
+        Self { completed, since: now }
+    }
+
+    fn stalled(&mut self, completed: u64, waiting: u64, now: Instant) -> bool {
+        if completed != self.completed || waiting == 0 {
+            *self = Self::new(completed, now);
+            return false;
+        }
+        now.duration_since(self.since) >= HOLD_STUCK
+    }
+}
 
 /// The title's render phases are built ([`wait_until_all_made`] returned):
 /// its creations from then are in play.
@@ -1365,7 +1385,7 @@ static PHASES_DONE: AtomicBool = AtomicBool::new(false);
 /// fed meanwhile, [`feeder`]).
 static AT_PHASES: AtomicBool = AtomicBool::new(false);
 
-/// Returns when no pipeline is queued or being made: called on the
+/// Returns when the queue drains or warmup stops progressing: called on the
 /// title's thread where the title itself waits for all its pipeline jobs,
 /// at the end of the routine that builds its render phases
 /// (`frame_render_phases_create`).
@@ -1382,7 +1402,16 @@ pub fn wait_until_all_made() {
     let waiting = WAITING.load(Ordering::Relaxed);
     feeder();
     AT_PHASES.store(true, Ordering::Relaxed);
-    while WAITING.load(Ordering::Relaxed) > 0 {
+    let mut progress = HoldProgress::new(FINISHED.load(Ordering::Relaxed), Instant::now());
+    loop {
+        let pending = WAITING.load(Ordering::Relaxed);
+        if pending == 0 {
+            break;
+        }
+        if progress.stalled(FINISHED.load(Ordering::Relaxed), pending, Instant::now()) {
+            tracing::warn!(pending, "render phase warmup stalled for three minutes; continuing with work still queued");
+            break;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
@@ -1390,7 +1419,7 @@ pub fn wait_until_all_made() {
     tracing::info!(
         queued_at_its_start = waiting,
         ms = began.elapsed().as_millis() as u64,
-        "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
+        "pipelines: the title's render-phase warmup wait has ended"
     );
     if keep_world_load() {
         tracing::info!(
@@ -1423,14 +1452,29 @@ fn progress() {
     let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(|| {
         // What was finished when the batch began, and since when the queue is empty.
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
+        let mut hold_progress = HoldProgress::new(batch_from, Instant::now());
         let mut empty_since: Option<Instant> = None;
         let mut shown: Option<(u64, u64)> = None;
         loop {
             std::thread::sleep(Duration::from_millis(250));
             let waiting = WAITING.load(Ordering::Relaxed);
-            let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
+            let completed = FINISHED.load(Ordering::Relaxed);
+            let made = completed.saturating_sub(batch_from);
             let of = made + waiting;
             let hold = HOLD.load(Ordering::Relaxed);
+            if hold && LISTED_QUEUED.load(Ordering::Relaxed) {
+                if hold_progress.stalled(completed, waiting, Instant::now()) {
+                    tracing::warn!(waiting, "menu warmup stalled for three minutes; continuing with work still queued");
+                    note_hold_ended();
+                    HOLD.store(false, Ordering::Relaxed);
+                    if shown.take().is_some() {
+                        crate::overlay::hide_top();
+                    }
+                    continue;
+                }
+            } else {
+                hold_progress = HoldProgress::new(completed, Instant::now());
+            }
             if waiting == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
@@ -2170,7 +2214,26 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if amd_glass_left_out(shaders) {
         return Some("AMD amdxc64 breakable-glass prepass crash workaround (amd_glass_prepass=1 keeps it)");
     }
+    if !heat_haze_enabled() && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case("731a39171b568298")) {
+        return Some("heat haze is off");
+    }
     None
+}
+
+static HEAT_HAZE: AtomicBool = AtomicBool::new(true);
+
+/// Selects the heat-haze pass before the title creates its pipelines.
+pub fn set_heat_haze(enabled: bool) {
+    let enabled = match std::env::var("LARP_HEAT_HAZE").ok().as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => enabled,
+    };
+    HEAT_HAZE.store(enabled, Ordering::Relaxed);
+}
+
+pub(super) fn heat_haze_enabled() -> bool {
+    HEAT_HAZE.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
