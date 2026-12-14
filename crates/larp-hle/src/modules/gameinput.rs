@@ -2,7 +2,8 @@
 //! come from SDL3 when its DLL is there and starts (`sdl`: XInput's pads
 //! and the DualShock 4 and DualSense too), else from XInput (`host`);
 //! while none is connected, the keyboard drives one
-//! stand-in gamepad (`FALLBACK_BUTTONS`). The keyboard is a device of its own
+//! stand-in gamepad (`FALLBACK_BUTTONS`), and a pad that connects then goes
+//! on the stand-in's device (`takeover`). The keyboard is a device of its own
 //! too. A poll thread turns host state into readings (a new one per change)
 //! and runs device callbacks on connect and disconnect. `LARP_INPUT_SCRIPT`
 //! plays a script of presses on host slot 0 (`script`).
@@ -30,6 +31,7 @@ mod playstation;
 mod script;
 mod sdl;
 mod stats;
+mod takeover;
 mod taps;
 
 const FOCUS_BINDING: u32 = 1 << 31;
@@ -462,8 +464,9 @@ impl Device {
             id,
             root_id: id,
             supported_input: kind(index),
-            // Low and high frequency.
-            rumble_motors: if index < PADS {
+            // Low and high frequency. The stand-in's device has them for the
+            // pad that takes it over.
+            rumble_motors: if index <= FALLBACK {
                 if playstation::enabled() { 0xF } else { 0x3 }
             } else {
                 0
@@ -585,6 +588,7 @@ struct Slot {
 
 struct State {
     slots: [Slot; DEVICES],
+    takeover: takeover::Takeover,
     taps: [taps::Taps; DEVICES],
     prompt_pads: [PadState; PADS],
     prompt_keys: [u64; 4],
@@ -642,6 +646,7 @@ impl Hub {
             source: Mutex::new(source),
             state: Mutex::new(State {
                 slots: Default::default(),
+                takeover: Default::default(),
                 taps: Default::default(),
                 prompt_pads: Default::default(),
                 prompt_keys: Default::default(),
@@ -826,7 +831,7 @@ impl State {
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
-        pads: [Option<PadState>; PADS],
+        mut pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
         taps_active: bool,
     ) -> Vec<Event> {
@@ -844,7 +849,12 @@ impl State {
         } else {
             fallback(&keys)
         };
-        for (slot, pad) in pads.into_iter().enumerate() {
+        // A pad that connected beside the stand-in is on its device, so the
+        // device the title took as its gamepad stays.
+        let own = std::array::from_fn(|slot| self.slots[slot].connected);
+        let taken_over = self.takeover.poll(&mut pads, own, self.slots[FALLBACK].connected);
+        let fallback = taken_over.or_else(|| (!any_pad).then(PadState::default));
+        for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
             // The keyboard also presses every connected pad: hosts list
             // pads that press nothing (a keyboard's analog-joystick
             // interface, a virtual copy of a pad), and with one listed the
@@ -854,9 +864,6 @@ impl State {
             let pad = pad.map(|p| with_keys(p, &typed));
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
-        let typed = self.taps[FALLBACK].poll(typed, taps_active && !any_pad, now);
-        let fallback = (!any_pad).then_some(Value::Pad(typed));
-        self.update(devices, FALLBACK, fallback, now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }
@@ -1328,15 +1335,35 @@ extern "system" fn device_status(this: *const Device) -> u32 {
         0
     }
 }
+/// The host slot that rumble set on device `index` goes to: a pad's own, and
+/// for the stand-in's device the slot of the pad on it (`taken_over`), if
+/// any. The keyboard has none.
+fn rumble_slot(index: usize, taken_over: impl FnOnce() -> Option<usize>) -> Option<usize> {
+    match index {
+        FALLBACK => taken_over(),
+        slot if slot < PADS => Some(slot),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rumble_on_the_stand_in_device_reaches_the_pad_on_it() {
+    assert_eq!(rumble_slot(FALLBACK, || Some(2)), Some(2));
+    assert_eq!(rumble_slot(FALLBACK, || None), None);
+    assert_eq!(rumble_slot(1, || Some(2)), Some(1));
+    assert_eq!(rumble_slot(KEYBOARD, || Some(2)), None);
+}
+
 // shortcut: trigger motors are dropped. XInput has none; SDL drives them
 // (`SDL_RumbleGamepadTriggers`) on pads that have them, and is not asked to.
 // The title sends trigger levels in slot 0x50.
 extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // SAFETY: one of our devices.
     let device = unsafe { &*this };
-    if device.index >= PADS {
+    let Some(slot) = rumble_slot(device.index, || device.hub().state().takeover.slot()) else {
         return;
-    }
+    };
     let [low, high, left_trigger, right_trigger] = if params.is_null() {
         [0.0; 4]
     } else {
@@ -1353,7 +1380,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // source's lock it held up the readings as well.
     let asked = Instant::now();
     let wanted = RUMBLE_SET | u64::from(speed(low)) << 16 | u64::from(speed(high));
-    device.hub().rumble[device.index].store(wanted, Ordering::Relaxed);
+    device.hub().rumble[slot].store(wanted, Ordering::Relaxed);
     stats::rumble(asked.elapsed());
 }
 
@@ -1804,5 +1831,64 @@ fn extended_scan_code(vk: u8, raw_scan: u32) -> u32 {
         raw_scan | 0xE000
     } else {
         raw_scan
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+
+    extern "system" fn ignore(_: u64, _: *mut c_void, _: *const Device, _: u64, _: u32, _: u32) {}
+
+    /// A hub's state with the title registered for gamepad connections.
+    fn state() -> State {
+        State {
+            slots: Default::default(),
+            takeover: Default::default(),
+            taps: Default::default(),
+            prompt_pads: Default::default(),
+            prompt_keys: Default::default(),
+            callbacks: vec![Registration {
+                token: 1,
+                device: 0,
+                kind: GAMEPAD_KIND,
+                status: STATUS_CONNECTED,
+                context: 0,
+                callback: ignore,
+            }],
+            pending: Vec::new(),
+            running: Vec::new(),
+        }
+    }
+
+    /// What the title is told in one poll: (device, connected) per callback.
+    fn told(
+        state: &mut State,
+        devices: &[Device; DEVICES],
+        pads: [Option<PadState>; PADS],
+    ) -> Vec<(usize, bool)> {
+        let events = state.poll(devices, pads, Vec::new(), false);
+        events
+            .iter()
+            .map(|e| (e.device, e.current & STATUS_CONNECTED != 0))
+            .collect()
+    }
+
+    #[test]
+    fn a_pad_connecting_beside_the_stand_in_leaves_the_titles_gamepad_connected() {
+        let devices: [Device; DEVICES] = std::array::from_fn(Device::new);
+        let pad = Some(PadState::default());
+        let mut s = state();
+        assert_eq!(told(&mut s, &devices, [None; PADS]), [(FALLBACK, true)]);
+        // The title is told of no change: the device it took as its gamepad
+        // stays, and no "controller disconnected" screen comes up.
+        assert_eq!(told(&mut s, &devices, [None, pad, None, None]), []);
+        assert_eq!(told(&mut s, &devices, [None, pad, None, None]), []);
+        // A second pad is a device of its own.
+        assert_eq!(told(&mut s, &devices, [None, pad, pad, None]), [(2, true)]);
+        // A pad there from the start is a device of its own, and the stand-in
+        // never connects.
+        let mut s = state();
+        assert_eq!(told(&mut s, &devices, [pad, None, None, None]), [(0, true)]);
     }
 }
