@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Skip redundant swap-chain render target transitions when compositing the UI.
+  This fixes a startup crash with FSR frame generation or frame generation off.
 - Update the Sousa source link to GTAHub and add extraSousacy's Sousa Tuned to
   the source projects.
 

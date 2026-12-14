@@ -14877,8 +14877,10 @@ impl Host {
             let drawn = !whole || !over.is_empty();
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
-                list.ResourceBarrier(&[transition(&target, *state, next)]);
-                *state = next;
+                if *state != next {
+                    list.ResourceBarrier(&[transition(&target, *state, next)]);
+                    *state = next;
+                }
             };
             if whole {
                 to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
