@@ -5,6 +5,8 @@
 - Limit ray-tracing post-build UAV barriers to the destination buffers that
   receive compacted sizes. Keep the build-completion barrier.
   [LarpCity #6757, `da23cacf`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/commit/da23cacfa53c10d68712a4a431c2346d19235f49)
+- Refresh aliased FSR inputs before recording their dispatch barriers.
+  [Sousa `960d4e48`, from vodka-rdna](https://git.gtahub.st/sousanamain/larp/commit/960d4e4809ab059c7f1cf6f0ab96479c1f5681bb)
 - Remove DLSS from the runtime package and F10 settings. Previous DLSS choices
   for upscaling and frame generation use the fork's defaults.
 - Enable **D3D12 async compute** by default. One marked 60-second run per mode
