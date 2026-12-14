@@ -23,7 +23,8 @@ the original change and check whether an equivalent fix is already here.
 |---|---|
 | [CNF / LarpCity](https://github.com/larpcity/larp) | Upstream runtime and AMD release fixes, including GPU synchronization, game progression, and save recovery. |
 | [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | Radeon driver workarounds, FSR pacing, and VRAM allocation. Check `main` and inspect `strides-keep` when it carries additional shared fixes. |
-| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | AMD full branch for shader, pipeline, and GPU recording fixes, plus shared frame generation and presentation changes. |
+| [Sousa / larp](https://git.gtahub.st/sousanamain/larp) | AMD releases and the `dev` branch for shader, pipeline, and GPU recording fixes, plus shared frame generation and presentation changes. |
+| [extraSousacy / Sousa Tuned](https://git.gtahub.st/extraSousacy/extraSousacy) | RX 7800 XT-focused Sousa fork. Check shader and streaming fixes, frame pacing, and the original source of each port. |
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming and controller support, plus AMD GPU fixes and experiments around ReBAR, memory pressure, and ray-traced shadows. |
 | [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | AMD frame pacing, command recording and submission, and CPU/GPU timing diagnostics. Compare individual source changes across release snapshots. |
 | [Darp](https://git.gtahub.st/Dankster/Darp) | FSR frame-generation pacing on dedicated present and compute queues, starting with [`6bf34ec`](https://git.gtahub.st/Dankster/Darp/commit/6bf34ec075615cad7df108437698376e808aba33) and [`eff9a83`](https://git.gtahub.st/Dankster/Darp/commit/eff9a8322fc17922164848eb58d970620886e968). Darp's pacing measurements use an RX 9070 XT. |
@@ -62,7 +63,7 @@ shortlisted but needs further review or a hardware test.
 | CNF | `release/amd-v1.2.4` · `1c9c236d3119fd7aef3443554e457739243f0692` | The AMD release also orders pending copies before sparse tile unmaps. |
 | [larp-amd](https://github.com/iceboerg00/larp-amd) | `main` · `6b5c936a56d376f6b3d24225be9cd855eae73b5a` | The tested FSR flicker fix requires AMD's proxy swap-chain path. Merge base `ab947cc2e4e79c524f4029e5bb2b69a6f65a706b`. |
 | larp-amd | `strides-keep` · `b5eeab8b3198706b25be1edc5fe3827eca0c4586` | Same tip as December 7. |
-| [SousaTrashBin/larp](https://github.com/SousaTrashBin/larp/tree/v1.2.4-amd-full) | `v1.2.4-amd-full` · `4ee9016d7abf4a0b0de7db3a2f5901231c84d3cc` (checked `main` · `e6b7aa707b7c6179905e78b67e95f19f9b6a1e7a`) | Skipped `<10 GiB` pager loans, RDNA 4-only `6ec20d4`, experimental ultrawide HUD, and cheats/bloat. Merge base with CNF's AMD release `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. |
+| [Sousa / larp](https://git.gtahub.st/sousanamain/larp) | `v1.2.4-amd-full` · `4ee9016d7abf4a0b0de7db3a2f5901231c84d3cc` (checked `main` · `e6b7aa707b7c6179905e78b67e95f19f9b6a1e7a`) | Skipped `<10 GiB` pager loans, RDNA 4-only `6ec20d4`, experimental ultrawide HUD, and cheats/bloat. Merge base with CNF's AMD release `15c6efcd5f4e744d5ab141621c1b271f61fc87eb`. |
 | [Darner](https://git.gtahub.st/trustno1/Darner) | `main` · `8f2b058b065dc3f316a25f3009c7ce74deddb98a` | Bench kit and docs updates. |
 | [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | `main` · `d4d0bfa1962d1a051c4b9dbe4024c3f14c312bad` | Release snapshot with Anti-Lag and frame-generation changes alongside co-op and launcher changes. |
 | [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | `main` · `24435d734449de2e3ea1e2f2a052e6f5ac00b729` | Bundles CNF's AMD 1.2.4 source and adds launcher frame-cap migration. |
@@ -174,7 +175,7 @@ Stage `target\release\larp.exe` and `target\shader-replace\` together in the run
 
 - **[VIctory](https://git.gtahub.st/github/Marvisak--VIctory)** by Marvisak and contributors (`GPL-3.0-or-later`).
 - **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, and Z-ROX controller hold.
-- **[SousaTrashBin/larp](https://github.com/SousaTrashBin/larp)** (`GPL-3.0`) and contributors (plus **[Thanos Larp v5.5.1](https://github.com/LovelyCrybaby/thanos-larp/releases/tag/Thanos-Larp-V5.5.1)**, `GPL-3.0`) for performance/stability ports, FSR 3.1 car/shadow/edge passes, Pro Audio/Bink work, and the Intel XeSS / XeSS Frame Generation integrations.
+- **[Sousa / larp](https://git.gtahub.st/sousanamain/larp)** (`GPL-3.0`) and contributors (plus **[Thanos Larp v5.5.1](https://github.com/LovelyCrybaby/thanos-larp/releases/tag/Thanos-Larp-V5.5.1)**, `GPL-3.0`) for performance/stability ports, FSR 3.1 car/shadow/edge passes, Pro Audio/Bink work, and the Intel XeSS / XeSS Frame Generation integrations.
 - **Gimzzy build** for the DSP gain and convolution controls credited in `strides-keep`.
 - **[XCL](https://github.com/ivall/xcl)** by ivall and contributors (`GPL-2.0-only`) as behavioral reference.
 

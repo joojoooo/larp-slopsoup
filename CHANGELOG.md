@@ -2,6 +2,49 @@
 
 ## [Unreleased]
 
+- Update the Sousa source link to GTAHub and add extraSousacy's Sousa Tuned to
+  the source projects.
+
+### 2026-12-14 AMD RDNA 3 update
+
+- Check ray-tracing update compatibility, order overlapping builds and their
+  decode passes, and keep the old top-level resources alive through rebuilds.
+  Correct the full-resolution shadow shader's LDS bounds.
+  [Sousa RC3](https://git.gtahub.st/sousanamain/larp/releases/tag/v1.3.2-rc.3)
+- Synchronize streamed rectangle reads with slot reuse. Keep GPU-facing buffer
+  views alive until the title can reuse their slots, and propagate writes into
+  the fed descriptor heap. Cache texture layouts, speed up immutable upload
+  reads, and recycle and prime mip read buffers within commit headroom.
+  [Sousa releases](https://git.gtahub.st/sousanamain/larp/releases),
+  [Sousa Tuned releases](https://git.gtahub.st/extraSousacy/extraSousacy/releases)
+- Recover from in-game pipeline warmup stalls after three minutes without
+  progress. Scope warm manifest entries to the shaders they use and retain
+  entries when diagnostic recording options change.
+  [Warmup recovery](https://git.gtahub.st/sousanamain/larp/commit/6a467b0b),
+  [Sousa releases](https://git.gtahub.st/sousanamain/larp/releases)
+- Sanitize FSR exposure and apply narrow fixes for the reported AMD shader
+  crashes, water reflections, checkerboard shadows, and distant-window culling.
+  Preserve XeSS frame generation through mode switches and HDR gameplay.
+  [Sousa releases](https://git.gtahub.st/sousanamain/larp/releases)
+- Reuse vertex and index bindings, buffer comparisons, and decoded
+  acceleration-structure indices. Take shared locks for hits in loose upload
+  windows. Guard root buffers, D3D12 copies, resolves and indirect draws,
+  texture copy footprints, streaming pager bounds, and XAsync block reuse.
+  Match measured frame time and retain motion vectors through fast camera turns.
+  [Sousa releases](https://git.gtahub.st/sousanamain/larp/releases)
+- **F10 → Graphics → Heat haze** controls the shimmer pass. It defaults to
+  On, and changing it takes effect after a restart. **Frame-rate cap** applies
+  live. Native ultrawide output extends the cinematic bars to the screen edges.
+- The cursor hides during focused gameplay and returns in the game and F10
+  menus or after leaving the window. Automatic prompts follow keyboard/mouse,
+  Xbox, or PlayStation activity. Quick presses survive frame hitches and Caps
+  Lock sends the game's Focus combination. The retail title's puzzle mappings
+  can route mouse motion to the right stick. Built-in mouse controls accept
+  optional `left_stick_drag` and `right_stick_drag` bindings in `[keyboard_mouse]`.
+  [Input and puzzle fixes](https://git.gtahub.st/sousanamain/larp/commit/668abc5a)
+- Keep the caches when updating. The new shader keys and warm manifest can
+  cause shader translation and pipeline compilation on first launch.
+
 ### KittyGasm performance ports
 
 - Reuse sequential inline ray queries in the translator and 49 replacement
