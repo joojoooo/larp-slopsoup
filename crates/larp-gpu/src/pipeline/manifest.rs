@@ -461,6 +461,11 @@ fn translation_settings() -> [u8; 32] {
         u8::from(larp_shader::emit::host_native16()),
     ]);
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+    if let Some(value) = larp_shader::emit::kills_go_on_key() {
+        hash.update(b"LARP_KILLS_GO_ON=");
+        hash.update(value.as_bytes());
+        hash.update(&[0]);
+    }
     hash.update(&(larp_shader::SWITCHES.len() as u64).to_le_bytes());
     for name in larp_shader::SWITCHES {
         hash.update(&(name.len() as u64).to_le_bytes());

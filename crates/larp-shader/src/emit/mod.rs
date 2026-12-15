@@ -536,34 +536,181 @@ pub fn differs_by_diagnostics(container: &[u8]) -> bool {
         && Container::parse(container).is_ok_and(|c| sites::has_bodies(by_hash::hash(&c)))
 }
 
-/// [`translate`] of the program built. A pixel program whose killed lanes go on with their
-/// quad ([`structure::live_quad_sources`]) and does not translate so is translated with them
-/// leaving at the kill ([`structure::without_live_quads`]), as before they went on.
+/// [from larp #3535] `kills_go_on` (`LARP_KILLS_GO_ON`): pixel programs whose killed lanes go
+/// on with their quad ([`structure::live_quad_sources`]) that are translated with every lane
+/// going on past the kill, the killed ones until the export ([`lower::with_kills_going_on`]).
+///
+/// Leaving killed lanes at the kill loses their live quad partners, leaving texture LOD /
+/// derivatives undefined along alpha-tested edges (stair-stepped outlines above tree canopies,
+/// larp #3027). Keeping every lane going on past the kill preserves quad partners without
+/// emitting `isHelperLane`, `quadReadLaneAt`, or an early quad branch (the operations where
+/// Windows `amdxc64` hit `0x887A0006` device removals, larp #353).
+///
+/// Unset, empty, or unreadable: enabled on Windows AMD ([`live_quads_host`]), off elsewhere.
+/// `0`/`off`/`none`/`false`/`no` disables; `1`/`on`/`all`/`true`/`yes` enables; a
+/// comma-separated list of 16-hex-digit hashes (`0x` allowed) restricts to those hashes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KillsGoOn {
+    /// Not set, or not readable: enabled on [`live_quads_host`], disabled elsewhere.
+    ByHost,
+    /// `0`, `off`, `none`, `false`, `no`.
+    None,
+    /// `1`, `on`, `all`, `true`, `yes`, also as one entry of a list (`all,<hash>`).
+    All,
+    /// A sorted, deduplicated list of 16-hex-digit program hashes.
+    Named(Vec<u64>),
+}
+
+const KILLS_GO_ON_ALL: [&str; 5] = ["1", "on", "all", "true", "yes"];
+const KILLS_GO_ON_NONE: [&str; 5] = ["0", "off", "none", "false", "no"];
+
+fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
+    let v = value.map(str::trim).unwrap_or_default();
+    let word = v.to_ascii_lowercase();
+    if word.is_empty() {
+        return (KillsGoOn::ByHost, Vec::new());
+    }
+    if KILLS_GO_ON_NONE.contains(&word.as_str()) {
+        return (KillsGoOn::None, Vec::new());
+    }
+    if KILLS_GO_ON_ALL.contains(&word.as_str()) {
+        return (KillsGoOn::All, Vec::new());
+    }
+    let parse_hash = |h: &str| {
+        let digits = h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")).unwrap_or(h);
+        (digits.len() == 16).then(|| u64::from_str_radix(digits, 16).ok()).flatten()
+    };
+    let (mut named, mut unread, mut all) = (Vec::new(), Vec::new(), false);
+    for entry in v.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+        if KILLS_GO_ON_ALL.contains(&entry.to_ascii_lowercase().as_str()) {
+            all = true;
+        } else if let Some(h) = parse_hash(entry) {
+            named.push(h);
+        } else {
+            unread.push(entry.to_owned());
+        }
+    }
+    let asked = if all {
+        KillsGoOn::All
+    } else if named.is_empty() || !unread.is_empty() {
+        KillsGoOn::ByHost
+    } else {
+        named.sort_unstable();
+        named.dedup();
+        KillsGoOn::Named(named)
+    };
+    (asked, unread)
+}
+
+/// Pixel programs reported to cause `0x887A0006` device removals on AMD Windows drivers
+/// unless killed lanes exit immediately (`without_live_quads`): `larp` #353, `larp-amd` #119,
+/// #476, #479, #493, #526, and `vodka-rdna` v1.3.3.
+const AMD_UNSAFE_KILLS_GO_ON: [u64; 5] = [
+    0x35df_f737_5942_8365,
+    0x43fc_2af1_f709_20f1,
+    0x59b1_ba49_4f18_c894,
+    0xb375_6505_5f2f_7d3b,
+    0xc10e_7d95_d826_6d2a,
+];
+
+impl KillsGoOn {
+    fn takes(&self, host_default: bool, hash: u64) -> bool {
+        match self {
+            KillsGoOn::ByHost => host_default && AMD_UNSAFE_KILLS_GO_ON.binary_search(&hash).is_err(),
+            KillsGoOn::None => false,
+            KillsGoOn::All => true,
+            KillsGoOn::Named(named) => named.binary_search(&hash).is_ok(),
+        }
+    }
+
+    fn key(&self, host_default: bool) -> Option<String> {
+        match self {
+            KillsGoOn::ByHost => host_default.then(|| "all".to_owned()),
+            KillsGoOn::None => None,
+            KillsGoOn::All => Some("all".to_owned()),
+            KillsGoOn::Named(named) => {
+                Some(named.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(","))
+            }
+        }
+    }
+}
+
+fn kills_go_on_read() -> &'static (KillsGoOn, Vec<String>) {
+    static ASKED: std::sync::OnceLock<(KillsGoOn, Vec<String>)> = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| read_kills_go_on(larp_core::startup::read("kills_go_on").ok().as_deref()))
+}
+
+fn kills_go_on() -> &'static KillsGoOn {
+    &kills_go_on_read().0
+}
+
+fn live_quads_host() -> bool {
+    cfg!(windows) && lower::host_is_amd() && !on_wine()
+}
+
+/// Unrecognized entries in `[startup] kills_go_on`, as written, for startup warning logs.
+pub fn kills_go_on_unread() -> &'static [String] {
+    &kills_go_on_read().1
+}
+
+/// Effective `kills_go_on` policy on this host (`"all"`, a sorted comma-separated hash list,
+/// or `None` when inactive), for shader cache keys and startup logs.
+pub fn kills_go_on_key() -> Option<String> {
+    kills_go_on().key(live_quads_host())
+}
+
+/// [`translate`] of the program built. On Windows AMD (`kills_go_on` active by default),
+/// pixel programs with [`structure::live_quad_sources`] run every lane past kills until export
+/// ([`lower::with_kills_going_on`]) so foliage keeps valid derivatives without early quad
+/// exits or `isHelperLane`/`quadReadLaneAt`, falling back to [`structure::without_live_quads`]
+/// only if translation fails. Elsewhere, Form 1 (`live_quads`) is tried first, with fallback
+/// to `with_kills_going_on` then `without_live_quads` (or directly `without_live_quads` for
+/// [`amd_kill_workaround`] when `kills_go_on` is explicitly disabled).
 fn translate_built(
     c: &Container,
     native: &NativeProgram,
     p: &ir::Program,
 ) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
-    if native.stage != HwStage::Ps || amd_kill_workaround(by_hash::hash(c)) {
+    if native.stage != HwStage::Ps {
         // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
+    let hash = by_hash::hash(c);
+    let has_live_quads = !structure::live_quad_sources(p).is_empty();
+    if has_live_quads && kills_go_on().takes(live_quads_host(), hash) {
+        return match lower::with_kills_going_on(|| translate_structured(c, native, p)) {
+            Err(e) => {
+                FELL_BACK.with(|f| f.set(Some(e)));
+                structure::without_live_quads(|| translate_structured(c, native, p))
+            }
+            r => r,
+        };
+    }
+    if amd_kill_workaround(hash) {
+        return structure::without_live_quads(|| translate_structured(c, native, p));
+    }
     match translate_structured(c, native, p) {
-        Err(e) if !structure::live_quad_sources(p).is_empty() => {
+        Err(e) if has_live_quads => {
             FELL_BACK.with(|f| f.set(Some(e)));
-            structure::without_live_quads(|| translate_structured(c, native, p))
+            lower::with_kills_going_on(|| translate_structured(c, native, p))
+                .or_else(|_| structure::without_live_quads(|| translate_structured(c, native, p)))
         }
         r => r,
     }
 }
 
-/// Programs reported to hang AMD's Windows driver when killed lanes continue.
+/// Programs reported to hang AMD's Windows driver in Form 1 (`live_quads`) when `kills_go_on`
+/// is explicitly turned off (or excluded in [`AMD_UNSAFE_KILLS_GO_ON`]).
 fn amd_kill_workaround(hash: u64) -> bool {
-    lower::host_is_amd() && !on_wine()
+    live_quads_host()
         && matches!(hash,
             0x35df_f737_5942_8365 | 0x43fc_2af1_f709_20f1 | 0x59b1_ba49_4f18_c894
-            | 0xb375_6505_5f2f_7d3b | 0xc10e_7d95_d826_6d2a)
+            | 0xb375_6505_5f2f_7d3b | 0xb8ca_32a6_899b_87fb | 0xc10e_7d95_d826_6d2a)
+}
+
+pub(super) fn uses_amd_kill_workaround(hash: u64) -> bool {
+    amd_kill_workaround(hash) && !kills_go_on().takes(live_quads_host(), hash)
 }
 
 thread_local! {
@@ -1403,4 +1550,66 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod kills_go_on_tests {
+    use super::{KillsGoOn, read_kills_go_on};
+
+    const A: u64 = 0xc10e_7d95_d826_6d2a;
+    const B: u64 = 0x43fc_2af1_f709_20f1;
+    const SAFE: u64 = 0xb8ca_32a6_899b_87fb;
+
+    #[test]
+    fn unset_enables_by_host_and_zero_disables() {
+        for unset in [None, Some(""), Some("  ")] {
+            let (asked, unread) = read_kills_go_on(unset);
+            assert_eq!(asked, KillsGoOn::ByHost, "{unset:?}");
+            assert!(unread.is_empty(), "{unset:?}");
+            assert!(asked.takes(true, SAFE), "{unset:?}");
+            for &unsafe_hash in &super::AMD_UNSAFE_KILLS_GO_ON {
+                assert!(!asked.takes(true, unsafe_hash), "{unset:?} {unsafe_hash:016x}");
+            }
+            assert!(!asked.takes(false, SAFE) && !asked.takes(false, A), "{unset:?}");
+            assert_eq!(asked.key(true).as_deref(), Some("all"), "{unset:?}");
+            assert_eq!(asked.key(false), None, "{unset:?}");
+        }
+        for off in ["0", "off", " NONE ", "false", "no"] {
+            let (asked, unread) = read_kills_go_on(Some(off));
+            assert_eq!(asked, KillsGoOn::None, "{off:?}");
+            assert!(unread.is_empty(), "{off:?}");
+            for host_default in [false, true] {
+                assert!(!asked.takes(host_default, A) && !asked.takes(host_default, B));
+                assert_eq!(asked.key(host_default), None);
+            }
+        }
+    }
+
+    #[test]
+    fn all_and_hash_lists_are_parsed_and_keyed_canonically() {
+        for all in ["1", "on", "All", " YES ", "all,c10e7d95d8266d2a", "yes,0x43fc2af1f70920f1"] {
+            let (asked, _) = read_kills_go_on(Some(all));
+            assert_eq!(asked, KillsGoOn::All, "{all:?}");
+            assert!(asked.takes(false, A) && asked.takes(true, B), "{all:?}");
+            assert_eq!(asked.key(false).as_deref(), Some("all"), "{all:?}");
+        }
+        let (asked, unread) = read_kills_go_on(Some(" C10E7D95D8266D2A , 0x43fc2af1f70920f1,c10e7d95d8266d2a,"));
+        assert!(unread.is_empty());
+        assert_eq!(asked, KillsGoOn::Named(vec![B, A]));
+        assert!(asked.takes(false, A) && asked.takes(false, B));
+        assert!(!asked.takes(true, 0x1111_2222_3333_4444));
+        assert_eq!(asked.key(false).as_deref(), Some("43fc2af1f70920f1,c10e7d95d8266d2a"));
+    }
+
+    #[test]
+    fn invalid_entries_keep_host_default_and_report_unread() {
+        for (value, entry) in [("of", "of"), ("c10e7d95d8266d2a, XYZ", "XYZ"), ("c10e7d95", "c10e7d95")] {
+            let (asked, unread) = read_kills_go_on(Some(value));
+            assert_eq!(asked, KillsGoOn::ByHost, "{value:?}");
+            assert_eq!(unread, [entry], "{value:?}");
+        }
+        let (asked, unread) = read_kills_go_on(Some("all,Junk"));
+        assert_eq!(asked, KillsGoOn::All);
+        assert_eq!(unread, ["Junk"]);
+    }
 }

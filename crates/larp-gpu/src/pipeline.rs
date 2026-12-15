@@ -226,6 +226,7 @@ impl Shader {
                     ),
                 }
                 if let Some(e) = larp_shader::emit::live_quads_fell_back() {
+                    LIVE_QUADS_FELL_BACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::debug!(
                         hash = %self.hash,
                         error = %e,
@@ -317,6 +318,10 @@ impl Shader {
 /// waited for another's to be made. Read by the "host pipelines: all made" line.
 pub(crate) static TRANSLATION_NS: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Pixel programs that fell back from [`larp_shader::emit::live_quads_fell_back`].
+pub(crate) static LIVE_QUADS_FELL_BACK: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// `cell`'s translation, made by `init` on first use, its time counted in
 /// [`TRANSLATION_NS`] unless it was there already.

@@ -106,6 +106,7 @@ Shaders|heap_first_lane|switch|Uniform pixel descriptors|Reads uniform pixel-sha
 Shaders|coherent_views|switch|Coherent compute UAV views|Marks eligible compute-shader UAV views globally coherent to avoid stale reads across compute units.
 Shaders|join_edges|switch|Join empty shader edges|Removes eligible empty control-flow blocks to reduce register pressure.
 Shaders|loop_exit|switch|Use shader loop exits|Allows eligible loops to exit on their own edge when they reach the iteration limit.
+Shaders|kills_go_on|text|Keep killed pixel lanes|Runs killed pixels until export on Windows AMD so foliage keeps derivatives (Default, 0 to disable, all, or comma-separated hashes).
 Shaders|bvh_fences|switch|Ray tracing shader fences|Controls translated synchronization instructions used by BVH construction shaders.
 Shaders|mesh_edge_flags|switch|Mesh edge flags|Enables the mesh edge flag experiment during shader translation.
 Shaders|native_f16|switch|Native 16-bit shader ops|Enables native 16-bit operations when the GPU supports them. Off keeps float32 emulation.

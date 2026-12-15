@@ -1511,6 +1511,7 @@ fn progress() {
                         blob_writer_queue_peak = super::blobs::queue_peak(),
                         shader_cache_hits,
                         shader_cache_misses,
+                        live_quads_fell_back = super::LIVE_QUADS_FELL_BACK.load(Ordering::Relaxed),
                         worker_priority_boosts = BOOSTS.load(Ordering::Relaxed),
                         "pipelines: every queued one is made, the title gets its input"
                     );

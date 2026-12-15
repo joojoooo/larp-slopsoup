@@ -2364,7 +2364,15 @@ fn create() -> windows::core::Result<Host> {
             tracing::info!(
                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
                 heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
+                kills_go_on = larp_shader::emit::kills_go_on_key().as_deref().unwrap_or("off"),
                 "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected)"
+            );
+        }
+        let unread = larp_shader::emit::kills_go_on_unread();
+        if !unread.is_empty() {
+            tracing::warn!(
+                ?unread,
+                "kills_go_on: unrecognized entries (expected 16-digit shader hashes, all, or 0); using host default"
             );
         }
         let neutral = OnceLock::new();

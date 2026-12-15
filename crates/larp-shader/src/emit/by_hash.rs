@@ -664,7 +664,7 @@ fn rules_digest(
         f.list(WATER_FALLBACK_LOADS, |f, &offset| f.usize(offset));
         any = true;
     }
-    if super::amd_kill_workaround(h) {
+    if super::uses_amd_kill_workaround(h) {
         f.u64(20);
         any = true;
     }

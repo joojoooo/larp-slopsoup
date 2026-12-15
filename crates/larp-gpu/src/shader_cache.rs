@@ -103,6 +103,12 @@ fn build() -> &'static [u8; 32] {
         }
         // And which clean-up passes ran over the translated code.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+        // Effective `kills_go_on` policy (its default differs by host GPU and OS).
+        if let Some(value) = larp_shader::emit::kills_go_on_key() {
+            hash.update(b"LARP_KILLS_GO_ON=");
+            hash.update(value.as_bytes());
+            hash.update(&[0]);
+        }
         *hash.finalize().as_bytes()
     })
 }

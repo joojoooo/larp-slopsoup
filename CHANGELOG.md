@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Add **kills_go_on** (`[startup] kills_go_on`, default on on Windows AMD except
+  five known hang-prone pixel shaders) so alpha-tested foliage keeps killed
+  quad lanes through export instead of dropping helper derivatives.
+  [Larp PR #3535, `kills_go_on`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/pulls/3535),
+  [vodka-rdna `48f5910`, `e48536b`](https://github.com/VGLALALA/vodka-rdna/commit/e48536bcd107b0146033cbdd0da6fac410aeaab6)
+
 - Add **F10 → Graphics → FSR version** (`[graphics] fsr_version`) with live
   frame-reset switching between `auto`, `fsr3` (FSR 3.1), `fsr4` (stock AMD FSR 4),
   `cyboman_exact` (full FSR 4 with faster RX 7000 shaders), and `cyboman_lite_exact`
