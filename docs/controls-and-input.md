@@ -31,7 +31,7 @@ Select it and press **A**, **Cross**, or **Enter**. Output, frame pacing, and up
 settings are in **Graphics**. **Graphics → Vignette** defaults to Off and can
 toggle the post-processing vignette and screen gradient live on game build 1.0.2.1.
 **Gameplay → Depth of field** defaults to Off and takes effect on restart.
-**Graphics → Legacy shader multiply** also takes effect on restart.
+**Graphics → Legacy shader multiply** defaults to Data and takes effect on restart.
 Larp saves these preferences in the runtime's `settings.ini`.
 
 Use **F10 → Gameplay → Weather fix** to recover stuck weather on game build 1.0.2.1.

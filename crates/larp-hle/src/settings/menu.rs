@@ -844,15 +844,16 @@ mod tests {
         let existing = format!("{existing}\n[launch]\ngame_dir = A:\\Game\n\n[keyboard_mouse]\nlegacy_mul = W\n");
         std::fs::write(s.file.path(), &existing).unwrap();
         let now = Instant::now();
-        for action in [CONFIRM, DOWN, DOWN, CONFIRM] {
+        for action in [CONFIRM, DOWN, CONFIRM] {
             let current = ClosingInput { buttons: [0; PADS], keys: [0; 4] };
             act_on(&mut s, action, current, now);
         }
         let written = std::fs::read_to_string(s.file.path());
         std::fs::remove_file(s.file.path()).unwrap();
-        assert_eq!(written.unwrap(), format!("{existing}\n[graphics]\nlegacy_mul = data\n"));
-        assert_eq!(s.opts[0].wanted, parse(def, "data").unwrap());
-        assert_eq!(s.opts[0].written(), None);
+        assert_eq!(written.unwrap(), format!("{existing}\n[graphics]\nlegacy_mul = exact\n"));
+        assert_eq!(s.opts[0].wanted, parse(def, "exact").unwrap());
+        assert_eq!(s.opts[0].text(None), "default (data)");
+        assert_eq!(s.opts[0].written(), Some(1.0));
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub const GROUPS: &[&str] = &[
     "Diagnostics",
 ];
 pub const DEFAULT: &str = "default";
+pub const DEFAULT_LEGACY_MUL: &str = "data";
 struct Snapshot {
     file: SettingsFile,
     saved: Vec<Option<String>>,
@@ -188,6 +189,16 @@ pub fn read_settings(document: &Ini) -> Vec<Option<String>> {
     saved
 }
 
+fn legacy_mul_choice(value: &str) -> Option<&'static str> {
+    // The F10 settings parser also accepts each choice's numeric value.
+    let number = value.parse::<f64>().ok();
+    [("exact", 0.0), ("data", 1.0)].into_iter().find_map(|(name, choice)| {
+        (value.eq_ignore_ascii_case(name)
+            || number.is_some_and(|number| (number - choice).abs() < 1e-4))
+        .then_some(name)
+    })
+}
+
 fn resolved(
     path: &Path,
     document: &Ini,
@@ -235,8 +246,12 @@ fn resolved(
             .find(|name| entry.key.eq_ignore_ascii_case(name))
         {
             let raw = entry.value();
-            if raw.is_empty() || raw.eq_ignore_ascii_case(DEFAULT) {
+            if raw.eq_ignore_ascii_case(DEFAULT) || (raw.is_empty() && key != "legacy_mul") {
                 values.remove(key);
+            } else if key == "legacy_mul" {
+                if let Some(value) = legacy_mul_choice(raw) {
+                    values.insert(key, value.to_owned());
+                }
             } else {
                 values.insert(key, raw.to_ascii_lowercase());
             }
@@ -277,7 +292,10 @@ pub fn saved() -> &'static [Option<String>] {
 }
 
 pub fn value(key: &str) -> Option<&'static str> {
-    SNAPSHOT.get()?.values.get(key).map(String::as_str)
+    SNAPSHOT
+        .get()
+        .and_then(|snapshot| snapshot.values.get(key).map(String::as_str))
+        .or((key == "legacy_mul").then_some(DEFAULT_LEGACY_MUL))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -352,10 +370,45 @@ mod tests {
         let defaults = effective("");
         assert_eq!(defaults["show_intro"], "0");
         assert_eq!(defaults["no_mods"], "1");
-        let overridden = effective("[launch]\nshow_intro = on\n[startup]\nno_mods = off\n");
+        assert_eq!(defaults["async_compute"], "1");
+        assert_eq!(defaults["keep_game_taa"], "1");
+        let overridden = effective(
+            "[launch]\nshow_intro = on\n[startup]\nno_mods = off\nasync_compute = off\nkeep_game_taa = off\n",
+        );
         assert_eq!(overridden["show_intro"], "1");
         assert_eq!(overridden["no_mods"], "0");
-        let reset = effective("[launch]\nshow_intro = default\n[startup]\nno_mods = default\n");
+        assert_eq!(overridden["async_compute"], "0");
+        assert_eq!(overridden["keep_game_taa"], "0");
+        let reset = effective(
+            "[launch]\nshow_intro = default\n[startup]\nno_mods = default\nasync_compute = default\nkeep_game_taa = default\n",
+        );
         assert_eq!(defaults, reset);
+    }
+
+    #[test]
+    fn legacy_multiply_uses_data_by_default_and_accepts_explicit_modes() {
+        assert_eq!(value("legacy_mul"), Some("data"));
+        let explicit = |text| {
+            let document = Ini::parse(text);
+            resolved(Path::new("settings.ini"), &document, &read_settings(&document))
+                .remove("legacy_mul")
+        };
+        assert_eq!(
+            explicit("[graphics]\nlegacy_mul = ExAcT\n").as_deref(),
+            Some("exact")
+        );
+        assert_eq!(
+            explicit("[graphics]\nlegacy_mul = 1\n").as_deref(),
+            Some("data")
+        );
+        assert_eq!(
+            explicit("[graphics]\nlegacy_mul = 0\nlegacy_mul = invalid\n").as_deref(),
+            Some("exact")
+        );
+        assert_eq!(
+            explicit("[graphics]\nlegacy_mul = exact\nlegacy_mul = default\n"),
+            None
+        );
+        assert_eq!(explicit("[startup]\nlegacy_mul = exact\n"), None);
     }
 }

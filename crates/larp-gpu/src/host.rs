@@ -16020,11 +16020,11 @@ mod async_compute_tests {
 
     #[test]
     #[ignore = "requires a native D3D12 device with enhanced barriers; run alone"]
-    fn the_startup_switch_submits_a_native_compute_dispatch() {
+    fn the_startup_default_submits_a_native_compute_dispatch() {
         use windows::core::s;
 
         let path = std::env::temp_dir().join(format!("larp-async-compute-{}.ini", std::process::id()));
-        std::fs::write(&path, "[startup]\nasync_compute = on\n").unwrap();
+        std::fs::write(&path, "").unwrap();
         larp_core::startup::initialize(path.clone()).unwrap();
         std::fs::remove_file(path).unwrap();
         assert!(crate::queues::async_compute());

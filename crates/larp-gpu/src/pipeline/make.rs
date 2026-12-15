@@ -2235,7 +2235,7 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     None
 }
 
-static HEAT_HAZE: AtomicBool = AtomicBool::new(true);
+static HEAT_HAZE: AtomicBool = AtomicBool::new(false);
 
 /// Selects the heat-haze pass before the title creates its pipelines.
 pub fn set_heat_haze(enabled: bool) {

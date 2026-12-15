@@ -80,7 +80,7 @@ fn compute_requested(value: Option<&str>) -> bool {
 
 #[cfg(test)]
 #[test]
-fn async_compute_requires_an_explicit_opt_in() {
+fn async_compute_reads_the_resolved_startup_switch() {
     for value in [None, Some(""), Some("default"), Some("0"), Some("Off"), Some("unknown")] {
         assert!(!compute_requested(value));
     }
@@ -89,7 +89,7 @@ fn async_compute_requires_an_explicit_opt_in() {
     }
 }
 
-/// Opt-in D3D12 compute queue for the title's asynchronous submission path.
+/// D3D12 compute queue for the title's asynchronous submission path.
 pub fn async_compute() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {

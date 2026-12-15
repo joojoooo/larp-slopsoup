@@ -22,7 +22,7 @@ mod file;
 mod menu;
 mod text_edit;
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use larp_core::config::{Ini, LAUNCH_SECTION, SettingsFile, is_menu_section};
@@ -87,7 +87,13 @@ impl Opt {
     fn default_number(&self) -> Option<f64> {
         let label = match self.def.key {
             "frame_rate" => return Some(f64::from(DEFAULT_FRAME_RATE)),
-            "vignette" | "motion_blur" | "depth_of_field" => "off",
+            "taa" => {
+                return Some(default_taa(
+                    larp_gpu::dlss::external_active(),
+                    startup::value("keep_game_taa") != Some("0"),
+                ));
+            }
+            "vignette" | "motion_blur" | "depth_of_field" | "heat_haze" => "off",
             "ultimate_edition" | "borderless" => "on",
             "upscaler" => "fsr",
             "upscaler_mode" => "balanced",
@@ -95,6 +101,7 @@ impl Opt {
             "frame_generation" => "2x",
             "frame_generator" => "xess",
             "resolution" => "2560x1440",
+            "legacy_mul" => startup::DEFAULT_LEGACY_MUL,
             _ => return None,
         };
         self.def
@@ -125,9 +132,6 @@ impl Opt {
                 format!("default ({})", self.number(value))
             }
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
-            None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
-                "default (0)".to_owned()
-            }
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -148,9 +152,6 @@ impl Opt {
                 let default_word = larp_core::i18n::text("menu.value.default");
                 let ours_label = display_choice(self.def.target, ours);
                 format!("{default_word} ({ours_label})")
-            }
-            None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
-                format!("{} (0)", larp_core::i18n::text("menu.value.default"))
             }
             None => {
                 let title_word = larp_core::i18n::text("menu.value.title");
@@ -200,32 +201,12 @@ pub(super) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
 }
 
-fn keep_game_taa() -> bool {
-    static KEEP: OnceLock<bool> = OnceLock::new();
-    *KEEP.get_or_init(|| {
-        larp_core::startup::read("keep_game_taa").is_ok_and(|v| {
-            let trimmed = v.trim();
-            trimmed == "1"
-                || trimmed.eq_ignore_ascii_case("true")
-                || trimmed.eq_ignore_ascii_case("on")
-                || trimmed.eq_ignore_ascii_case("yes")
-        })
-    })
-}
-
-fn effective_block_value(
-    key: &str,
-    explicit: Option<f64>,
-    external_upscaler_active: bool,
-    keep_taa: bool,
-) -> Option<f64> {
-    if explicit.is_some() {
-        return explicit;
+fn default_taa(external_upscaler_active: bool, keep_taa: bool) -> f64 {
+    if external_upscaler_active && !keep_taa {
+        0.0
+    } else {
+        1.0
     }
-    if key == "taa" && external_upscaler_active && !keep_taa {
-        return Some(0.0);
-    }
-    None
 }
 
 pub(super) fn set_menu_open(open: bool) {
@@ -301,7 +282,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Exposure => larp_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::DepthOfField => larp_gpu::shader_cache::set_depth_of_field(value == Some(1.0)),
         Target::Vignette => crate::vignette::set_disabled(value == Some(0.0)),
-        Target::HeatHaze => larp_gpu::pipeline::set_heat_haze(value != Some(0.0)),
+        Target::HeatHaze => larp_gpu::pipeline::set_heat_haze(value == Some(1.0)),
         Target::WeatherFix => crate::weather::set(value.map(|value| value == 1.0)),
         Target::Borderless => larp_gpu::ask_borderless(value.map(|v| v >= 0.5)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
@@ -806,15 +787,13 @@ pub unsafe fn applying(block: *mut u8) {
     let Some(s) = guard.as_mut() else { return };
     let first = !s.applied;
     s.applied = true;
-    let external_upscaler = larp_gpu::dlss::external_active();
-    let keep_taa = keep_game_taa();
     let mut ours = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match effective_block_value(o.def.key, o.written(), external_upscaler, keep_taa) {
+        match o.written() {
             None => o.title = Some(was),
             Some(v) => {
                 if first {
@@ -905,8 +884,6 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
-    let external_upscaler = larp_gpu::dlss::external_active();
-    let keep_taa = keep_game_taa();
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
@@ -916,13 +893,7 @@ pub unsafe fn asking(manager: usize) {
             larp_gpu::frame::set_cap(o.written().map(|value| value as u32));
         }
         if o.def.target.in_block()
-            && let Some(v) = effective_block_value(
-                o.def.key,
-                o.written(),
-                external_upscaler,
-                keep_taa,
-            )
-            .or(o.title)
+            && let Some(v) = o.written().or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -975,7 +946,7 @@ mod tests {
 
     /// The only test of this module that sets [`super::STATE`].
     #[test]
-    fn applying_uses_packaged_defaults_for_motion_blur_and_resolution() {
+    fn applying_uses_packaged_defaults_for_taa_motion_blur_and_resolution() {
         let taa = SETTINGS
             .iter()
             .find(|s| s.key == "taa")
@@ -1012,7 +983,8 @@ mod tests {
             let title = state().take().and_then(|s| s.opts[0].title);
             (after, title)
         };
-        assert_eq!(apply(taa, None, TITLE), (Some(TITLE), Some(TITLE)));
+        assert_eq!(apply(taa, None, TITLE), (Some(1.0), Some(TITLE)));
+        assert_eq!(apply(taa, parse(taa, "default").unwrap(), TITLE), (Some(1.0), Some(TITLE)));
         for (i, c) in taa.choices.iter().enumerate() {
             assert_eq!(
                 apply(taa, Some(Picked::Choice(i)), TITLE),
@@ -1130,12 +1102,21 @@ mod tests {
     }
 
     #[test]
-    fn taa_bypass_follows_external_upscaler_and_explicit_overrides() {
-        assert_eq!(super::effective_block_value("taa", None, true, false), Some(0.0));
-        assert_eq!(super::effective_block_value("taa", None, false, false), None);
-        assert_eq!(super::effective_block_value("taa", Some(1.0), true, false), Some(1.0));
-        assert_eq!(super::effective_block_value("taa", Some(2.0), true, false), Some(2.0));
-        assert_eq!(super::effective_block_value("taa", None, true, true), None);
-        assert_eq!(super::effective_block_value("sharpen", None, true, false), None);
+    fn taa_defaults_to_one_unless_external_upscaling_bypasses_it() {
+        assert_eq!(super::default_taa(false, false), 1.0);
+        assert_eq!(super::default_taa(true, true), 1.0);
+        assert_eq!(super::default_taa(true, false), 0.0);
+    }
+
+    #[test]
+    fn heat_haze_uses_off_when_unset_or_reset() {
+        let def = SETTINGS.iter().find(|setting| setting.target == Target::HeatHaze).unwrap();
+        let mut option = Opt { def, wanted: None, running: None, queued: None, title: None };
+        assert_eq!(option.written(), Some(0.0));
+        assert_eq!(option.text(None), "default (off)");
+        option.running = parse(def, "on").unwrap();
+        assert_eq!(option.written(), Some(1.0));
+        option.running = parse(def, "default").unwrap();
+        assert_eq!(option.written(), Some(0.0));
     }
 }

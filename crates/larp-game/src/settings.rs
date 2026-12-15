@@ -80,7 +80,7 @@ pub enum Target {
     WorldSmith,
     /// Optional Kerosene story-mode trainer, loaded once at startup.
     Kerosene,
-    /// Legacy shader multiplication: 0 exact, 1 experimental data mode.
+    /// Legacy shader multiplication: 0 exact, 1 data mode.
     LegacyMul,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
@@ -102,6 +102,7 @@ impl Target {
             | Target::OutputSize { .. }
             | Target::DepthOfField
             | Target::Vignette
+            | Target::HeatHaze
             | Target::UltimateEdition
             | Target::Upscaler
             | Target::UpscalerScale
@@ -110,7 +111,6 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator => None,
             Target::Exposure => Some("0.0 EV"),
-            Target::HeatHaze => Some("on"),
             Target::Reflex => Some("on"),
             Target::AntiLag2 => Some("auto"),
             Target::TextureDetail => Some("full"),
@@ -121,7 +121,7 @@ impl Target {
             Target::Hdr => Some("off"),
             Target::WeatherFix => Some("on"),
             Target::WorldSmith | Target::Kerosene => Some("off"),
-            Target::LegacyMul => Some("exact"),
+            Target::LegacyMul => Some(larp_core::startup::DEFAULT_LEGACY_MUL),
             Target::DarnerMouse => Some("off"),
             Target::RightStickKey(_) => Some("use bindings file"),
         }
@@ -655,7 +655,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "taa",
         page: Page::Graphics,
         label: "Temporal anti-aliasing",
-        about: "The title's temporal anti-aliasing: 0 turns it off, above 0 on (1 is the title's default). Leave at default with FSR to keep the title's choice.",
+        about: "The title's temporal anti-aliasing. Defaults to 1. Set 0 to turn it off or 2 to use the title's alternate mode.",
         // graphics.taa: frame_settings_apply_sharpen_taa_fsr (> 0, == 1).
         target: field(0x4CC, Kind::I32),
         choices: &[c("0", 0.0), c("1", 1.0), c("2", 2.0)],
@@ -674,7 +674,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "heat_haze",
         page: Page::Graphics,
         label: "Heat haze",
-        about: "Draws the shimmer over hot air, roads, and exhausts.",
+        about: "Draws the shimmer over hot air, roads, and exhausts. Defaults to off.",
         target: Target::HeatHaze,
         choices: SWITCH,
         when: When::Start("the heat-haze pipeline is selected at startup"),

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Enable **D3D12 async compute** by default. One marked 60-second run per mode
+  averaged 35.56 FPS on versus 35.35 FPS off on the Radeon RX 7800 XT.
+- Default **F10 → Graphics → Legacy shader multiply** to **Data**. It averaged
+  2.1% higher FPS in two marked 60-second runs per mode on the Radeon RX 7800 XT.
+  **Exact** remains available for console multiply semantics.
+- Default temporal anti-aliasing (TAA) to 1, including with external upscalers.
+  Set `keep_game_taa = off` under `[startup]` to bypass default TAA with an external upscaler.
+- Default heat haze to Off. Turn it back on in F10 Graphics and restart.
 - Skip redundant swap-chain render target transitions when compositing the UI.
   This fixes a startup crash with FSR frame generation or frame generation off.
 - Update the Sousa source link to GTAHub and add extraSousacy's Sousa Tuned to

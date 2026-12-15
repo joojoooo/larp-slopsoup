@@ -52,7 +52,7 @@ Display|xess_jitter|choice,negate|Negate XeSS jitter|Flips the jitter sign passe
 Display|dlss_jitter|choice,negate|Negate DLSS jitter|Flips the jitter sign passed to NVIDIA DLSS.
 Display|dlss_preset|text|DLSS model preset|Overrides the NVIDIA DLSS model preset with a preset letter or number.
 Display|mvfg_off|text|Disabled MVFG rules|Comma-separated names of motion-vector frame-generation rules to turn off for comparison.
-Display|keep_game_taa|switch|Keep game TAA with upscaler|Leaves the game's temporal antialiasing pass active with an external upscaler.
+Display|keep_game_taa|switch,on|Keep game TAA with upscaler|Turn off to bypass game TAA with an external upscaler when Temporal anti-aliasing is set to Default.
 Display|mip_bias|text|Sampler LOD bias|Enter auto, auto-soft, or a numeric bias from -16 to 16 to tune texture sampling detail.
 Display|perf_overlay|switch|Show performance panel|Opens the detailed F9 performance panel at startup.
 
@@ -78,7 +78,7 @@ Performance|dstorage_staging_mb|int,16,512|DirectStorage staging (MiB)|Changes t
 Performance|dstorage_cache_gb|int,0,1048576|DirectStorage cache limit (GiB)|Sets the cap for storing decoded DirectStorage data.
 Performance|present_queue|switch|Dedicated presentation queue|Presents on a separate high-priority D3D12 queue when available.
 Performance|one_queue|switch|Route compute to graphics|Submits title compute work on the graphics queue.
-Performance|async_compute|switch|Experimental D3D12 async compute|Uses a dedicated D3D12 compute queue on restart. Defaults to off and requires separate queues and GPU timing off.
+Performance|async_compute|switch,on|Experimental D3D12 async compute|Uses a dedicated D3D12 compute queue on restart. Defaults to on and requires separate queues and GPU timing off.
 Performance|opt_copy_batch|switch|Batch GPU uploads|Combines and batches uploads where ordering allows it.
 Performance|copy_enhanced_barrier|switch|Copy queue enhanced barriers|Controls enhanced global barriers on the copy queue. Default disables these barriers on AMD.
 Performance|scoped_copy_barrier|switch|Scoped copy barriers|Narrows buffer-only copy synchronization to the relevant stages.
