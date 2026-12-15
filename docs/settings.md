@@ -40,7 +40,7 @@ name in F10 and its key in the file.
 | Graphics → Temporal anti-aliasing | `[graphics] taa` | 1. Set `[startup] keep_game_taa = off` to bypass the default TAA with an external upscaler. |
 | Graphics → Frame generation | `[graphics] frame_generation` | 2× |
 | Graphics → Frame generator | `[graphics] frame_generator` | XeSS |
-| Graphics → AMD Anti-Lag 2 | `[graphics] antilag2` | Automatic. Enabled with XeSS and with frame generation off. Pauses during FSR, DLSS, and MVFG frame generation. Select On in F10 to override the pause. |
+| Graphics → AMD Anti-Lag 2 | `[graphics] antilag2` | Automatic. Enabled with XeSS and with frame generation off. Pauses during FSR and MVFG frame generation. Select On in F10 to override the pause. |
 | Graphics → Vignette | `[graphics] vignette` | Off on game build 1.0.2.1 |
 | Graphics → Heat haze | `[graphics] heat_haze` | Off after restart |
 | Graphics → Motion blur | `[graphics] motion_blur` | Off |
@@ -52,7 +52,7 @@ name in F10 and its key in the file.
 | Startup → Launch & paths → Disable generic mods | `[startup] no_mods` | On. Automatic DLL and ASI loading from the generic mod folders is disabled. |
 | Startup → Launch & paths → Streaming budget (MB) | `[launch] stream_budget` | The selected console's budget |
 | Startup → Launch & paths → Cache folder / Save and data folder | `[startup] cache_dir` / `data_dir` | `cache\` and `data\` next to `settings.ini` |
-| Startup → Launch & paths → SDK folders | `[startup] dlss_path`, `fsr_path`, `xess_path` | `bin/dlss`, `bin/fsr`, and `bin/xess` when present. XeSS falls back to `bin`. |
+| Startup → Launch & paths → SDK folders | `[startup] fsr_path`, `xess_path` | `bin/fsr` and `bin/xess` when present. XeSS falls back to `bin`. |
 | Startup → Performance → Pipeline preload workers | `[startup] preload_threads` | `max` (2 to 32 workers, based on available logical processors) |
 | Startup → Performance → Experimental D3D12 async compute | `[startup] async_compute` | On with separate queues and GPU timing off |
 | Startup → Shaders → Shader wave width | `[launch] wave_lanes` | Automatic |

@@ -16,8 +16,8 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 ### 2. Is Ray Tracing on by default? What resolution does `series-s` vs `series-x` run at?
 - **Ray Tracing:** **Yes!** Hardware Ray Tracing (DXR `Tier 1.1+` via `bvh.rs` / `rt.rs`) is **enabled automatically** in both `series-s` and `series-x` whenever your GPU supports hardware ray tracing.
 - **Resolution:**
-  - **Series S** outputs a `1920x1080` picture (upscaled via DLSS or FSR from internal render scale, e.g. 720p at Quality or 540p at Performance).
-  - **Series X** outputs a `3840x2160` (4K) picture (upscaled via DLSS or FSR from internal render scale, e.g. 1440p at Quality or 1080p at Performance).
+  - **Series S** outputs a `1920x1080` picture (upscaled via FSR or XeSS from internal render scale, e.g. 720p at Quality or 540p at Performance).
+  - **Series X** outputs a `3840x2160` (4K) picture (upscaled via FSR or XeSS from internal render scale, e.g. 1440p at Quality or 1080p at Performance).
   - When you press **`Alt + Enter`** for Borderless Fullscreen, the window stretches cleanly to fill your monitor.
 
 ---

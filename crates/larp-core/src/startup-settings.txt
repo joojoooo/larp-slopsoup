@@ -6,7 +6,6 @@ Launch & paths|@show_intro|switch,off|Show intro|Plays the game's normal intro w
 Launch & paths|@stream_budget|int,1,9999999|Streaming budget (MB)|Lowers the selected console's texture and geometry streaming budget.
 Launch & paths|cache_dir|path|Cache folder|Stores derived shaders, pipelines, prepared images, and decoded assets. Default is cache next to settings.ini.
 Launch & paths|data_dir|path|Save and data folder|Defaults to data next to settings.ini. A different folder can make the game show an empty profile.
-Launch & paths|dlss_path|path|DLSS SDK folder|Location of the NVIDIA DLSS runtime DLLs. Default is bin/dlss.
 Launch & paths|fsr_path|path|FSR SDK folder|Location of the AMD FidelityFX runtime DLLs. Default is bin/fsr.
 Launch & paths|xess_path|path|XeSS SDK folder|Location of the Intel XeSS runtime DLLs. Uses bin/xess if present, otherwise bin.
 Launch & paths|sdl_path|path|SDL library folder|Location of SDL3.dll for host gamepad support.
@@ -49,8 +48,6 @@ Display|fg_edge_fix|switch|FSR 3.1 screen edges|Fades to the current frame at sc
 Display|fg_hudless|switch|Frame generation HUD capture|Allows frame generation to use the captured world image before the interface is added.
 Display|xess_fg|choice,0,2,3,4|XeSS frame generation override|0 disables XeSS frame generation. 2, 3 or 4 request that multiplier on a supported GPU.
 Display|xess_jitter|choice,negate|Negate XeSS jitter|Flips the jitter sign passed to XeSS Super Resolution.
-Display|dlss_jitter|choice,negate|Negate DLSS jitter|Flips the jitter sign passed to NVIDIA DLSS.
-Display|dlss_preset|text|DLSS model preset|Overrides the NVIDIA DLSS model preset with a preset letter or number.
 Display|mvfg_off|text|Disabled MVFG rules|Comma-separated names of motion-vector frame-generation rules to turn off for comparison.
 Display|keep_game_taa|switch,on|Keep game TAA with upscaler|Turn off to bypass game TAA with an external upscaler when Temporal anti-aliasing is set to Default.
 Display|mip_bias|text|Sampler LOD bias|Enter auto, auto-soft, or a numeric bias from -16 to 16 to tune texture sampling detail.
@@ -126,7 +123,6 @@ Diagnostics|aftermath_path|path|Aftermath SDK folder|Location of NVIDIA Aftermat
 Diagnostics|no_advisor|switch|Hide startup advisor|Silences GPU shader heap and RAM speed startup advice.
 Diagnostics|frametimes|path|Frame-time log file|Appends intervals between frame presents in microseconds to this output file.
 Diagnostics|log|text|Log filter|Sets trace verbosity, for example info or larp_gpu=debug,info.
-Diagnostics|dlss_log|switch|DLSS SDK logging|Enables verbose messages from the NVIDIA DLSS SDK.
 Diagnostics|gpu_timing|presence|GPU timing diagnostics|Enables GPU timestamps in a diagnostics build and changes command submission instrumentation.
 Diagnostics|card_times|switch|GPU pass timing|Measures GPU timings for instrumented graphics passes.
 Diagnostics|tls_watch|switch|TLS write watch|Uses processor watch registers to trace writes to title thread-local storage in diagnostics builds.

@@ -65,7 +65,7 @@ fn localize_start_reason(why: &str) -> &str {
     let key = match why {
         "the title makes its window and back buffers at this size once, at start" => "setting.start_reason.resolution",
         "no hook of the condition of the settings manager's update" => "setting.start_reason.no_update_hook",
-        "neither DLSS nor FSR is there, or no hook of the title's frame reset" => "setting.start_reason.no_upscaler_or_reset",
+        "no external upscaler is available, or the game's frame reset is not hooked" => "setting.start_reason.no_upscaler_or_reset",
         "depth of field is set when the shaders are translated" => "setting.start_reason.depth_of_field",
         "the multiply mode is fixed before shader translation" => "setting.start_reason.legacy_mul",
         "the swap chain's color space is chosen once, at start" => "setting.start_reason.hdr",

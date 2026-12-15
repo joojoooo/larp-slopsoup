@@ -661,7 +661,6 @@ mod sampler {
             version.map_or_else(|| name.to_owned(), |v| format!("{name} {v}"))
         };
         let upscale = match upscaler {
-            dlss::DLSS => "DLSS".to_owned(),
             dlss::FSR => version("FSR", fsr::version()),
             dlss::XESS => version("XeSS", xess::version()),
             _ => "Game".to_owned(),

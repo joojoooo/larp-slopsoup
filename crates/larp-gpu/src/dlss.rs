@@ -147,12 +147,11 @@ fn upscaler_of(taken: u64) -> u32 {
     (taken >> UPSCALER_SHIFT) as u32
 }
 
-/// The upscaler asked for, as it can answer: the default is DLSS where it
-/// is ready, else FSR where it is, else the title's own; one asked that is
-/// not ready leaves the title's own ([`status`] says why).
+/// The upscaler asked for, as it can answer. The default tries FSR, then XeSS,
+/// then the title's own. An unavailable explicit choice uses the title's own.
 fn asked_upscaler() -> u32 {
     match ASKED_UPSCALER.load(Relaxed) {
-        DEFAULT => [DLSS, FSR, XESS].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
+        DEFAULT => [FSR, XESS].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
         u if ready(u) => u,
         _ => OWN,
     }
@@ -162,11 +161,11 @@ fn asked_for() -> u64 {
     u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
 }
 
-/// Asks for an upscaler: [`OWN`], [`DLSS`] or [`FSR`]; `None` (or any other
+/// Asks for an upscaler: [`OWN`], [`FSR`] or [`XESS`]; `None` (or any other
 /// number) for the default. From any thread, taken at the title's frame
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
-    let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | XESS)).unwrap_or(DEFAULT);
+    let which = which.filter(|w| matches!(*w, OWN | FSR | XESS)).unwrap_or(DEFAULT);
     ASKED_UPSCALER.store(which, Relaxed);
 }
 
@@ -216,7 +215,7 @@ pub fn status() -> String {
     }
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
-    if matches!(asked, DLSS | FSR | XESS) && !ready(asked) {
+    if matches!(asked, FSR | XESS) && !ready(asked) {
         let why = MISSING[asked as usize - 1]
             .get()
             .map(String::as_str)
@@ -229,7 +228,6 @@ pub fn status() -> String {
             said.push(larp_core::i18n::text(key).to_owned());
         }
         taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
-            DLSS => said.push(larp_core::i18n::text("status.dlss_answers").to_owned()),
             XESS => said.push(format!(
                 "XeSS {} ({})",
                 crate::xess::version().as_deref().unwrap_or("?"),
@@ -524,7 +522,6 @@ impl Map {
 
 /// The core's functions and what init gave.
 pub(crate) struct Ngx {
-    pub(crate) capability: GetParams,
     pub(crate) allocate: GetParams,
     pub(crate) destroy: DestroyParams,
     pub(crate) create: CreateFeature,
@@ -781,7 +778,6 @@ pub fn prepare() -> Result<String, String> {
     let preset = preset();
     let negate_jitter = parse_negate_jitter(larp_core::startup::read("dlss_jitter").ok().as_deref());
     let _ = NGX.set(Ngx {
-        capability: get_capability,
         allocate,
         destroy,
         create,

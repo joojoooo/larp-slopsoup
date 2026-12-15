@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Remove DLSS from the runtime package and F10 settings. Previous DLSS choices
+  for upscaling and frame generation use the fork's defaults.
 - Enable **D3D12 async compute** by default. One marked 60-second run per mode
   averaged 35.56 FPS on versus 35.35 FPS off on the Radeon RX 7800 XT.
 - Default **F10 → Graphics → Legacy shader multiply** to **Data**. It averaged

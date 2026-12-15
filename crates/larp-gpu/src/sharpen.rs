@@ -48,7 +48,7 @@
 //! picture stays as DLSS made it.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -90,10 +90,8 @@ const FIRST: [u32; 6] = [0; 6];
 
 /// Why the pass was given up for the run.
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
-/// The frame of the last DLSS evaluation ([`record`]; 0: none yet) and
-/// whether it was HDR.
+/// The frame of the last DLSS evaluation ([`record`]; 0: none yet).
 static LAST_DLSS: AtomicU64 = AtomicU64::new(0);
-static HDR: AtomicBool = AtomicBool::new(false);
 /// Passes recorded since the last report; copies of the output made since
 /// the start.
 static PASSES: AtomicU64 = AtomicU64::new(0);
@@ -399,7 +397,6 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
 /// set again by its next draw or dispatch.
 pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *mut c_void, hdr: bool) {
     LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
-    HDR.store(hdr, Relaxed);
     let strength = strength();
     if strength <= 0.0 || GIVEN_UP.get().is_some() {
         return;
@@ -470,19 +467,7 @@ pub fn status() -> String {
     if strength() <= 0.0 {
         return larp_core::i18n::text("status.sharpen_off").to_owned();
     }
-    if let Some(why) = GIVEN_UP.get() {
-        return larp_core::i18n::format("status.sharpen_nis_failed", &[why]);
-    }
     match crate::dlss::upscaler() {
-        crate::dlss::DLSS if LAST_DLSS.load(Relaxed) != 0 => {
-            let mode = if HDR.load(Relaxed) {
-                larp_core::i18n::text("status.sharpen_mode_hdr")
-            } else {
-                "SDR"
-            };
-            larp_core::i18n::format("status.sharpen_nis_mode", &[&mode])
-        }
-        crate::dlss::DLSS => larp_core::i18n::text("status.sharpen_nis").to_owned(),
         crate::dlss::FSR => larp_core::i18n::text("status.sharpen_fsr").to_owned(),
         _ => larp_core::i18n::text("status.sharpen_title_unsupported").to_owned(),
     }

@@ -153,7 +153,7 @@ impl Generator {
 /// The count last given to [`ask`].
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
-/// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 MVFG, 4 XeSS, 0 the
+/// The generator last given to [`ask_generator`]: 2 FSR, 3 MVFG, 4 XeSS, 0 the
 /// default.
 pub(crate) const GENERATOR_XESS: u32 = 4;
 static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
@@ -191,15 +191,11 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
     OFFERED[generator.index()].get().cloned().unwrap_or_else(|| Err(NO_UPSCALER.to_owned()))
 }
 
-/// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else FSR where it can.
+/// The generator for the layer's presenter. XeSS uses its own swap chain.
 fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
-        1 => Generator::Dlss,
-        2 => Generator::Fsr,
         3 => Generator::Mvfg,
-        _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
-        _ => Generator::Dlss,
+        _ => Generator::Fsr,
     }
 }
 
@@ -210,14 +206,7 @@ fn chosen() -> Generator {
 /// failures, ...).
 pub fn offered() -> Result<(Generator, u32), String> {
     let generator = chosen();
-    offered_by(generator).map(|most| (generator, most)).map_err(|why| {
-        if ASKED_GENERATOR.load(Relaxed) == 0 {
-            let fsr = offered_by(Generator::Fsr).err().unwrap_or_default();
-            format!("DLSS: {why}; FSR: {fsr}")
-        } else {
-            format!("{}: {why}", generator.name())
-        }
-    })
+    offered_by(generator).map(|most| (generator, most)).map_err(|why| format!("{}: {why}", generator.name()))
 }
 
 /// Asks for `count` frames generated to each of the title's (0: off), from
@@ -228,14 +217,14 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 XeSS; `None`: the default, DLSS where it
-/// can generate, else FSR), from any thread at any time; taken at the
+/// Asks for a generator (2 FSR, 3 MVFG, 4 XeSS; `None`: FSR), from any
+/// thread at any time; taken at the
 /// title's next present. Switching to or from the XeSS proxy rebuilds the
 /// swap chain after the settings menu closes.
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
         match which {
-            Some(n @ (1..=4)) => n,
+            Some(n @ (2..=4)) => n,
             _ => 0,
         },
         Relaxed,
@@ -316,9 +305,9 @@ pub fn status() -> String {
         larp_core::i18n::format("status.fg_next_present", &[&generator.name()])
     } else {
         match generator {
-            Generator::Dlss => larp_core::i18n::format("status.fg_dlss_active", &[&count, &(count + 1)]),
             Generator::Fsr => larp_core::i18n::format("status.fg_fsr_active", &[&count, &(count + 1), &fsr_version()]),
             Generator::Mvfg => larp_core::i18n::format("status.fg_mvfg_active", &[&count, &(count + 1)]),
+            Generator::Dlss => String::new(),
         }
     };
     if asked > most {
@@ -397,28 +386,24 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
 }
 
 /// Asks each generator whether it is there, and keeps the answers for
-/// [`offered`]: NGX, once [`crate::dlss::prepare`] made it ready, and AMD's
-/// runtime, once [`crate::ffx::prepare`] loaded it. The lines to print:
+/// [`offered`]: FSR through AMD's runtime and Larp's motion-vector generator.
+/// The lines to print:
 /// each generator's answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
     let mut lines = Vec::new();
-    for generator in Generator::ALL {
-        let found = OFFERED[generator.index()]
-            .get_or_init(|| match generator {
-                Generator::Dlss => available_dlss(),
-                Generator::Fsr => available_fsr(),
-                Generator::Mvfg => available_mvfg(),
-            })
-            .clone();
+    for (generator, probe) in [
+        (Generator::Fsr, available_fsr as fn() -> Result<u32, String>),
+        (Generator::Mvfg, available_mvfg),
+    ] {
+        let found = OFFERED[generator.index()].get_or_init(probe);
         let name = generator.name();
         lines.push(match found {
             Ok(most) => format!(
                 "frame generation by {name} available: at most {most} generated to each frame of the title ({}x){}",
                 most + 1,
-                match generator {
-                    Generator::Dlss | Generator::Mvfg => String::new(),
-                    Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or(String::new(), |v| v.join(", "))),
-                }
+                FSR_VERSIONS.get()
+                    .filter(|_| generator == Generator::Fsr)
+                    .map_or_else(String::new, |versions| format!("; versions {}", versions.join(", ")))
             ),
             Err(why) => format!("frame generation by {name} not there: {why}"),
         });
@@ -434,40 +419,6 @@ pub fn prepare() -> Vec<String> {
         },
     ));
     lines
-}
-
-/// The most frames NGX's feature generates to one of the title's, or why
-/// it is not there.
-fn available_dlss() -> Result<u32, String> {
-    let ngx = crate::dlss::ngx().ok_or("NGX is not ready (DLSS's line says why)")?;
-    if CAMERA_SOURCE.get().is_none() {
-        return Err(NO_CAMERA_HOOK.to_owned());
-    }
-    let _held = crate::dlss::lock();
-    let mut caps = std::ptr::null_mut();
-    // SAFETY: the core's export; it writes the map's pointer.
-    let result = unsafe { (ngx.capability)(&mut caps) };
-    if !succeeded(result) || caps.is_null() {
-        return Err(format!("NGX gave no capability parameters ({result:#x})"));
-    }
-    let map = Map { params: caps, layout: ngx.layout };
-    let available = map.get_i32(c"FrameGeneration.Available");
-    let old_driver = map.get_i32(c"FrameGeneration.NeedsUpdatedDriver");
-    let init_result = map.get_i32(c"FrameGeneration.FeatureInitResult");
-    let driver = (map.get_u32(c"FrameGeneration.MinDriverVersionMajor"), map.get_u32(c"FrameGeneration.MinDriverVersionMinor"));
-    let most = map.get_u32(c"DLSSG.MultiFrameCountMax");
-    // SAFETY: a map from the capability call, which the caller destroys.
-    unsafe { (ngx.destroy)(caps) };
-    if old_driver.is_some_and(|v| v != 0) {
-        return Err(format!("frame generation needs a newer driver (at least {:?}.{:?})", driver.0, driver.1));
-    }
-    if available != Some(1) {
-        return Err(format!(
-            "frame generation is not available (FrameGeneration.Available {available:?}, FeatureInitResult \
-             {init_result:?}; the model nvngx_dlssg.dll is looked for in the model folder LARP_DLSS_PATH)"
-        ));
-    }
-    Ok(most.unwrap_or(1).clamp(1, MOST_GENERATED))
 }
 
 /// The layer's own generator needs only the frame's inputs, which come with the title's upscaler dispatch.

@@ -36,7 +36,7 @@ pub enum Target {
     /// AMD Radeon Anti-Lag 2 (`larp_gpu::antilag`): 0 off, 1 on.
     AntiLag2,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR, 3 XeSS.
+    /// title's own, 2 FSR, 3 XeSS.
     Upscaler,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
@@ -59,7 +59,7 @@ pub enum Target {
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
-    /// What generates them (`larp_gpu::dlssfg`): 1 DLSS, 2 FSR, 3 MVFG, 4 XeSS.
+    /// What generates them (`larp_gpu::dlssfg`): 2 FSR, 3 MVFG, 4 XeSS.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
@@ -369,16 +369,16 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Graphics,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), or Intel XeSS, in place of the title's own, which renders at two thirds of the output size (off).",
+        about: "Use AMD FSR (FSR 4 where supported, otherwise FSR 3.1) or Intel XeSS. Off uses the game's own upscaler at two thirds of the output size.",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
+        choices: &[c("off", 0.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Reset,
     },
     Setting {
         key: "upscaler_mode",
         page: Page::Graphics,
         label: "Upscaler mode",
-        about: "Render size while DLSS or FSR upscales, each side as a part of the output's: native 1 (the upscaler only smooths edges: FSR native AA, DLAA), quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+        about: "Render size with FSR or XeSS as a fraction of each output dimension: native 1, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, rounded to the nearest multiple of 16 pixels.",
         target: Target::UpscalerScale,
         choices: &[
             c("native", 1.0),
@@ -393,7 +393,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpening",
         page: Page::Graphics,
         label: "Upscaler sharpening",
-        about: "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. The title's own sharpening never runs with an upscaler.",
+        about: "Adjusts FSR's built-in sharpening. This setting applies only when FSR is active.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -437,7 +437,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Graphics,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS, FSR, or XeSS upscaling.",
+        about: "Generates one to three frames between game frames (2x to 4x). FSR generates one extra frame. Requires FSR or XeSS upscaling.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
@@ -446,9 +446,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Graphics,
         label: "Frame generator",
-        about: "The frame generator for DLSS, FSR, or XeSS upscaling. Switching to or from Intel XeSS rebuilds the display after F10 closes.",
+        about: "Choose FSR, Larp's motion-vector frame generator (MVFG), or XeSS. Switching to or from XeSS frame generation rebuilds the display after F10 closes.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("xess", 4.0)],
+        choices: &[c("fsr", 2.0), c("mvfg", 3.0), c("xess", 4.0)],
         when: When::Now,
     },
     Setting {
@@ -464,7 +464,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "antilag2",
         page: Page::Graphics,
         label: "AMD Anti-Lag 2",
-        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Default pauses during FSR, DLSS, and MVFG frame generation. Select On to override.",
+        about: "Reduces input latency on AMD cards by delaying each game tick. The default pauses during FSR and MVFG frame generation. Select On to keep it active.",
         target: Target::AntiLag2,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
@@ -633,7 +633,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "scaling_mode",
         page: Page::Graphics,
         label: "Render scale (title's)",
-        about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
+        about: "The game's render size relative to the output size. FSR or XeSS sets the render size when active.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
         target: field(0x594, Kind::I32),
         choices: &[

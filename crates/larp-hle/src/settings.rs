@@ -119,7 +119,7 @@ impl Opt {
                 When::Start("no hook of the condition of the settings manager's update")
             }
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
-                When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
+                When::Start("no external upscaler is available, or the game's frame reset is not hooked")
             }
             w => w,
         }
@@ -221,7 +221,9 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
 /// The choice of `s` whose text is `value` (any case) or whose number it
 /// is; `Some(None)` for `default`, `None` if it is neither.
 fn parse(s: &Setting, value: &str) -> Option<Pick> {
-    if value.eq_ignore_ascii_case("default") {
+    // Older settings files used the same retired choice for both selectors.
+    let upscaling_selector = matches!(s.target, Target::Upscaler | Target::FrameGenerator);
+    if value.eq_ignore_ascii_case("default") || (upscaling_selector && value.eq_ignore_ascii_case("dlss")) {
         return Some(None);
     }
     if let Some(i) = s
@@ -232,6 +234,9 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         return Some(Some(Picked::Choice(i)));
     }
     let n = value.parse::<f64>().ok()?;
+    if upscaling_selector && (n - 1.0).abs() < 1e-4 {
+        return Some(None);
+    }
     let preset = s.choices
         .iter()
         .position(|c| (c.value - n).abs() < 1e-4)
@@ -1029,6 +1034,25 @@ mod tests {
             assert_ne!(opt.written(), Some(expected), "{key}");
             opt.running = parse(def, "default").unwrap();
             assert_eq!(opt.written(), Some(expected), "{key}");
+        }
+    }
+
+    #[test]
+    fn retired_dlss_values_use_the_defaults_without_renumbering_other_choices() {
+        for (key, active_choices) in [
+            ("upscaler", &[("fsr", "2"), ("xess", "3")][..]),
+            ("frame_generator", &[("fsr", "2"), ("mvfg", "3"), ("xess", "4")][..]),
+        ] {
+            let def = SETTINGS.iter().find(|setting| setting.key == key).unwrap();
+            assert!(def.choices.iter().all(|choice| choice.value != 1.0));
+            for value in ["dlss", "DLSS", "1", "1.0"] {
+                assert!(matches!(parse(def, value), Some(None)), "{key}={value}");
+            }
+            for (name, number) in active_choices {
+                let named = parse(def, name).flatten().unwrap();
+                let numeric = parse(def, number).flatten().unwrap();
+                assert_eq!(named.value(def), numeric.value(def), "{key}={name}");
+            }
         }
     }
 

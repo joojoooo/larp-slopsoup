@@ -28,7 +28,7 @@ Each run saves larp.exe, shader-replace, build-info.txt, and SHA256SUMS.txt unde
 folder beside output. Choose a destination outside the source checkout for it.
 
 Larp contains start.cmd, bin\larp.exe, and bin\shader-replace from the same build,
-plus the pinned x64 Agility SDK, SDL3, AMD FidelityFX, NVIDIA DLSS, and Intel XeSS
+plus the pinned x64 Agility SDK, SDL3, AMD FidelityFX, and Intel XeSS
 redistributables downloaded from their publishers. At its root, build-info.txt and
 SHA256SUMS.txt record the build and runtime files. The Windows installation running
 Larp needs the Microsoft Visual C++ x64 Redistributable (https://aka.ms/vc14/vc_redist.x64.exe).
@@ -127,42 +127,24 @@ function Add-RuntimeDlls([string]$Bin, [string]$Work) {
         }
     }
 
-    # AMD and NVIDIA publish these DLLs in their SDK release commits.
-    $repositories = @(
-        @{
-            Name = 'FidelityFX SDK 2.4.0'
-            Uri = 'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin'
-            Folder = 'fsr'
-            Publisher = 'Advanced Micro Devices'
-            Files = [ordered]@{
-                'amd_fidelityfx_loader_dx12.dll' = 'e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb'
-                'amd_fidelityfx_upscaler_dx12.dll' = 'aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace'
-                'amd_fidelityfx_framegeneration_dx12.dll' = 'e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6'
-            }
-        }, @{
-            Name = 'DLSS SDK 310.9.16'
-            Uri = 'https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel'
-            Folder = 'dlss'
-            Publisher = 'NVIDIA Corporation'
-            Files = [ordered]@{
-                'nvngx_dlss.dll' = 'd00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'
-                'nvngx_dlssd.dll' = 'b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee'
-                'nvngx_dlssg.dll' = '8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7'
-            }
-        }
-    )
-    foreach ($sdk in $repositories) {
-        Write-Host "Downloading $($sdk.Name)..."
-        $folder = Join-Path $Bin $sdk.Folder
-        [void][IO.Directory]::CreateDirectory($folder)
-        foreach ($file in $sdk.Files.Keys) {
-            $path = Join-Path $folder $file
-            Get-VerifiedDownload "$($sdk.Uri)/$file" $path $sdk.Files[$file]
-            Assert-VendorSignature $path $sdk.Publisher
-        }
+    # AMD publishes the DLLs in its SDK release commit.
+    $fidelityFxName = 'FidelityFX SDK 2.4.0'
+    $fidelityFxUri = 'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin'
+    $fidelityFxFiles = [ordered]@{
+        'amd_fidelityfx_loader_dx12.dll' = 'e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb'
+        'amd_fidelityfx_upscaler_dx12.dll' = 'aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace'
+        'amd_fidelityfx_framegeneration_dx12.dll' = 'e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6'
+    }
+    Write-Host "Downloading $fidelityFxName..."
+    $folder = Join-Path $Bin 'fsr'
+    [void][IO.Directory]::CreateDirectory($folder)
+    foreach ($file in $fidelityFxFiles.Keys) {
+        $path = Join-Path $folder $file
+        Get-VerifiedDownload "$fidelityFxUri/$file" $path $fidelityFxFiles[$file]
+        Assert-VendorSignature $path 'Advanced Micro Devices'
     }
 
-    ($archives + $repositories).Name
+    @($archives.Name) + $fidelityFxName
 }
 
 function New-LarpRuntime([string]$Output, [string]$Work, [string]$Run) {

@@ -52,7 +52,7 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 
 ### D. `Error: no replacement shaders: none of these folders exists`
 - **Cause:** You ran `larp.exe` outside the Larp runtime folder. (A source build run from `target\release\` finds `target\shader-replace` on its own; with a custom `CARGO_TARGET_DIR`, set `shader_replace` in `settings.ini` to the build's replacement shader folder.)
-- **Fix:** Copy `larp.exe` into your full Larp package's **`Larp\bin\`** folder (right beside `shader-replace\`, `dlss\`, and `fsr\`), and start the game with `start.cmd`.
+- **Fix:** Copy `larp.exe` into your full Larp package's **`Larp\bin\`** folder (right beside `shader-replace\` and `fsr\`), and start the game with `start.cmd`.
 
 ### E. Command Prompt Opens and Closes Immediately
 - Open `start.cmd` and supply the game folder if prompted. If the launcher reports an invalid option, correct it under `[launch]` in `Larp\settings.ini`.
@@ -76,7 +76,7 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Exact Cause:** Changing `resolution` in `Larp\settings.ini` or the `F10` menu away from the console preset's native output size (`3840x2160` in Series X mode, `1920x1080` in Series S mode) — such as forcing `2560x1440` or `1920x1080` on Series X, or forcing an ultrawide size — causes the engine's UI render-target pool check to assert at `+0x247af2d`.
 - **Fix:**
   1. Open `Larp\settings.ini` and set `resolution = default` so the game boots with the preset's native output size.
-  2. Keep Output Resolution at default (`3840x2160` on Series X, `1920x1080` on Series S) and use **`Upscaler Scale`** in the `F10` menu (`DLSS Quality` / `Balanced` / `Performance`) to adjust internal rendering resolution!
+  2. Keep Output Resolution at default (`3840x2160` on Series X, `1920x1080` on Series S) and adjust internal rendering resolution with **Upscaler mode** in F10 (Quality, Balanced, or Performance).
   3. For **21:9 / 32:9 Ultrawide**, install the [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) mod rather than editing `settings.ini` alone.
 
 ### `+0x2473e88` — Crashes Seconds After the First Frame, at a High Render Size
@@ -84,9 +84,9 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Exact Cause:** The title's render-target alias pool is full: the render targets it needs at one step (`rax`) are more than the pool larp gives it (`rcx`, 2 GiB in v1.3.0 and v1.3.1-rc.2). Seen on Series X at `3840x2160` with `upscaler_mode = native` and every `[untested]` quality option at `ultra`.
 - **Fix:** Fixed in builds after v1.3.1-rc.2: the pool is now as large as the title can count (4 GiB less 64 KiB; addresses only, no memory). On an older build, lower the render size (`upscaler_mode = quality` or `balanced`) or set the `[untested]` quality options in `settings.ini` back to `default`.
 
-### `+0x2219650` — Crashes During Boot Screens on Series S
+### `+0x2219650` — Crashes During Boot Screens on Series S in Older Builds
 - **Registers:** `rdx = rdi = 0x882000`, `r8 = rsi = 0x10000`
-- **Exact Cause:** Series S mode does not support native `1920x1080` DLAA (`upscaler_scale = 1.0`).
+- **Recorded with:** Native `1920x1080` in Series S mode with an older NVIDIA upscaler implementation.
 - **Fix:** Open `Larp\settings.ini` and change `upscaler_mode` to `quality` (`0.67`) or `performance` (`0.5`), or switch to Series X mode.
 
 ### `+0x2237178` or `+0x2237320` — Crashes Within 1 Second (`System Init, Frame 0`)
@@ -121,7 +121,7 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
   - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without DXR / SM 6.6 (GTX 10-series, GTX 16-series) are not supported by Larp's GPU layer.
 - **Linux / Proton (`vkd3d-proton`):**
-  - Larp targets Windows 10/11 x64 D3D12 + NGX directly. For Linux/Proton, **Darner** currently includes dedicated Wine/Proton `/dev/shm` memory and compiler workarounds.
+  - Larp targets Windows 10/11 x64 with D3D12. For Linux/Proton, **Darner** currently includes dedicated Wine/Proton `/dev/shm` memory and compiler workarounds.
 
 ---
 

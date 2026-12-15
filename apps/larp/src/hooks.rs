@@ -1596,7 +1596,7 @@ static UPSCALER_CAPS: AtomicUsize = AtomicUsize::new(0);
 /// then where it picked the title's own upscaler (6) on a device that is
 /// not a Series S, FidelityFX (7) under the same condition on the caps as
 /// its Series S branch (0x40), read after the call (it fills them on first
-/// use), while the settings have DLSS or FSR as the title last took them
+/// use), while the settings have FSR or XeSS as the title last took them
 /// (`larp_gpu::dlss` `answers`). FidelityFX is then answered by that.
 extern "system" fn upscaler_mode_picked() -> u32 {
     // SAFETY: what the detour stored before this could be reached: the
@@ -1702,9 +1702,9 @@ extern "system" fn reset_sizes() {
 /// title renders at (its own upscaler renders at 0.6667 of the output on
 /// both consoles, its Series S branch here too) and whose render targets
 /// the title's write-combined heap has no room for.
-/// The render size on the path DLSS or FSR answers is the part of the output size
+/// The render size on the path FSR or XeSS answers is the part of the output size
 /// the settings ask for, on the title's grid (`larp_gpu::dlss`
-/// `render_size`); the title's own on its consoles is 0.6667, DLSS Quality.
+/// `render_size`); the title's own on its consoles is 0.6667.
 extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32, out_width: i32, out_height: i32) -> i32 {
     type Original = extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32;
     // SAFETY: what the detour stored before this could be reached: the
@@ -1737,7 +1737,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
             f.rva
         ),
         Err(e) => {
-            println!("dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}", f.rva);
+            println!("upscaler       not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}", f.rva);
             larp_hle::dlss::not_used("a hook of the title's upscaler was not placed");
             return false;
         }
@@ -1749,7 +1749,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
     match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) } {
         Ok(()) => {
             tracing::debug!(
-                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
+                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by FSR or XeSS",
                 f.rva
             );
             // The frame reset last: a change of the settings while the
@@ -1775,7 +1775,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
             true
         }
         Err(e) => {
-            println!("dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}", f.rva);
+            println!("upscaler       not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}", f.rva);
             larp_hle::dlss::not_used("a hook of the title's upscaler was not placed");
             false
         }
