@@ -30,6 +30,8 @@ the original change and check whether an equivalent fix is already here.
 | [Darp](https://git.gtahub.st/Dankster/Darp) | FSR frame-generation pacing on dedicated present and compute queues, starting with [`6bf34ec`](https://git.gtahub.st/Dankster/Darp/commit/6bf34ec075615cad7df108437698376e808aba33) and [`eff9a83`](https://git.gtahub.st/Dankster/Darp/commit/eff9a8322fc17922164848eb58d970620886e968). Darp's pacing measurements use an RX 9070 XT. |
 | [ReVictory-RDNA3](https://github.com/VGLALALA/ReVictory-RDNA3) | RX 7900 XTX benchmarks, frame timing, and shared pipeline and presentation changes. |
 | [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) | VODKA's Radeon fork. Check vehicle glass, ray tracing, texture streaming, and FSR frame pacing fixes. |
+| [CNF-KittyGasm](https://github.com/hawttawtyprincess/CNF-KittyGasm) | Shader worklist bounds, ray-query consolidations, and RDNA stability fixes. |
+| [clancy-larp](https://github.com/ka1qux/clancy-larp) | RX 7800 XT frame-pacing and mapped heap experiments. |
 
 See the [changelog](CHANGELOG.md) for change history and update notes. The
 [December 8 review record](https://github.com/joojoooo/larp-slopsoup/blob/acaf15113e1b889132bdb858dec4cd534492fd8c/README.md#source-review-checkpoints)

@@ -5,11 +5,24 @@
 - Limit ray-tracing post-build UAV barriers to the destination buffers that
   receive compacted sizes. Keep the build-completion barrier.
   [LarpCity #6757, `da23cacf`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/commit/da23cacfa53c10d68712a4a431c2346d19235f49)
-- Refresh aliased FSR inputs before recording their dispatch barriers.
-  [Sousa `960d4e48`, from vodka-rdna](https://git.gtahub.st/sousanamain/larp/commit/960d4e4809ab059c7f1cf6f0ab96479c1f5681bb)
+- Refresh aliased FSR inputs before recording their dispatch barriers, and
+  track per-list source write epochs so intervening reads do not skip a needed
+  texture alias copy refresh.
+  [Sousa `960d4e48`, from vodka-rdna](https://git.gtahub.st/sousanamain/larp/commit/960d4e4809ab059c7f1cf6f0ab96479c1f5681bb),
+  [LarpCity #6697, `98b6413d`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/commit/98b6413d389b2205d1f2ef7d0866829e555c4282)
 - Bound volumetric fog reconstruction worklists to visible tiles to prevent
-  rectangular artifacts in the sky.
-  [KittyGasm `0aea0982`](https://github.com/hawttawtyprincess/CNF-KittyGasm/commit/0aea09826e255ab5346fcc19d9e9f30a30bc9aff)
+  rectangular artifacts in the sky, and pin the replaced instruction spans and
+  exit branches in tests.
+  [KittyGasm `0aea0982`](https://github.com/hawttawtyprincess/CNF-KittyGasm/commit/0aea09826e255ab5346fcc19d9e9f30a30bc9aff),
+  [KittyGasm `f1861e27`](https://github.com/hawttawtyprincess/CNF-KittyGasm/commit/f1861e2779794642295def352bf8ac79c0af22a8)
+- Bound `XGameSave` blob reads to the open file's length plus one probe byte,
+  guard `u32` size reporting, and reject truncated or grown blobs while keeping
+  transient sharing retries and save recovery intact.
+  [LarpCity #6905, `a447411c`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/commit/a447411c5168c2fa14bd542ec8ace8113c9c952e)
+- Hand over the keyboard stand-in gamepad device when a host controller connects
+  while the stand-in is active, routing rumble to the controller without
+  triggering a disconnect prompt.
+  [LarpCity #6779, `61f7309b`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/commit/61f7309b096568e054a3487ee2c0bed7c51a3ed4)
 - Remove DLSS from the runtime package and F10 settings. Previous DLSS choices
   for upscaling and frame generation use the fork's defaults.
 - Enable **D3D12 async compute** by default. One marked 60-second run per mode
