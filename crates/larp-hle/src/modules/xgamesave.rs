@@ -949,10 +949,85 @@ fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8
         .into_iter()
         .map(|name| {
             let i = version.blobs.iter().position(|b| *b == name).ok_or(BLOB_NOT_FOUND)?;
-            let data = retry_transient_fs(|| std::fs::read(version.blob(i))).map_err(|e| io_error(&c.dir, &e))?;
+            let data = read_blob(&c.dir, &version.blob(i), &name)?;
             Ok((name, data))
         })
         .collect()
+}
+
+/// Reads one blob file. The API's size field is a `u32`, so a blob past
+/// `u32::MAX` is refused from its metadata, before anything is allocated.
+fn read_blob(dir: &Path, path: &Path, name: &str) -> Result<Vec<u8>, HRESULT> {
+    let mut file = retry_transient_fs(|| std::fs::File::open(path)).map_err(|e| io_error(dir, &e))?;
+    let len = file.metadata().map_err(|e| io_error(dir, &e))?.len();
+    #[cfg(test)]
+    read_tests::resize_after_metadata(path).map_err(|e| io_error(dir, &e))?;
+    read_blob_from(&mut file, len, dir, name)
+}
+
+fn read_blob_from<R: std::io::Read>(
+    mut reader: R,
+    expected_len: u64,
+    dir: &Path,
+    name: &str,
+) -> Result<Vec<u8>, HRESULT> {
+    use std::io::Read as _;
+
+    if reportable_size(expected_len).is_none() {
+        static TOO_LARGE: Once = Once::new();
+        TOO_LARGE.call_once(|| {
+            tracing::warn!(
+                dir = %dir.display(),
+                blob = name,
+                bytes = expected_len,
+                "game save: blob too large to read (said once)"
+            );
+        });
+        return Err(NO_ACCESS);
+    }
+
+    // Reserve the probe byte too: appending it to a full buffer in
+    // read_to_end could otherwise abort on allocation failure.
+    let expected = usize::try_from(expected_len).map_err(|_| NO_ACCESS)?;
+    let cap = expected.checked_add(1).ok_or(NO_ACCESS)?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(cap).map_err(|e| {
+        static NO_MEMORY: Once = Once::new();
+        NO_MEMORY.call_once(|| {
+            tracing::warn!(
+                dir = %dir.display(),
+                blob = name,
+                bytes = cap,
+                %e,
+                "game save: could not reserve the blob buffer (said once)"
+            );
+        });
+        NO_ACCESS
+    })?;
+    std::io::Read::by_ref(&mut reader)
+        .take(expected_len.saturating_add(1))
+        .read_to_end(&mut data)
+        .map_err(|e| io_error(dir, &e))?;
+    if data.len() != expected {
+        static RESIZED: Once = Once::new();
+        RESIZED.call_once(|| {
+            tracing::warn!(
+                dir = %dir.display(),
+                blob = name,
+                expected = expected_len,
+                actual = data.len(),
+                "game save: blob length in bytes changed during read (said once)"
+            );
+        });
+        return Err(NO_ACCESS);
+    }
+    Ok(data)
+}
+
+/// The size `enumerate_blobs` may report: the API's field is a `u32`, so a
+/// larger blob has no honest size and is left out rather than wrapped.
+fn reportable_size(size: u64) -> Option<u32> {
+    u32::try_from(size).ok()
 }
 
 /// One blob as the public API lays it out: name, size, data.
@@ -960,7 +1035,7 @@ const BLOB: usize = 24;
 
 /// Blobs laid out as the title reads them: the blob array, then each name
 /// (NUL-terminated) and its data, with pointers `base` plus offset.
-fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Vec<u8> {
+fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Result<Vec<u8>, HRESULT> {
     let mut out = vec![0u8; blobs.len() * BLOB];
     for (i, (name, data)) in blobs.iter().enumerate() {
         let name_at = base + out.len();
@@ -968,12 +1043,13 @@ fn layout(blobs: &[(String, Vec<u8>)], base: usize) -> Vec<u8> {
         out.push(0);
         let data_at = base + out.len();
         out.extend_from_slice(data);
+        let size = reportable_size(data.len() as u64).ok_or(NO_ACCESS)?;
         let entry = &mut out[i * BLOB..(i + 1) * BLOB];
         entry[..8].copy_from_slice(&name_at.to_le_bytes());
-        entry[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        entry[8..12].copy_from_slice(&size.to_le_bytes());
         entry[16..].copy_from_slice(&data_at.to_le_bytes());
     }
-    out
+    Ok(out)
 }
 
 /// The names a title passes (`count` strings, or all blobs if null).
@@ -1296,10 +1372,19 @@ extern "system" fn enumerate_blobs(
         version.map(|v| v.sizes()).unwrap_or_default()
     };
     for (name, size) in blobs.into_iter().filter(|(n, _)| n.starts_with(&prefix)) {
+        let Some(size) = reportable_size(size) else {
+            tracing::warn!(
+                container = &c.name,
+                blob = &name,
+                size,
+                "game save: blob too large to report, skipped"
+            );
+            continue;
+        };
         let name = cstring(&name);
         let info = BlobInfo {
             name: name.as_ptr(),
-            size: size as u32,
+            size,
         };
         if !callback(&info, context) {
             break;
@@ -1325,7 +1410,10 @@ extern "system" fn read_blobs(
         Ok(blobs) => blobs,
         Err(hr) => return hr,
     };
-    let bytes = layout(&blobs, out as usize);
+    let bytes = match layout(&blobs, out as usize) {
+        Ok(bytes) => bytes,
+        Err(hr) => return hr,
+    };
     if out.is_null() || size < bytes.len() {
         return BUFFER_TOO_SMALL;
     }
@@ -1352,7 +1440,7 @@ extern "system" fn read_async(
     };
     let wanted = names(blob_names, count);
     run_async(block, (&raw const READ).cast(), move || {
-        read(&container, wanted).map(|blobs| layout(&blobs, 0))
+        read(&container, wanted).and_then(|blobs| layout(&blobs, 0))
     })
 }
 extern "system" fn read_result(
@@ -1501,3 +1589,132 @@ static VTABLE: Methods<30> = Methods([
     submit_async as *const (),         // 0xe0
     submit_result as *const (),        // 0xe8
 ]);
+
+#[cfg(test)]
+mod read_tests {
+    use std::io::Read;
+    use std::ptr::{null, null_mut};
+
+    use super::*;
+
+    struct Counted<'a> {
+        bytes: &'a [u8],
+        consumed: usize,
+    }
+
+    impl Read for Counted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.bytes.read(buf)?;
+            self.consumed += n;
+            Ok(n)
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("larp-save-{name}-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn exact_lengths_including_empty_succeed() {
+        let dir = Path::new(".");
+        assert_eq!(read_blob_from(&b""[..], 0, dir, "a"), Ok(vec![]));
+        assert_eq!(read_blob_from(&b"abc"[..], 3, dir, "a"), Ok(b"abc".to_vec()));
+    }
+
+    #[test]
+    fn truncated_blob_fails() {
+        assert_eq!(read_blob_from(&b"ab"[..], 3, Path::new("."), "a"), Err(NO_ACCESS));
+    }
+
+    #[test]
+    fn grown_blob_fails() {
+        assert_eq!(read_blob_from(&b"a"[..], 0, Path::new("."), "a"), Err(NO_ACCESS));
+        assert_eq!(read_blob_from(&b"abcd"[..], 3, Path::new("."), "a"), Err(NO_ACCESS));
+    }
+
+    #[test]
+    fn growth_reads_only_one_extra_byte() {
+        let mut reader = Counted { bytes: &[7; 3 + 4096], consumed: 0 };
+        let result = read_blob_from(&mut reader, 3, Path::new("."), "a");
+        assert_eq!(reader.consumed, 4);
+        assert_eq!(result, Err(NO_ACCESS));
+    }
+
+    #[test]
+    fn unreportable_size_fails_before_reading() {
+        let mut reader = Counted { bytes: b"abc", consumed: 0 };
+        let result = read_blob_from(&mut reader, u64::from(u32::MAX) + 1, Path::new("."), "a");
+        assert_eq!(result, Err(NO_ACCESS));
+        assert_eq!(reader.consumed, 0);
+    }
+
+    // Change the open file through a second handle at a deterministic point,
+    // keyed by path so async reads on the worker thread see their own target.
+    static RESIZE: Mutex<Option<(PathBuf, u64)>> = Mutex::new(None);
+    static READ_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    pub(super) fn resize_after_metadata(path: &Path) -> std::io::Result<()> {
+        let mut guard = RESIZE.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|(target, _)| target == path) {
+            let (_, len) = guard.take().unwrap();
+            std::fs::OpenOptions::new().write(true).open(path)?.set_len(len)?;
+        }
+        Ok(())
+    }
+
+    fn check_reads(case: &str, read: impl Fn(&Container, &mut u32, &mut [u8]) -> HRESULT) {
+        let _guard = READ_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = scratch(case);
+        let c = Provider { root: root.clone() }.container("Slot");
+        commit(&c.dir, 1, "Slot", "", &[("a", Source::Data(b"abc"))]).unwrap();
+        let path = c.dir.join("v1/0");
+        let mut count = 0;
+        let mut out = [0; 64];
+        assert_eq!(read(&c, &mut count, &mut out), S_OK);
+        assert_eq!(count, 1);
+        assert_eq!(&out[BLOB..BLOB + 5], b"a\0abc");
+
+        for len in [2, 4] {
+            std::fs::write(&path, b"abc").unwrap();
+            *RESIZE.lock().unwrap_or_else(|e| e.into_inner()) = Some((path.clone(), len));
+            count = u32::MAX;
+            out.fill(0xcc);
+            let hr = read(&c, &mut count, &mut out);
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), len);
+            assert_eq!(hr, NO_ACCESS, "file resized to {len} bytes");
+            assert_eq!(count, u32::MAX);
+            assert_eq!(out, [0xcc; 64]);
+        }
+        *RESIZE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sync_read_rejects_resized_file() {
+        check_reads("sync-read", |c, count, out| {
+            read_blobs(null(), c, null(), count, out.len(), out.as_mut_ptr())
+        });
+    }
+
+    #[test]
+    fn async_result_rejects_resized_file() {
+        check_reads("async-read", |c, count, out| {
+            let mut block = AsyncBlock {
+                queue: null(),
+                context: null_mut(),
+                callback: None,
+                internal: [0; 4],
+            };
+            let name = c"a".as_ptr();
+            assert_eq!(read_async(null(), c, &name, 1, &mut block), S_OK);
+            xasync::XAsyncGetStatus(&mut block, true);
+            read_result(null(), &mut block, out.len(), out.as_mut_ptr(), count)
+        });
+    }
+}
