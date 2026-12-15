@@ -38,6 +38,9 @@ pub enum Target {
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
     /// title's own, 2 FSR, 3 XeSS.
     Upscaler,
+    /// Which FSR upscaler version (`larp_gpu::fsr`): 3 FSR 3.1, 4 AMD FSR 4,
+    /// 5 Cyboman Exact, 6 Cyboman Lite Exact.
+    FsrVersion,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
@@ -112,7 +115,7 @@ impl Target {
             | Target::FrameGenerator => None,
             Target::Exposure => Some("0.0 EV"),
             Target::Reflex => Some("on"),
-            Target::AntiLag2 => Some("auto"),
+            Target::AntiLag2 | Target::FsrVersion => Some("auto"),
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
@@ -136,6 +139,7 @@ impl Target {
             | Target::Reflex
             | Target::AntiLag2
             | Target::Upscaler
+            | Target::FsrVersion
             | Target::Sharpening
             | Target::Exposure
             | Target::DepthOfField
@@ -372,6 +376,20 @@ pub const SETTINGS: &[Setting] = &[
         about: "Use AMD FSR (FSR 4 where supported, otherwise FSR 3.1) or Intel XeSS. Off uses the game's own upscaler at two thirds of the output size.",
         target: Target::Upscaler,
         choices: &[c("off", 0.0), c("fsr", 2.0), c("xess", 3.0)],
+        when: When::Reset,
+    },
+    Setting {
+        key: "fsr_version",
+        page: Page::Graphics,
+        label: "FSR version",
+        about: "Selects FSR 3.1, AMD FSR 4, Cyboman Exact, or Cyboman Lite Exact. Default uses Cyboman Lite Exact when available, otherwise the newest AMD FSR version supported.",
+        target: Target::FsrVersion,
+        choices: &[
+            c("fsr3", 3.0),
+            c("fsr4", 4.0),
+            c("cyboman_exact", 5.0),
+            c("cyboman_lite_exact", 6.0),
+        ],
         when: When::Reset,
     },
     Setting {

@@ -1,8 +1,10 @@
 param(
     [string]$Destination,
     [string]$Dxc = $env:DXC,
+    [string]$UpdateRuntime,
     [switch]$SkipRuntime,
     [switch]$BuildRuntime,
+    [switch]$SkipCyboman,
     [switch]$Help
 )
 
@@ -14,9 +16,11 @@ Double-click build-larp.cmd to choose a destination and whether to create a runt
 
   build-larp.cmd -SkipRuntime     Build Larp and shaders with no prompts.
   build-larp.cmd -BuildRuntime    Build Larp and assemble the runtime with no prompts.
-  -Destination <path>            Use this folder for larp-build (default R:\).
-  -Dxc <path>                    Use a verified local x64 dxc.exe (or set DXC).
-  -Help                          Show these instructions.
+  -UpdateRuntime <path>           Update bin\larp.exe, bin\shader-replace, and SDK/Cyboman DLLs in an existing runtime (keeps data, settings, caches).
+  -SkipCyboman                    Omit Cyboman FSR 4 DLLs when assembling or updating a runtime.
+  -Destination <path>             Use this folder for larp-build (default R:\).
+  -Dxc <path>                     Use a verified local x64 dxc.exe (or set DXC).
+  -Help                           Show these instructions.
 
 Passing -Destination on its own builds Larp and shaders only.
 Build prerequisites are the x64 MSVC Rust toolchain pinned in rust-toolchain.toml,
@@ -144,7 +148,86 @@ function Add-RuntimeDlls([string]$Bin, [string]$Work) {
         Assert-VendorSignature $path 'Advanced Micro Devices'
     }
 
-    @($archives.Name) + $fidelityFxName
+    $notes = @($archives.Name) + $fidelityFxName
+
+    if (-not $SkipCyboman) {
+        # Release dll-2026-11-22 (RX 7000): Exact and Lite Exact only (lossy builds omitted).
+        # Lite Exact uses unreleased local tools and both strip AMD's signature,
+        # so the archive and each extracted DLL are pinned and verified by SHA-256.
+        $cybomanName = 'Cyboman FSR 4 dll-2026-11-22 (RX 7000 Exact + Lite Exact, SHA-256 verified, unsigned)'
+        $cybomanUri = 'https://github.com/zgauthier2000/fsr4-shader-performance-overrides/releases/download/dll-2026-11-22/fsr4.1.2-cyboman-rx7000-2026-11-22.zip'
+        $cybomanZipHash = '734ad03724776cd79e324e97bee8b55bd645a79f8f79e57b580d6a5bb3f8e826'
+        $cybomanFiles = [ordered]@{
+            'exact\amd_fidelityfx_upscaler_dx12.dll'        = @{ Dest = 'amd_fidelityfx_upscaler_cyboman_exact.dll';      Sha256 = 'bc0d8dafcebc44f89b98febcd45442f02231f9a5d68f3265b364a04efb96b067' }
+            '4.1.2l-exact\amd_fidelityfx_upscaler_dx12.dll' = @{ Dest = 'amd_fidelityfx_upscaler_cyboman_lite_exact.dll'; Sha256 = '07e549564506b74026ca5230b0af70fc33e49e6e2caed2d812a4eb8d1210affc' }
+        }
+        Write-Host 'Downloading Cyboman FSR 4 overrides (dll-2026-11-22, RX 7000 Exact & Lite Exact)...'
+        $cybomanZip = Join-Path $Work 'cyboman-rx7000.zip'
+        $cybomanExtract = Join-Path $Work 'cyboman-rx7000'
+        Get-VerifiedDownload $cybomanUri $cybomanZip $cybomanZipHash
+        Expand-Archive -LiteralPath $cybomanZip -DestinationPath $cybomanExtract
+        foreach ($rel in $cybomanFiles.Keys) {
+            $entry = $cybomanFiles[$rel]
+            $src = Join-Path $cybomanExtract $rel
+            $actualHash = (Get-FileHash -LiteralPath $src).Hash.ToLowerInvariant()
+            if ($actualHash -ne $entry.Sha256) {
+                throw "SHA-256 verification failed for Cyboman $rel."
+            }
+            [IO.File]::Copy($src, (Join-Path $folder $entry.Dest), $true)
+        }
+        $notice = Join-Path $cybomanExtract 'NOTICE.md'
+        if (Test-Path -LiteralPath $notice -PathType Leaf) {
+            [IO.File]::Copy($notice, (Join-Path $folder 'CYBOMAN-NOTICE.md'), $true)
+        }
+        Remove-Item -LiteralPath $cybomanExtract -Recurse -Force
+        $notes += $cybomanName
+    }
+
+    $notes
+}
+
+function Assert-OutsideRepo([string]$Path, [string]$Message) {
+    for ($parent = [IO.DirectoryInfo]::new($Path); $parent; $parent = $parent.Parent) {
+        if (Test-Path -LiteralPath (Join-Path $parent.FullName '.larp-root') -PathType Leaf) {
+            throw $Message
+        }
+    }
+}
+
+function Sync-LarpRuntime([string]$Stage, [string]$Target) {
+    $targetFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)
+    Assert-OutsideRepo $targetFull 'Choose a runtime update target outside the source checkout.'
+    $targetBin = Join-Path $targetFull 'bin'
+    [void][IO.Directory]::CreateDirectory($targetBin)
+
+    $stageBin = Join-Path $Stage 'bin'
+    [IO.File]::Copy((Join-Path $stageBin 'larp.exe'), (Join-Path $targetBin 'larp.exe'), $true)
+    $targetShaders = Join-Path $targetBin 'shader-replace'
+    if (Test-Path -LiteralPath $targetShaders) {
+        Remove-Item -LiteralPath $targetShaders -Recurse -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $stageBin 'shader-replace') -Destination $targetShaders -Recurse
+
+    foreach ($file in Get-ChildItem -LiteralPath $stageBin -Recurse -File) {
+        $rel = $file.FullName.Substring($stageBin.Length + 1)
+        if ($rel -eq 'larp.exe' -or $rel.StartsWith('shader-replace\')) { continue }
+        $dest = Join-Path $targetBin $rel
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest))
+        [IO.File]::Copy($file.FullName, $dest, $true)
+    }
+    foreach ($obsolete in 'amd_fidelityfx_upscaler_cyboman_lossy.dll', 'amd_fidelityfx_upscaler_cyboman_lite_lossy.dll') {
+        $obsoletePath = Join-Path (Join-Path $targetBin 'fsr') $obsolete
+        if (Test-Path -LiteralPath $obsoletePath -PathType Leaf) {
+            Remove-Item -LiteralPath $obsoletePath -Force
+        }
+    }
+    $targetStart = Join-Path $targetFull 'start.cmd'
+    if (-not (Test-Path -LiteralPath $targetStart -PathType Leaf)) {
+        [IO.File]::Copy((Join-Path $Stage 'start.cmd'), $targetStart, $false)
+    }
+    [IO.File]::Copy((Join-Path $Stage 'build-info.txt'), (Join-Path $targetFull 'build-info.txt'), $true)
+    [IO.File]::Copy((Join-Path $Stage 'SHA256SUMS.txt'), (Join-Path $targetFull 'SHA256SUMS.txt'), $true)
+    Write-Host "Updated existing runtime in $targetFull (preserved data, settings, and caches)."
 }
 
 function New-LarpRuntime([string]$Output, [string]$Work, [string]$Run) {
@@ -167,10 +250,15 @@ function New-LarpRuntime([string]$Output, [string]$Work, [string]$Run) {
     $runtimePath = Join-Path $Run 'Larp'
     [IO.Directory]::Move($stage, $runtimePath)
     Write-Host "Runtime ready. Open $(Join-Path $runtimePath 'start.cmd') to play."
+    if ($UpdateRuntime) {
+        Sync-LarpRuntime $runtimePath $UpdateRuntime
+    }
 }
 
 try {
     if ($BuildRuntime -and $SkipRuntime) { throw 'Choose either -BuildRuntime or -SkipRuntime.' }
+    if ($UpdateRuntime -and $SkipRuntime) { throw 'Cannot combine -UpdateRuntime with -SkipRuntime.' }
+    if ($UpdateRuntime) { $BuildRuntime = $true }
     if (-not ($PSBoundParameters.ContainsKey('Destination') -or $BuildRuntime -or $SkipRuntime)) {
         $Destination = Read-Host 'Build destination [R:\]'
         $answer = [string](Read-Host 'Create a fresh Larp runtime folder and download the runtime SDKs? [y/N]')
@@ -180,11 +268,7 @@ try {
     if (-not $Destination) { $Destination = 'R:\' }
     $buildRoot = Join-Path ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)) 'larp-build'
     if ($BuildRuntime) {
-        for ($parent = [IO.DirectoryInfo]::new($buildRoot); $parent; $parent = $parent.Parent) {
-            if (Test-Path -LiteralPath (Join-Path $parent.FullName '.larp-root') -PathType Leaf) {
-                throw 'Choose a destination outside the source checkout to create a runtime folder.'
-            }
-        }
+        Assert-OutsideRepo $buildRoot 'Choose a destination outside the source checkout to create a runtime folder.'
     }
     $runName = '{0:yyyyMMdd-HHmmss}-{1}' -f (Get-Date), [guid]::NewGuid().ToString('N').Substring(0, 8)
     $run = Join-Path $buildRoot $runName

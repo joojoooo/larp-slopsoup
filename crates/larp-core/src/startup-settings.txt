@@ -7,6 +7,7 @@ Launch & paths|@stream_budget|int,1,9999999|Streaming budget (MB)|Lowers the sel
 Launch & paths|cache_dir|path|Cache folder|Stores derived shaders, pipelines, prepared images, and decoded assets. Default is cache next to settings.ini.
 Launch & paths|data_dir|path|Save and data folder|Defaults to data next to settings.ini. A different folder can make the game show an empty profile.
 Launch & paths|fsr_path|path|FSR SDK folder|Location of the AMD FidelityFX runtime DLLs. Default is bin/fsr.
+Launch & paths|fsr_cyboman_path|path|Cyboman FSR 4 folder|Optional folder containing Cyboman FSR 4 upscaler DLLs (or path to Exact DLL). Defaults to bin/fsr.
 Launch & paths|xess_path|path|XeSS SDK folder|Location of the Intel XeSS runtime DLLs. Uses bin/xess if present, otherwise bin.
 Launch & paths|sdl_path|path|SDL library folder|Location of SDL3.dll for host gamepad support.
 Launch & paths|no_mods|switch,on|Disable generic mods|Keeps .dll and .asi files in the generic mods folders from loading.

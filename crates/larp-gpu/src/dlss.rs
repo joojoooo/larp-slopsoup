@@ -102,6 +102,7 @@ static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
 static TAKEN: AtomicU64 = AtomicU64::new(NOT_TAKEN);
 const NOT_TAKEN: u64 = u64::MAX;
 const UPSCALER_SHIFT: u32 = 32;
+const FSR_VERSION_SHIFT: u32 = 48;
 
 /// Why DLSS, FSR, and XeSS, by their number less one, cannot answer in this run.
 static MISSING: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
@@ -144,7 +145,7 @@ fn name(upscaler: u32) -> &'static str {
 
 /// The upscaler of what is asked or taken.
 fn upscaler_of(taken: u64) -> u32 {
-    (taken >> UPSCALER_SHIFT) as u32
+    ((taken >> UPSCALER_SHIFT) & 0xFFFF) as u32
 }
 
 /// The upscaler asked for, as it can answer. The default tries FSR, then XeSS,
@@ -158,7 +159,15 @@ fn asked_upscaler() -> u32 {
 }
 
 fn asked_for() -> u64 {
-    u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
+    let upscaler = asked_upscaler();
+    let fsr_version = if upscaler == FSR {
+        u64::from(crate::fsr::asked_version().tag())
+    } else {
+        0
+    };
+    u64::from(ASKED_SCALE.load(Relaxed))
+        | (u64::from(upscaler) << UPSCALER_SHIFT)
+        | (fsr_version << FSR_VERSION_SHIFT)
 }
 
 /// Asks for an upscaler: [`OWN`], [`FSR`] or [`XESS`]; `None` (or any other
@@ -221,6 +230,11 @@ pub fn status() -> String {
             .map(String::as_str)
             .unwrap_or_else(|| larp_core::i18n::text("status.not_readied"));
         said.push(larp_core::i18n::format("status.upscaler_missing", &[&name(asked), &why]));
+    }
+    if asked_upscaler() == FSR
+        && let Some(problem) = crate::fsr::cyboman_status()
+    {
+        said.push(larp_core::i18n::format("status.fsr_cyboman_unavailable", &[&problem]));
     }
     match TAKEN.load(Relaxed) {
         taken if taken != NOT_TAKEN && taken != asked_for() => {
@@ -303,6 +317,7 @@ pub fn resetting() {
         tracing::info!(
             upscaler = name(upscaler_of(asked)),
             scale = f32::from_bits(asked as u32),
+            fsr_version = ?crate::fsr::asked_version(),
             "upscaler: the settings' choice taken at the title's frame reset"
         );
     }

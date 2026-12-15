@@ -35,6 +35,7 @@ name in F10 and its key in the file.
 | Graphics → Resolution | `[graphics] resolution` | 2560×1440 after restart |
 | Graphics → Frame-rate cap | `[graphics] frame_rate` | 60 FPS |
 | Graphics → Upscaler | `[graphics] upscaler` | FSR |
+| Graphics → FSR version | `[graphics] fsr_version` | Automatic (Cyboman Lite Exact when present, otherwise newest AMD FSR; choices: `fsr3`, `fsr4`, `cyboman_exact`, `cyboman_lite_exact`) |
 | Graphics → Upscaler mode | `[graphics] upscaler_mode` | Balanced |
 | Graphics → Upscaler sharpening | `[graphics] upscaler_sharpening` | 0.5 |
 | Graphics → Temporal anti-aliasing | `[graphics] taa` | 1. Set `[startup] keep_game_taa = off` to bypass the default TAA with an external upscaler. |
@@ -52,7 +53,7 @@ name in F10 and its key in the file.
 | Startup → Launch & paths → Disable generic mods | `[startup] no_mods` | On. Automatic DLL and ASI loading from the generic mod folders is disabled. |
 | Startup → Launch & paths → Streaming budget (MB) | `[launch] stream_budget` | The selected console's budget |
 | Startup → Launch & paths → Cache folder / Save and data folder | `[startup] cache_dir` / `data_dir` | `cache\` and `data\` next to `settings.ini` |
-| Startup → Launch & paths → SDK folders | `[startup] fsr_path`, `xess_path` | `bin/fsr` and `bin/xess` when present. XeSS falls back to `bin`. |
+| Startup → Launch & paths → SDK folders | `[startup] fsr_path`, `fsr_cyboman_path`, `xess_path` | `bin/fsr`, `bin/fsr/amd_fidelityfx_upscaler_cyboman_{exact,lite_exact}.dll`, and `bin/xess` when present. XeSS falls back to `bin`. |
 | Startup → Performance → Pipeline preload workers | `[startup] preload_threads` | `max` (2 to 32 workers, based on available logical processors) |
 | Startup → Performance → Experimental D3D12 async compute | `[startup] async_compute` | On with separate queues and GPU timing off |
 | Startup → Shaders → Shader wave width | `[launch] wave_lanes` | Automatic |

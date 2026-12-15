@@ -118,7 +118,7 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::FsrVersion) && !larp_gpu::dlss::live() => {
                 When::Start("no external upscaler is available, or the game's frame reset is not hooked")
             }
             w => w,
@@ -226,6 +226,12 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
     if value.eq_ignore_ascii_case("default") || (upscaling_selector && value.eq_ignore_ascii_case("dlss")) {
         return Some(None);
     }
+    if s.target == Target::FsrVersion && value.eq_ignore_ascii_case("cyboman") {
+        return s.choices
+            .iter()
+            .position(|c| c.text == "cyboman_exact")
+            .map(|i| Some(Picked::Choice(i)));
+    }
     if let Some(i) = s
         .choices
         .iter()
@@ -282,6 +288,13 @@ fn ours(target: Target, value: Option<f64>) {
             larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
+        Target::FsrVersion => larp_gpu::fsr::ask_version(match value.map(|v| v as u32) {
+            Some(3) => larp_gpu::fsr::VersionChoice::Fsr3,
+            Some(4) => larp_gpu::fsr::VersionChoice::Fsr4,
+            Some(5) => larp_gpu::fsr::VersionChoice::Cyboman(larp_gpu::ffx::CybomanVariant::Exact),
+            Some(6) => larp_gpu::fsr::VersionChoice::Cyboman(larp_gpu::ffx::CybomanVariant::LiteExact),
+            _ => larp_gpu::fsr::VersionChoice::Auto,
+        }),
         Target::UpscalerScale => larp_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => larp_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
@@ -342,6 +355,10 @@ fn display_choice(target: Target, text: &str) -> String {
         "auto" => Some("menu.choice.auto"),
         "mvfg" => Some("menu.choice.mvfg"),
         "xess" => Some("menu.choice.xess"),
+        "fsr3" => Some("menu.choice.fsr3"),
+        "fsr4" => Some("menu.choice.fsr4"),
+        "cyboman_exact" => Some("menu.choice.cyboman_exact"),
+        "cyboman_lite_exact" => Some("menu.choice.cyboman_lite_exact"),
         "title" => Some("menu.value.title"),
         "same as 1P FOV" => Some("menu.choice.same_as_1p_fov"),
         "exact" => Some("menu.choice.exact"),
@@ -358,7 +375,7 @@ fn ours_status(target: Target) -> String {
         Target::Reflex => larp_gpu::reflex::status(),
         Target::AntiLag2 => larp_gpu::antilag::status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
-        Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
+        Target::Upscaler | Target::UpscalerScale | Target::FsrVersion => larp_gpu::dlss::status(),
         Target::Sharpening => larp_gpu::sharpen::status(),
         Target::Exposure => larp_gpu::planes::exposure_status(),
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
@@ -703,6 +720,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Reflex
             | Target::AntiLag2
             | Target::Upscaler
+            | Target::FsrVersion
             | Target::Sharpening
             | Target::Exposure
             | Target::DepthOfField
@@ -755,6 +773,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Reflex
             | Target::AntiLag2
             | Target::Upscaler
+            | Target::FsrVersion
             | Target::Sharpening
             | Target::Exposure
             | Target::DepthOfField
@@ -1102,6 +1121,27 @@ mod tests {
         assert_eq!(opt.written(), Some(1.0));
         opt.running = parse(s, "off").unwrap();
         assert_eq!(opt.written(), Some(0.0));
+    }
+
+    #[test]
+    fn fsr_version_parses_menu_and_numeric_choices() {
+        let def = SETTINGS.iter().find(|setting| setting.target == Target::FsrVersion).unwrap();
+        let mut opt = Opt { def, wanted: None, running: None, queued: None, title: None };
+        assert_eq!(parse(def, "default"), Some(None));
+        assert_eq!(opt.written(), None);
+        assert_eq!(opt.text(None), "default (auto)");
+        assert_eq!(parse(def, "fsr3"), Some(Some(Picked::Choice(0))));
+        assert_eq!(parse(def, "3"), Some(Some(Picked::Choice(0))));
+        assert_eq!(parse(def, "fsr4"), Some(Some(Picked::Choice(1))));
+        assert_eq!(parse(def, "4"), Some(Some(Picked::Choice(1))));
+        assert_eq!(parse(def, "cyboman"), Some(Some(Picked::Choice(2))));
+        assert_eq!(parse(def, "cyboman_exact"), Some(Some(Picked::Choice(2))));
+        assert_eq!(parse(def, "cyboman_lite_exact"), Some(Some(Picked::Choice(3))));
+        assert_eq!(parse(def, "cyboman_lossy"), None);
+        assert_eq!(parse(def, "cyboman_lite_lossy"), None);
+        opt.running = parse(def, "cyboman_lite_exact").unwrap();
+        assert_eq!(opt.written(), Some(6.0));
+        assert!(matches!(opt.when(true), When::Reset | When::Start(_)));
     }
 
     #[test]

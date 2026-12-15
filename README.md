@@ -88,6 +88,26 @@ preceding Git history. The [changelog](CHANGELOG.md) records the changes importe
 
 ---
 
+## Cyboman FSR 4 Upscaler (`larp-slopsoup` addition)
+
+Full FSR 4 is noticeably heavier than FSR 3.1 on RDNA 3 cards such as the Radeon RX 7800 XT. To recover
+GPU headroom without dropping back to FSR 3's image quality, this fork integrates the RX 7000 **exact**
+builds from [zgauthier2000/fsr4-shader-performance-overrides](https://github.com/zgauthier2000/fsr4-shader-performance-overrides)
+(`dll-2026-11-22`) alongside AMD FidelityFX SDK 2.4.0:
+
+- **Cyboman Lite Exact (`4.1.2l-exact-r3-cyboman`, default when installed):** Runs AMD's smaller
+  FSR 4.1.2 Lite neural network with an optimized shared-sample prepass (byte-for-byte identical to
+  AMD's FSR 4.1.2 Lite). On the RX 7800 XT this measured roughly **+2 FPS** over full FSR 4—close to
+  FSR 3.1 frame rates while keeping FSR 4-class detail and stability over FSR 3.
+- **Cyboman Exact (`4.1.2-exact-r3-cyboman`):** Runs the full FSR 4 network with rewritten RX 7000
+  shaders (byte-for-byte identical to AMD FSR 4.1.1 / 4.1.2).
+- **Live switching in F10:** **F10 → Graphics → FSR version** (`[graphics] fsr_version`) switches live
+  at the next frame reset between **Default (auto)** (prefers Cyboman Lite Exact, otherwise newest AMD FSR),
+  **FSR 3**, **FSR 4**, **Cyboman Exact**, and **Cyboman Lite Exact**; the active provider is shown in
+  both F10 and the F9 overlay. Lossy variants are intentionally omitted.
+
+---
+
 ## Documentation Hub
 
 | Guide | What It Covers |
@@ -157,9 +177,11 @@ assemble a fresh runtime. Each run writes the executable and shaders to
 stages `start.cmd`, the executable and shaders, and verified redistributable DLLs under
 `<destination>\larp-build\<run>\Larp\` beside it.
 
-From PowerShell, use `.\build-larp.cmd -SkipRuntime` for a build without prompts or
-`.\build-larp.cmd -BuildRuntime` to also assemble the runtime. Run `.\build-larp.cmd -Help`
-for the destination, compiler, and runtime options.
+From PowerShell, use `.\build-larp.cmd -SkipRuntime` for a build without prompts,
+`.\build-larp.cmd -BuildRuntime` to assemble a fresh runtime (pass `-SkipCyboman` to omit
+the unsigned Cyboman FSR 4 DLLs), or `.\build-larp.cmd -UpdateRuntime <path>` to update an
+existing runtime folder while keeping `data\`, `settings.ini`, and caches. Run
+`.\build-larp.cmd -Help` for the destination, compiler, and runtime options.
 
 For a manual build, run the following commands.
 
@@ -179,6 +201,7 @@ Stage `target\release\larp.exe` and `target\shader-replace\` together in the run
 - **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, and Z-ROX controller hold.
 - **[Sousa / larp](https://git.gtahub.st/sousanamain/larp)** (`GPL-3.0`) and contributors (plus **[Thanos Larp v5.5.1](https://github.com/LovelyCrybaby/thanos-larp/releases/tag/Thanos-Larp-V5.5.1)**, `GPL-3.0`) for performance/stability ports, FSR 3.1 car/shadow/edge passes, Pro Audio/Bink work, and the Intel XeSS / XeSS Frame Generation integrations.
 - **Gimzzy build** for the DSP gain and convolution controls credited in `strides-keep`.
+- **[fsr4-shader-performance-overrides](https://github.com/zgauthier2000/fsr4-shader-performance-overrides)** by zgauthier2000 / cyboman (`GPL-2.0-or-later`) for the RX 7000 Exact and Lite Exact FSR 4 overrides.
 - **[XCL](https://github.com/ivall/xcl)** by ivall and contributors (`GPL-2.0-only`) as behavioral reference.
 
 Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Add **F10 → Graphics → FSR version** (`[graphics] fsr_version`) with live
+  frame-reset switching between `auto`, `fsr3` (FSR 3.1), `fsr4` (stock AMD FSR 4),
+  `cyboman_exact` (full FSR 4 with faster RX 7000 shaders), and `cyboman_lite_exact`
+  (AMD FSR 4.1.2 Lite network with an optimized shared-sample prepass). Defaults
+  `auto` to `cyboman_lite_exact` when installed (staged by `build-larp.cmd -BuildRuntime`
+  from `zgauthier2000/fsr4-shader-performance-overrides` `dll-2026-11-22`, RX 7000,
+  verified by SHA-256). On the RX 7800 XT, `cyboman_lite_exact` measured roughly
+  +2 FPS over full FSR 4—near FSR 3 performance while retaining FSR 4-class detail.
+
 - Limit ray-tracing post-build UAV barriers to the destination buffers that
   receive compacted sizes. Keep the build-completion barrier.
   [LarpCity #6757, `da23cacf`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/commit/da23cacfa53c10d68712a4a431c2346d19235f49)
