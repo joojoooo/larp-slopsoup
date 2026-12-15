@@ -543,11 +543,13 @@ impl Module {
             for _ in 0..4 {
                 self.nonfinite_cache = None;
                 let mut changed = self.merge(passes);
+                changed |= self.branch_on_plain_conditions();
                 if passes & LICM != 0 {
                     changed |= self.licm();
                 }
                 if passes & FOLD != 0 {
                     changed |= self.prune();
+                    changed |= self.branch_on_plain_conditions();
                 }
                 if !changed {
                     break;
@@ -1251,6 +1253,14 @@ impl Module {
                             }
                         }
                         if let (true, Some(v)) = (same, one) {
+                            // FOLD must preserve the same uniform/non-uniform distinction as REUSE.
+                            if kinds_apart(&index_kinds, p, v) {
+                                continue;
+                            }
+                            if let V::Inst(i) = v {
+                                // The phi may be the only source of this kind.
+                                index_kinds[i as usize] |= index_kinds[p as usize];
+                            }
                             repl[p as usize] = Some(v);
                             again = true;
                             changed = true;
@@ -1606,6 +1616,42 @@ impl Module {
             }
         });
         outside
+    }
+
+    fn bool_not(&self, v: V) -> Option<V> {
+        let V::Inst(i) = v else { return None };
+        match self.insts[i as usize].op {
+            Op::Bin(Bin::Xor, x, k) | Op::Bin(Bin::Xor, k, x) if self.int_k(k) == Some((1, 1)) => {
+                Some(x)
+            }
+            _ => None,
+        }
+    }
+
+    /// A branch on the negation of a condition goes on the condition with its two
+    /// ways exchanged (`br (xor c, true), a, b` -> `br c, b, a`) so AMD's compiler
+    /// does not miscompile `FACTS`-simplified negated branches (`9991e29feaa26e3e`).
+    fn branch_on_plain_conditions(&mut self) -> bool {
+        let mut changed = false;
+        for b in 0..self.blocks.len() {
+            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else {
+                continue;
+            };
+            if t == f {
+                continue;
+            }
+            let mut plain = false;
+            while let Some(x) = self.bool_not(c) {
+                c = x;
+                std::mem::swap(&mut t, &mut f);
+                plain = true;
+            }
+            if plain {
+                self.blocks[b].term = Some(Term::CondBr(c, t, f));
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// [`FOLD`]: a branch on a constant goes one way. The side not taken
@@ -2693,5 +2739,30 @@ mod tests {
         assert!(m.usage().native_16bit);
         m.optimise(DEAD);
         assert!(!m.usage().native_16bit);
+    }
+
+    #[test]
+    fn a_branch_on_a_negation_goes_on_the_condition() {
+        let mut m = Module::default();
+        let void = m.void();
+        let main_ty = m.func_ty(void, vec![]);
+        m.function("main", main_ty, None, true);
+        let entry = m.new_block();
+        let then = m.new_block();
+        let other = m.new_block();
+        let zero = m.i32(0);
+        let one = m.i32(1);
+        let cond = m.cmp(entry, pred::IULT, zero, one);
+        let yes = m.bool(true);
+        let not1 = m.bin(entry, Bin::Xor, cond, yes);
+        let not2 = m.bin(entry, Bin::Xor, yes, not1);
+        let not3 = m.bin(entry, Bin::Xor, not2, yes);
+        m.terminate(entry, Term::CondBr(not3, then, other));
+        m.terminate(then, Term::Ret);
+        m.terminate(other, Term::Ret);
+
+        assert!(m.branch_on_plain_conditions());
+        assert!(matches!(m.blocks[entry].term, Some(Term::CondBr(c, t, f)) if c == cond && t == other && f == then));
+        assert!(!m.branch_on_plain_conditions());
     }
 }

@@ -7,6 +7,18 @@
   quad lanes through export instead of dropping helper derivatives.
   [Larp PR #3535, `kills_go_on`](https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/pulls/3535),
   [vodka-rdna `48f5910`, `e48536b`](https://github.com/VGLALALA/vodka-rdna/commit/e48536bcd107b0146033cbdd0da6fac410aeaab6)
+- Preserve `1x` `ANISO_POINT` samplers, query `D3D12_OPTIONS19` anisotropic
+  point-mip support, sanitize sampler fields, fix `_g16` image address and
+  `ds_wrap_rtn_b32` operand counts, apply `_cl` min-LOD on cube gradient
+  samples, keep heap index kinds across `FOLD` phi merges, guard RDNA 3/4
+  `split_join` widening on AMD, and fold negated branch conditions before
+  AMD DXIL compilation.
+  [LarpCity #6531, `31100b8`](https://git.gtahub.st/extraSousacy/larp/commit/31100b8f66e2cb45dac34016827d1f7c23238391),
+  [LarpCity #3641, `6cfb541`](https://git.gtahub.st/extraSousacy/larp/commit/6cfb5415c59de00fecf1a65aa811113cb021c76b),
+  [LarpCity #3832, `6cc81a7`](https://git.gtahub.st/extraSousacy/larp/commit/6cc81a7b01bcc2c4163c1a62a7c1fa2ef0585980),
+  [LarpCity #6121, `eb31884`](https://git.gtahub.st/extraSousacy/larp/commit/eb31884a4d833035e9226f58a44cd8183e779384),
+  [extraSousacy `4f4dd69`](https://git.gtahub.st/extraSousacy/larp/commit/4f4dd69cd0e9dc245c83f37b0d8efb75214b1aff),
+  [vodka-rdna `6b35050`](https://github.com/VGLALALA/vodka-rdna/commit/6b35050b130eefdf4b68892ef5d2a2736d383bab)
 
 - Add **F10 → Graphics → FSR version** (`[graphics] fsr_version`) with live
   frame-reset switching between `auto`, `fsr3` (FSR 3.1), `fsr4` (stock AMD FSR 4),
