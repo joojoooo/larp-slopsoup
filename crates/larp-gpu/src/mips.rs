@@ -1771,8 +1771,57 @@ struct Stored {
     users: u32,
     since: u64,
     bytes: u64,
+    /// Second-chance bit (from Kelvaroq `textures/mips/returns.rs`): set when
+    /// the title re-requests this texture while kept, sparing it once on eviction.
+    chance: bool,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
+}
+
+fn keep_returns_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = keep_returns_for(
+            larp_core::startup::read("mip_keep_returns")
+                .ok()
+                .or_else(|| std::env::var("LARP_MIP_KEEP_RETURNS").ok())
+                .as_deref(),
+        );
+        tracing::info!(
+            on,
+            "kept mip textures: re-requested textures get a second chance before eviction (mip_keep_returns=0 off)"
+        );
+        on
+    })
+}
+
+fn keep_returns_for(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
+}
+
+fn spare_oldest<K>(
+    kept: &mut BTreeMap<u64, K>,
+    tick: &mut u64,
+    mut take: impl FnMut(&K, u64) -> bool,
+) -> usize {
+    let most = kept.len();
+    let mut moved = 0;
+    while moved < most {
+        let Some((&since, entry)) = kept.first_key_value() else {
+            break;
+        };
+        let next = *tick + 1;
+        if !take(entry, next) {
+            break;
+        }
+        let Some(entry) = kept.remove(&since) else {
+            break;
+        };
+        *tick = next;
+        kept.insert(next, entry);
+        moved += 1;
+    }
+    moved
 }
 
 /// Every complete mip texture on the card by its name (module comment,
@@ -1820,6 +1869,7 @@ impl Store {
             self.kept.remove(&s.since);
             KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            s.chance = keep_returns_enabled();
             add(FROM_KEPT, 1);
         } else {
             add(FROM_SHOWN, 1);
@@ -1844,7 +1894,10 @@ impl Store {
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(SUPERSEDED, 1);
         }
-        if let Some(old) = self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes }) {
+        if let Some(old) = self.by_name.insert(
+            name,
+            Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, chance: false, hashes },
+        ) {
             self.evicted.push(old);
         }
         true
@@ -1935,6 +1988,17 @@ impl Store {
     /// The least recently kept texture leaves the store (counted): its
     /// bytes, none with nothing kept.
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
+        if keep_returns_enabled() {
+            let by_name = &mut self.by_name;
+            spare_oldest(&mut self.kept, &mut self.tick, |name, since| match by_name.get_mut(name) {
+                Some(s) if s.chance => {
+                    s.chance = false;
+                    s.since = since;
+                    true
+                }
+                _ => false,
+            });
+        }
         let (_, name) = self.kept.pop_first()?;
         KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
         let s = self.by_name.remove(&name)?;
@@ -2112,6 +2176,32 @@ mod kept_cap_tests {
         let mut empty = Store::default();
         assert_eq!(empty.drain_all_kept(1), 0);
         assert_eq!(empty.kept_bytes, 0);
+    }
+
+    #[test]
+    fn spare_oldest_gives_second_chance_and_terminates() {
+        use std::collections::BTreeMap;
+        use super::{keep_returns_for, spare_oldest};
+        assert!(keep_returns_for(None));
+        assert!(keep_returns_for(Some("1")));
+        assert!(!keep_returns_for(Some("0")));
+
+        let mut kept = BTreeMap::from([(1u64, "a"), (2, "b"), (3, "c")]);
+        let mut chances = std::collections::HashMap::from([("a", true), ("b", false), ("c", true)]);
+        let mut tick = 3u64;
+        let moved = spare_oldest(&mut kept, &mut tick, |&name, _| {
+            let c = chances.get_mut(name).unwrap();
+            if *c {
+                *c = false;
+                true
+            } else {
+                false
+            }
+        });
+        assert_eq!(moved, 1);
+        assert_eq!(kept.first_key_value().map(|(&k, &v)| (k, v)), Some((2, "b")));
+        assert_eq!(kept.last_key_value().map(|(&k, &v)| (k, v)), Some((4, "a")));
+        assert!(!chances["a"]);
     }
 }
 /// The bytes of the kept textures (`crate::hostmem`'s line), under the

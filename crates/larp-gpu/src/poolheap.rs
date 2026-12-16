@@ -371,7 +371,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
     order.sort_by_key(|&i| (std::cmp::Reverse(ones[i].size), ones[i].address));
     let heaps_n = if one_heap { 1 } else { 3 };
     let specs: Vec<(u64, u64, usize)> = ones.iter().map(|o| (o.size, o.alignment, o.heap)).collect();
-    let (placed, offsets) = pack_members(&specs, &order, &shares, stride, heaps_n);
+    let (placed, offsets) = pack_members_best(&specs, &order, &shares, stride, heaps_n);
     let flags: [D3D12_HEAP_FLAGS; 3] = if one_heap {
         [D3D12_HEAP_FLAG_NONE; 3]
     } else {
@@ -433,6 +433,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
 /// placed member `j` in the same heap unless `shares` has bit `(i, j)` set.
 /// Keeping each heap's placed list sorted by `from` finds the exact lowest
 /// valid offset in O(N) per member (O(N²) total instead of O(N³)).
+#[cfg(test)]
 fn pack_members(
     specs: &[(u64, u64, usize)],
     order: &[usize],
@@ -461,6 +462,283 @@ fn pack_members(
         there.insert(spot, (at, at + size, i));
     }
     (placed, offsets)
+}
+
+#[derive(Clone, Copy)]
+enum LeftEdgeTie {
+    DegAsc,
+    TotShareAsc,
+    SharePlacedDesc,
+    SizeAsc,
+}
+
+/// Compact per-heap view of member sizes, alignments, and pairwise page-sharing permissions.
+struct HeapPacker {
+    global: Vec<usize>,
+    sizes: Vec<u64>,
+    aligns: Vec<u64>,
+    sharable: Vec<Vec<usize>>,
+    share_bits: Vec<u64>,
+    stride: usize,
+}
+
+impl HeapPacker {
+    fn new(specs: &[(u64, u64, usize)], heap_members: Vec<usize>, shares: &[u64], global_stride: usize) -> Self {
+        let m = heap_members.len();
+        let stride = m.div_ceil(64).max(1);
+        let mut sizes = Vec::with_capacity(m);
+        let mut aligns = Vec::with_capacity(m);
+        for &g in &heap_members {
+            sizes.push(specs[g].0);
+            aligns.push(specs[g].1.max(1));
+        }
+        let mut sharable = vec![Vec::new(); m];
+        let mut share_bits = vec![0u64; m * stride];
+        for (li, &gi) in heap_members.iter().enumerate() {
+            let grow = &shares[gi * global_stride..(gi + 1) * global_stride];
+            for (lj, &gj) in heap_members.iter().enumerate().skip(li + 1) {
+                if (grow[gj >> 6] & (1u64 << (gj & 63))) != 0 {
+                    sharable[li].push(lj);
+                    sharable[lj].push(li);
+                    share_bits[li * stride + (lj >> 6)] |= 1u64 << (lj & 63);
+                    share_bits[lj * stride + (li >> 6)] |= 1u64 << (li & 63);
+                }
+            }
+        }
+        Self { global: heap_members, sizes, aligns, sharable, share_bits, stride }
+    }
+
+    #[inline]
+    fn can_share(&self, li: usize, lj: usize) -> bool {
+        (self.share_bits[li * self.stride + (lj >> 6)] & (1u64 << (lj & 63))) != 0
+    }
+
+    /// Pack a sequence of local indices onto an existing sorted-by-`from` placement list.
+    fn pack_into(&self, seq: &[usize], there: &mut Vec<(u64, u64, usize)>) -> u64 {
+        let mut max_end = there.iter().map(|p| p.1).max().unwrap_or(0);
+        for &li in seq {
+            let size = self.sizes[li];
+            let align = self.aligns[li];
+            let row = &self.share_bits[li * self.stride..(li + 1) * self.stride];
+            let mut at = 0u64;
+            for &(from, to, lj) in there.iter() {
+                if from >= at + size {
+                    break;
+                }
+                if to <= at || (row[lj >> 6] & (1u64 << (lj & 63))) != 0 {
+                    continue;
+                }
+                at = to.next_multiple_of(align);
+            }
+            let end = at + size;
+            let spot = there.partition_point(|&(from, _, _)| from < at);
+            there.insert(spot, (at, end, li));
+            max_end = max_end.max(end);
+        }
+        max_end
+    }
+
+    /// Left-edge sweep: at each step, place the unplaced member with the lowest currently valid offset.
+    fn left_edge(&self, subset: &[usize], tie: LeftEdgeTie) -> (u64, Vec<(u64, u64, usize)>) {
+        let m = self.sizes.len();
+        let k = subset.len();
+        let mut rem: Vec<usize> = subset.to_vec();
+        let mut in_rem = vec![false; m];
+        for &li in &rem {
+            in_rem[li] = true;
+        }
+        let mut forb: Vec<Vec<(u64, u64)>> = vec![Vec::new(); m];
+        let mut low = vec![0u64; m];
+        let mut shared_placed = vec![0u64; m];
+        let deg: Vec<usize> = self.sharable.iter().map(Vec::len).collect();
+        let tot_share: Vec<u64> =
+            self.sharable.iter().map(|v| v.iter().map(|&lj| self.sizes[lj]).sum()).collect();
+        let mut placed = Vec::with_capacity(k);
+        let mut max_end = 0u64;
+
+        let compute_low = |fs: &mut Vec<(u64, u64)>, align: u64| -> u64 {
+            if fs.is_empty() {
+                return 0;
+            }
+            fs.sort_unstable();
+            let mut write = 0usize;
+            for read in 0..fs.len() {
+                let (f0, f1) = fs[read];
+                if write > 0 && f0 <= fs[write - 1].1 {
+                    fs[write - 1].1 = fs[write - 1].1.max(f1);
+                } else {
+                    fs[write] = (f0, f1);
+                    write += 1;
+                }
+            }
+            fs.truncate(write);
+            let mut at = 0u64;
+            for &(f0, f1) in fs.iter() {
+                if at < f0 {
+                    break;
+                }
+                if at < f1 {
+                    at = f1.next_multiple_of(align);
+                }
+            }
+            at
+        };
+
+        while !rem.is_empty() {
+            let best_pos = (0..rem.len())
+                .min_by_key(|&pos| {
+                    let li = rem[pos];
+                    let lo = low[li];
+                    let sz = self.sizes[li];
+                    match tie {
+                        LeftEdgeTie::DegAsc => (lo, deg[li] as u64, u64::MAX - sz, li),
+                        LeftEdgeTie::TotShareAsc => (lo, tot_share[li], u64::MAX - sz, li),
+                        LeftEdgeTie::SharePlacedDesc => (lo, u64::MAX - shared_placed[li], u64::MAX - sz, li),
+                        LeftEdgeTie::SizeAsc => (lo, sz, 0, li),
+                    }
+                })
+                .unwrap();
+            let li = rem.swap_remove(best_pos);
+            in_rem[li] = false;
+            let at = low[li];
+            let si = self.sizes[li];
+            let to = at + si;
+            let spot = placed.partition_point(|&(from, _, _)| from < at);
+            placed.insert(spot, (at, to, li));
+            max_end = max_end.max(to);
+
+            for &lj in &self.sharable[li] {
+                if in_rem[lj] {
+                    shared_placed[lj] = shared_placed[lj].saturating_add(si);
+                }
+            }
+            for &lj in &rem {
+                if !self.can_share(li, lj) {
+                    let sj = self.sizes[lj];
+                    let f0 = (at + 1).saturating_sub(sj);
+                    let f1 = to;
+                    forb[lj].push((f0, f1));
+                    if f0 <= low[lj] && low[lj] < f1 {
+                        low[lj] = compute_low(&mut forb[lj], self.aligns[lj]);
+                    }
+                }
+            }
+        }
+        (max_end, placed)
+    }
+
+    /// Bidirectional compaction: flip the layout around its high-water mark and re-pack left-to-right.
+    fn shaker_compact(&self, mut cur: Vec<(u64, u64, usize)>, mut best_end: u64) -> (u64, Vec<(u64, u64, usize)>) {
+        let mut work = Vec::with_capacity(cur.len());
+        let mut order = Vec::with_capacity(cur.len());
+        let mut candidate = Vec::with_capacity(cur.len());
+        for _ in 0..6 {
+            work.clear();
+            work.extend_from_slice(&cur);
+            work.sort_unstable_by_key(|&(_, to, li)| (best_end.saturating_sub(to), std::cmp::Reverse(self.sizes[li]), li));
+            order.clear();
+            order.extend(work.iter().map(|&(_, _, li)| li));
+            candidate.clear();
+            let e1 = self.pack_into(&order, &mut candidate);
+            if e1 < best_end {
+                best_end = e1;
+                std::mem::swap(&mut cur, &mut candidate);
+            } else {
+                work.clear();
+                work.extend_from_slice(&candidate);
+                work.sort_unstable_by_key(|&(_, to, li)| (e1.saturating_sub(to), std::cmp::Reverse(self.sizes[li]), li));
+                order.clear();
+                order.extend(work.iter().map(|&(_, _, li)| li));
+                let mut back = Vec::with_capacity(cur.len());
+                let e2 = self.pack_into(&order, &mut back);
+                if e2 < best_end {
+                    best_end = e2;
+                    cur = back;
+                } else {
+                    break;
+                }
+            }
+        }
+        (best_end, cur)
+    }
+}
+
+/// Pack each heap using deterministic left-edge sweeps with bidirectional compaction,
+/// keeping the tightest layout (and never worse than largest-first first-fit).
+fn pack_members_best(
+    specs: &[(u64, u64, usize)],
+    order: &[usize],
+    shares: &[u64],
+    stride: usize,
+    heaps_n: usize,
+) -> (Vec<Vec<(u64, u64, usize)>>, Vec<u64>) {
+    let mut by_heap: Vec<Vec<usize>> = vec![Vec::new(); heaps_n];
+    for &i in order {
+        by_heap[specs[i].2].push(i);
+    }
+    let mut placed_all: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); heaps_n];
+    let mut offsets = vec![0u64; specs.len()];
+
+    for (h, heap_members) in by_heap.into_iter().enumerate() {
+        if heap_members.is_empty() {
+            continue;
+        }
+        let packer = HeapPacker::new(specs, heap_members, shares, stride);
+        let m = packer.sizes.len();
+        let all_seq: Vec<usize> = (0..m).collect();
+        let mut shared = Vec::with_capacity(m);
+        let mut isolated = Vec::new();
+        for li in 0..m {
+            if packer.sharable[li].is_empty() {
+                isolated.push(li);
+            } else {
+                shared.push(li);
+            }
+        }
+
+        let mut best_placed = Vec::with_capacity(m);
+        let mut best_end = packer.pack_into(&all_seq, &mut best_placed);
+
+        if !shared.is_empty() {
+            let mut best_shared_end = u64::MAX;
+            let mut best_shared = Vec::new();
+            for tie in [
+                LeftEdgeTie::DegAsc,
+                LeftEdgeTie::TotShareAsc,
+                LeftEdgeTie::SharePlacedDesc,
+                LeftEdgeTie::SizeAsc,
+            ] {
+                let (e, p) = packer.left_edge(&shared, tie);
+                let (e, p) = packer.shaker_compact(p, e);
+                if e < best_shared_end {
+                    best_shared_end = e;
+                    best_shared = p;
+                }
+            }
+            let mut lf_shared = Vec::with_capacity(shared.len());
+            let lf_e = packer.pack_into(&shared, &mut lf_shared);
+            let (lf_e, lf_shared) = packer.shaker_compact(lf_shared, lf_e);
+            if lf_e < best_shared_end {
+                best_shared = lf_shared;
+            }
+            let total_end = packer.pack_into(&isolated, &mut best_shared);
+            if total_end < best_end {
+                best_end = total_end;
+                best_placed = best_shared;
+            }
+        }
+
+        let _ = best_end;
+        let out = &mut placed_all[h];
+        out.reserve(best_placed.len());
+        for (from, to, li) in best_placed {
+            let g = packer.global[li];
+            offsets[g] = from;
+            out.push((from, to, g));
+        }
+    }
+
+    (placed_all, offsets)
 }
 
 /// The size and alignment of a texture of `desc` made castable to `casts`,
@@ -583,5 +861,54 @@ mod tests {
 
         let (_, fast_offsets) = pack_members(&specs, &order, &shares_bits, stride, 1);
         assert_eq!(fast_offsets, ref_offsets);
+    }
+
+    #[test]
+    fn pack_members_best_respects_sharing_and_never_regresses() {
+        use super::pack_members_best;
+        let mut seed = 0xfeed_face_cafe_beefu64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let n = 64usize;
+        let mut specs = Vec::new();
+        let stride = n.div_ceil(64);
+        let mut shares = vec![0u64; n * stride];
+        for _ in 0..n {
+            specs.push(((next() % 48 + 1) * 4, 1 << (next() % 3), (next() % 2) as usize));
+        }
+        for i in 0..n {
+            for j in (i + 1)..n {
+                if i % 7 != 0 && j % 7 != 0 && next() % 4 == 0 {
+                    shares[i * stride + (j >> 6)] |= 1u64 << (j & 63);
+                    shares[j * stride + (i >> 6)] |= 1u64 << (i & 63);
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| (std::cmp::Reverse(specs[i].0), i));
+
+        let (base_placed, _) = pack_members(&specs, &order, &shares, stride, 2);
+        let (best_placed, best_offsets) = pack_members_best(&specs, &order, &shares, stride, 2);
+
+        for h in 0..2 {
+            let base_top = base_placed[h].iter().map(|p| p.1).max().unwrap_or(0);
+            let best_top = best_placed[h].iter().map(|p| p.1).max().unwrap_or(0);
+            assert!(best_top <= base_top, "heap {h}: best {best_top} > base {base_top}");
+            for (idx, &(fr1, to1, i)) in best_placed[h].iter().enumerate() {
+                assert_eq!(best_offsets[i], fr1);
+                assert_eq!(to1 - fr1, specs[i].0);
+                assert_eq!(fr1 % specs[i].1, 0);
+                for &(fr2, to2, j) in &best_placed[h][idx + 1..] {
+                    let can_share = (shares[i * stride + (j >> 6)] & (1u64 << (j & 63))) != 0;
+                    if !can_share {
+                        assert!(to1 <= fr2 || to2 <= fr1, "overlap violation ({i},{j})");
+                    }
+                }
+            }
+        }
     }
 }

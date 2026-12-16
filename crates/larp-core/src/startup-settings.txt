@@ -100,6 +100,11 @@ Performance|title_memory|choice,process,title|Reported memory usage|Reports tota
 Performance|wait_spin_us|int,0,200|Wait polling (microseconds)|Polls eligible waits before blocking. 0 uses normal Windows waits.
 Performance|subrender_workers|int,5,8|Subrender workers|Sets the secondary rendering thread count. 5 keeps the title's original count.
 Performance|rt_positions_mb|int,1,1048576|Ray tracing positions (MiB)|Overrides the budget for GPU ray tracing position storage.
+Performance|heap_release_thread|switch,on|Background heap release|Releases empty placed-buffer heaps on a background thread (256 MiB / 8 slots) instead of blocking the emptying thread.
+Performance|mip_keep_returns|switch,on|Second-chance kept mips|Gives re-requested kept mip textures a second chance before eviction.
+Performance|card_const_pool|switch,on|Pool card constant buffers|Pools 1 MiB card-side constant buffers across command lists (32 MiB spare cap) instead of pinning one per idle list.
+Performance|refusal_yield|switch,on|Yield on streamer pool refusal|Yields a title thread past 16 consecutive refused streamed-memory hand-outs.
+Performance|process_priority|choice,above_normal,normal|Process priority|Sets gameplay process priority to AboveNormal so background apps do not preempt render threads.
 
 Shaders|@wave_lanes|choice,32,64|Shader wave width|Caps shader translation to 32 or 64 lanes. A change can recompile shaders and pipelines.
 Shaders|shader_replace|path|Replacement shader folder|Uses a custom shader replacement directory. Enter off to disable replacement shaders.

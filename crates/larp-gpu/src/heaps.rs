@@ -51,6 +51,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, TrySendError};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
@@ -258,10 +259,118 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
     };
     // Dropped outside the lock: the host's release of the heap.
     if let Some(h) = released {
-        let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
-        crate::hostmem::heap_of_pieces_gone(place, HEAP);
-        COUNT[3].fetch_add(1, Ordering::Relaxed);
-        drop(h);
+        retire(kind, h);
+    }
+}
+
+/// Cap on bytes waiting on the background heap-release thread before falling back to inline drop.
+const RELEASE_WAITING_MOST: u64 = 256 << 20;
+const RELEASE_QUEUE: usize = 8;
+static RELEASE_WAITING: AtomicU64 = AtomicU64::new(0);
+
+fn release_thread() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = release_thread_for(
+            larp_core::startup::read("heap_release_thread")
+                .ok()
+                .or_else(|| std::env::var("LARP_HEAP_RELEASE_THREAD").ok())
+                .as_deref(),
+        );
+        tracing::info!(
+            on,
+            waiting_most_mb = RELEASE_WAITING_MOST >> 20,
+            "placed buffer heaps: empty heaps released {} (heap_release_thread=0 releases inline)",
+            if on { "on a background thread" } else { "on the thread that empties them" }
+        );
+        on
+    })
+}
+
+fn release_thread_for(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
+}
+
+struct ReleaseWaiting {
+    total: &'static AtomicU64,
+    bytes: u64,
+}
+
+impl Drop for ReleaseWaiting {
+    fn drop(&mut self) {
+        self.total.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+
+fn reserve_release(total: &'static AtomicU64, bytes: u64) -> Option<ReleaseWaiting> {
+    total
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            n.checked_add(bytes).filter(|&sum| sum <= RELEASE_WAITING_MOST)
+        })
+        .ok()
+        .map(|_| ReleaseWaiting { total, bytes })
+}
+
+struct RetiredHeap {
+    kind: usize,
+    heap: Heap,
+    waiting: ReleaseWaiting,
+}
+
+impl RetiredHeap {
+    fn release_here(self) {
+        let RetiredHeap { kind, heap, waiting } = self;
+        release_inline(kind, heap);
+        drop(waiting);
+    }
+}
+
+fn release_inline(kind: usize, h: Heap) {
+    let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
+    crate::hostmem::heap_of_pieces_gone(place, HEAP);
+    COUNT[3].fetch_add(1, Ordering::Relaxed);
+    drop(h);
+}
+
+fn release_queue() -> Option<&'static SyncSender<RetiredHeap>> {
+    static QUEUE: std::sync::OnceLock<Option<SyncSender<RetiredHeap>>> = std::sync::OnceLock::new();
+    QUEUE
+        .get_or_init(|| {
+            let (queue, handed) = std::sync::mpsc::sync_channel::<RetiredHeap>(RELEASE_QUEUE);
+            let started = std::thread::Builder::new().name("larp-heap-release".to_owned()).spawn(move || {
+                // SAFETY: current thread priority adjustment.
+                unsafe {
+                    use windows::Win32::System::Threading::*;
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                }
+                for retired in handed {
+                    retired.release_here();
+                }
+            });
+            match started {
+                Ok(_) => Some(queue),
+                Err(error) => {
+                    tracing::warn!(%error, "placed buffer heaps: no release thread; falling back to inline release");
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+fn retire(kind: usize, h: Heap) {
+    let Some(queue) = release_thread().then(release_queue).flatten() else {
+        release_inline(kind, h);
+        return;
+    };
+    let Some(waiting) = reserve_release(&RELEASE_WAITING, HEAP) else {
+        release_inline(kind, h);
+        return;
+    };
+    if let Err(TrySendError::Full(retired) | TrySendError::Disconnected(retired)) =
+        queue.try_send(RetiredHeap { kind, heap: h, waiting })
+    {
+        retired.release_here();
     }
 }
 
@@ -502,5 +611,24 @@ mod trim_tests {
     #[test]
     fn trim_empty_is_safe_on_empty_pools() {
         assert_eq!(trim_empty(), (0, 0));
+    }
+
+    #[test]
+    fn release_thread_switch_and_reservation_cap() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        assert!(super::release_thread_for(None));
+        assert!(super::release_thread_for(Some("1")));
+        assert!(!super::release_thread_for(Some("0")));
+        assert!(!super::release_thread_for(Some("off")));
+
+        static TEST_WAITING: AtomicU64 = AtomicU64::new(0);
+        let a = super::reserve_release(&TEST_WAITING, 128 << 20).expect("first 128 MiB fits");
+        let b = super::reserve_release(&TEST_WAITING, 128 << 20).expect("second 128 MiB fits");
+        assert!(super::reserve_release(&TEST_WAITING, 64 << 20).is_none(), "exceeds 256 MiB cap");
+        drop(a);
+        assert_eq!(TEST_WAITING.load(Ordering::Acquire), 128 << 20);
+        let c = super::reserve_release(&TEST_WAITING, 128 << 20).expect("room reclaimed on drop");
+        drop((b, c));
+        assert_eq!(TEST_WAITING.load(Ordering::Acquire), 0);
     }
 }

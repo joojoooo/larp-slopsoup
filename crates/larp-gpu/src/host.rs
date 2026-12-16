@@ -4654,6 +4654,52 @@ fn landable(line: &[Option<(usize, u64)>], completed: [u64; 2]) -> usize {
     line.iter().position(|f| f.is_some_and(|(q, f)| f > completed[q])).unwrap_or(line.len())
 }
 
+/// The size of a list's card-side constants buffer ([`HostList::card_constants_at`]).
+const CARD_CONST_SIZE: u64 = 1 << 20;
+/// The most bytes of card-side constants buffers kept while no list holds them.
+const CARD_CONST_SPARE_MOST: u64 = 32 << 20;
+
+/// Card-side constants buffers no list holds (`card_const_pool` / `LARP_CARD_CONST_POOL`, on by default; from VODKA
+/// 0.7.2's `CardConstPool`). A list gives its 1 MiB buffer back at reset (every submission has run, so nothing reads it
+/// any more and it is in the common state) and the next list that needs one takes a spare.
+static CARD_CONST_SPARE: Mutex<Vec<ID3D12Resource>> = Mutex::new(Vec::new());
+
+/// A card-side constants buffer: a spare one, else a new one.
+fn take_card_constants(host: &Host) -> Option<ID3D12Resource> {
+    if crate::perf_flags::card_const_pool()
+        && let Some(buffer) = CARD_CONST_SPARE.lock().unwrap_or_else(|e| e.into_inner()).pop()
+    {
+        return Some(buffer);
+    }
+    let buffer = host.uav_buffer(Pool::Bind, CARD_CONST_SIZE)?;
+    name(&buffer, || "list constants on the card".into());
+    Some(buffer)
+}
+
+/// A list's card-side constants buffer, taken from it and kept as a spare while there is room (dropped outside the lock
+/// otherwise).
+fn give_card_constants(constants: &Mutex<Option<(ID3D12Resource, u64, bool)>>) {
+    if !crate::perf_flags::card_const_pool() {
+        return;
+    }
+    let Some((buffer, ..)) = constants.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    let mut spare = CARD_CONST_SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    if (spare.len() as u64 + 1) * CARD_CONST_SIZE <= CARD_CONST_SPARE_MOST {
+        spare.push(buffer);
+        return;
+    }
+    drop(spare);
+    drop(buffer);
+}
+
+impl Drop for HostList {
+    fn drop(&mut self) {
+        give_card_constants(&self.card_constants);
+    }
+}
+
 /// For one plan of copies in the card's memory, with [`late`]: `flags`
 /// holds, for every piece of every range of the plan, the copy, the
 /// piece's number in the copy and whether the compare flagged it there (or
@@ -11443,7 +11489,10 @@ impl HostList {
         self.rt_write.store(false, Ordering::Relaxed);
         self.repeat.store(0, Ordering::Relaxed);
         drop(self.take_hudless());
-        if let Some(c) = self.card_constants.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        if crate::perf_flags::card_const_pool() {
+            // Every submission of the list has run: the buffer goes to the spares for any list.
+            give_card_constants(&self.card_constants);
+        } else if let Some(c) = self.card_constants.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             // Every submission of the list has run: the buffer is free, and
             // in the common state again.
             (c.1, c.2) = (0, false);
@@ -12071,7 +12120,7 @@ impl HostList {
         address: u64,
         len: u64,
     ) -> Option<(ID3D12Resource, u64)> {
-        const SIZE: u64 = 1 << 20;
+        const SIZE: u64 = CARD_CONST_SIZE;
         let host = host()?;
         let offset = shadow.offset_in(address)?;
         if len == 0 || shadow.left(address) < len {
@@ -12080,9 +12129,7 @@ impl HostList {
         let room = len.next_multiple_of(256);
         let mut c = self.card_constants.lock().unwrap_or_else(|e| e.into_inner());
         if c.is_none() {
-            let buffer = host.uav_buffer(Pool::Bind, SIZE)?;
-            name(&buffer, || "list constants on the card".into());
-            *c = Some((buffer, 0, false));
+            *c = Some((take_card_constants(host)?, 0, false));
         }
         let (buffer, used, readable) = c.as_mut()?;
         let buffer: &ID3D12Resource = buffer;

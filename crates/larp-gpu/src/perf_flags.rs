@@ -37,6 +37,22 @@ pub(crate) fn opt_release_held() -> bool {
     )
 }
 
+/// `card_const_pool` / `LARP_CARD_CONST_POOL`: a list's card-side constants buffer goes back to a shared spare pool
+/// at its reset instead of staying with the list (`crate::host::CARD_CONST_SPARE`; from VODKA 0.7.2's `CardConstPool`).
+#[inline]
+pub(crate) fn card_const_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = flag_on(
+            larp_core::startup::read_os("card_const_pool")
+                .or_else(|| std::env::var_os("LARP_CARD_CONST_POOL"))
+                .as_deref(),
+        );
+        tracing::info!(on, "perf: list constant buffers pooled across lists (card_const_pool)");
+        on
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;

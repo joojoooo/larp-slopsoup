@@ -264,6 +264,7 @@ fn main() -> Result<()> {
                 larp_gpu::hdr::enable();
             }
             if execute {
+                apply_process_priority();
                 advisor::check();
                 mods::load_mfg();
                 mods::load_mods();
@@ -363,4 +364,49 @@ fn run_hdr_flag_is_opt_in() {
     let default = Cli::try_parse_from(["larp", "run", "game_scarlett_master.exe"])
         .expect("run without --hdr should parse");
     assert!(matches!(default.command, Command::Run { hdr: false, .. }));
+}
+
+/// Process priority class for gameplay runs (`process_priority` / `LARP_PROCESS_PRIORITY`, ported from Kelvaroq
+/// `modules/system/priority.rs`). Defaults to `above_normal` so background apps do not preempt render/submission
+/// threads; set `normal` or `0` to keep Windows' default priority.
+fn parse_process_priority(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "normal" | "off" | "false" | "no")
+    )
+}
+
+fn apply_process_priority() {
+    let raw = larp_core::startup::read("process_priority")
+        .ok()
+        .or_else(|| std::env::var("LARP_PROCESS_PRIORITY").ok());
+    let above_normal = parse_process_priority(raw.as_deref());
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, NORMAL_PRIORITY_CLASS, SetPriorityClass,
+        };
+        let class = if above_normal { ABOVE_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS };
+        let ok = unsafe { SetPriorityClass(GetCurrentProcess(), class) != 0 };
+        tracing::info!(
+            above_normal,
+            ok,
+            "process priority: {} (process_priority=normal|above_normal)",
+            if above_normal { "above_normal" } else { "normal" }
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = above_normal;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn process_priority_defaults_to_above_normal() {
+    assert!(parse_process_priority(None));
+    assert!(parse_process_priority(Some("above_normal")));
+    assert!(parse_process_priority(Some("1")));
+    assert!(!parse_process_priority(Some("normal")));
+    assert!(!parse_process_priority(Some("0")));
 }
