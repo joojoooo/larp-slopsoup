@@ -196,9 +196,10 @@ impl Pending {
         // since makes it now; one asking later finds it released.
         let compute = self.computes();
         let unasked = self.asked.load(Ordering::Relaxed) == u64::MAX;
-        let keep_drawn = !compute && unasked && drawn_pipelines().contains(&self.key) && drawn_commit_available();
-        let keep_quad = !compute && unasked && keeps_quad_variant(self.base.is_some(), drawn_commit_available);
-        let world = !compute && unasked && self.world.load(Ordering::Relaxed) && drawn_commit_available();
+        let can_keep = !compute && unasked && drawn_commit_available() && warmup_card_available();
+        let keep_drawn = can_keep && drawn_pipelines().contains(&self.key);
+        let keep_quad = can_keep && keeps_quad_variant(self.base.is_some(), || true);
+        let world = can_keep && self.world.load(Ordering::Relaxed);
         let keep_resident = compute || keep_drawn || keep_quad || world;
         let warming = self.needs_blob_only(keep_resident);
         // A pipeline made only for its blob, whose blob the warm manifest
@@ -511,6 +512,40 @@ enum DrawnCommitGuard {
 
 fn keeps_quad_variant(is_quad_variant: bool, commit_available: impl FnOnce() -> bool) -> bool {
     is_quad_variant && commit_available()
+}
+
+/// Tenths of the card's budget past which no more unasked warmup pipelines are
+/// kept resident at startup (`card_allows_preload`, from VODKA `f48ed06`):
+/// on cards with tighter VRAM, thousands of `drawn-pipelines.txt` entries
+/// otherwise crowd out world copies or trigger device removal.
+const PRELOAD_CARD_TENTHS: u64 = 6;
+static PRELOAD_CARD_STOPPED: AtomicBool = AtomicBool::new(false);
+
+fn card_allows_preload(card: Option<(u64, u64)>) -> bool {
+    match card {
+        Some((budget, used)) => used <= budget / 10 * PRELOAD_CARD_TENTHS,
+        None => true,
+    }
+}
+
+fn warmup_card_available() -> bool {
+    if PRELOAD_CARD_STOPPED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let card = crate::cardmem::figures().map(|f| (f.budget, f.used));
+    if card_allows_preload(card) {
+        return true;
+    }
+    if !PRELOAD_CARD_STOPPED.swap(true, Ordering::Relaxed) {
+        let (budget_mb, used_mb) = card.map_or((0, 0), |(b, u)| (b >> 20, u >> 20));
+        tracing::info!(
+            card_used_mb = used_mb,
+            card_budget_mb = budget_mb,
+            ceiling_mb = (budget_mb / 10) * PRELOAD_CARD_TENTHS,
+            "pipelines: card memory reached the preload ceiling; remaining preloads load on demand"
+        );
+    }
+    false
 }
 
 fn drawn_commit_available() -> bool {
@@ -1002,6 +1037,7 @@ fn feeder() {
                     && (WAITING.load(Ordering::Relaxed) != 0
                         || IN_WAIT.load(Ordering::Relaxed) != 0
                         || AT_PHASES.load(Ordering::Relaxed)
+                        || CARD_WAITS.load(Ordering::Relaxed) != 0
                         || feeds_always())
                 {
                     // SAFETY: the heartbeat of this build of the title
@@ -1031,6 +1067,29 @@ fn feeder() {
 
 /// Times the watchdog was fed ([`feeder`]).
 static FEEDS: AtomicU64 = AtomicU64::new(0);
+
+/// Waits for the card ([`card_wait_feeds`]) that currently feed the title's watchdog ([`feeder`]).
+static CARD_WAITS: AtomicU64 = AtomicU64::new(0);
+
+/// Keeps the title's watchdog fed for the duration of a long card wait ([`card_wait_feeds`]).
+pub(crate) struct CardWaitFeed(());
+
+impl Drop for CardWaitFeed {
+    fn drop(&mut self) {
+        CARD_WAITS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Feeds the title's watchdog while a wait for the card lasts (`host::wait_card`);
+/// returns `None` if the watchdog heartbeat address is unknown for this build.
+pub(crate) fn card_wait_feeds() -> Option<CardWaitFeed> {
+    if HEARTBEAT.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    CARD_WAITS.fetch_add(1, Ordering::Relaxed);
+    feeder();
+    Some(CardWaitFeed(()))
+}
 
 /// The waits past the frame's budget ([`wait_lasting`]) go only to work
 /// the title asks for once (as first made they did not):
@@ -1574,6 +1633,7 @@ fn progress() {
                     tracing::info!(
                         made,
                         kept_previously_drawn = KEPT_PREVIOUSLY_DRAWN.load(Ordering::Relaxed),
+                        preload_card_stopped = PRELOAD_CARD_STOPPED.load(Ordering::Relaxed),
                         loaded_with_blob = super::blobs::LOADED.load(Ordering::Relaxed),
                         skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
                         created_without_blob = super::blobs::MADE.load(Ordering::Relaxed),
@@ -2428,6 +2488,18 @@ mod tests {
         assert!(!keeps_quad_variant(true, || false));
         assert!(!keeps_quad_variant(false, || true));
         assert!(!keeps_quad_variant(false, || false));
+    }
+
+    #[test]
+    fn preloads_stop_at_six_tenths_of_the_card_budget() {
+        const GIB: u64 = 1 << 30;
+        let budget = 71 * GIB / 10;
+        let ceiling = budget / 10 * PRELOAD_CARD_TENTHS;
+        assert!(card_allows_preload(Some((budget, 2 * GIB))));
+        assert!(card_allows_preload(Some((budget, ceiling))));
+        assert!(!card_allows_preload(Some((budget, ceiling + 1))));
+        assert!(!card_allows_preload(Some((budget, budget))));
+        assert!(card_allows_preload(None));
     }
 
     #[test]

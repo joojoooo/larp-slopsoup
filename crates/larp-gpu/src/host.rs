@@ -13630,11 +13630,6 @@ fn unfinished_flights() {
     say_flights(&flights, "unfinished", 1, false);
 }
 
-/// Diagnostics: the rest of a wait for the card that already took long, in
-/// 1 s slices; a removed host device ends the run here. With vkd3d-proton's
-/// fault report or breadcrumbs on (`VKD3D_CONFIG=fault`, `breadcrumbs`) a
-/// removed device's fences stay where they were (its `command.c`,
-/// `d3d12_device_removed_unblocks_fences`), so the wait would never end.
 #[cfg(feature = "diagnostics")]
 fn wait_long(event: HANDLE, what: &str) {
     loop {
@@ -13651,31 +13646,78 @@ fn wait_long(event: HANDLE, what: &str) {
     }
 }
 
-/// Waits for `event`, which the card sets at a fence value. With the
-/// debugging aids, a wait of more than 10 s is said (once per wait, and
-/// again when it ends): a title that stops making frames with no other
-/// line then shows whether the card is what it waits for (a shader that
-/// does not end, a fence nothing signals) or not; a removed device found
-/// after that ends the run ([`wait_long`]).
+/// How long a wait for the card lasts before the title's watchdog is fed for it
+/// ([`wait_card`]): past the frame times of a card that is merely busy.
+const CARD_WAIT_FEED_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long into a wait for the card the title's watchdog is fed at most ([`wait_card`]):
+/// a card that has not ended by then is not coming back, and the title's 30 s
+/// watchdog can still end a stalled run.
+const CARD_WAIT_FEED_MOST: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Waits for `event`, which the card sets at a fence value. Polls in 1-second
+/// slices so both release and diagnostics builds detect GPU device removal
+/// promptly and never hang indefinitely on `INFINITE`. From [`CARD_WAIT_FEED_AFTER`]
+/// to [`CARD_WAIT_FEED_MOST`] into the wait, the title's watchdog is fed
+/// ([`crate::pipeline::card_wait_feeds`]).
 fn wait_card(event: HANDLE, what: &'static str) {
     let _noted = crate::stall::doing(crate::stall::Doing::CardWait, 0);
-    #[cfg(feature = "diagnostics")]
-    {
-        let started = std::time::Instant::now();
-        // SAFETY: an event of ours.
-        if unsafe { WaitForSingleObject(event, 10_000) } != windows::Win32::Foundation::WAIT_TIMEOUT {
-            return;
+    let started = std::time::Instant::now();
+    let mut warned = false;
+    let mut feed: Option<crate::pipeline::CardWaitFeed> = None;
+    let mut fed_once = false;
+    loop {
+        for slice in 0..60u32 {
+            // SAFETY: an event of ours.
+            let res = unsafe { WaitForSingleObject(event, 1_000) };
+            if res == windows::Win32::Foundation::WAIT_OBJECT_0 {
+                if warned {
+                    tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "card wait: ended after all");
+                }
+                return;
+            }
+            if res != windows::Win32::Foundation::WAIT_TIMEOUT {
+                tracing::warn!(what, status = res.0, "card wait: wait ended unexpectedly");
+                return;
+            }
+            // SAFETY: a plain query.
+            if let Some(host) = host()
+                && unsafe { host.device.GetDeviceRemovedReason() }.is_err()
+            {
+                // Keep any active `feed` alive through `fail(...)` so the
+                // watchdog does not cut off device-removal crash reporting.
+                let _keep_feed = feed;
+                fail(format_args!("host GPU device removed while {what} waited for the card"));
+            }
+            if !fed_once && started.elapsed() >= CARD_WAIT_FEED_AFTER {
+                fed_once = true;
+                feed = crate::pipeline::card_wait_feeds();
+                if feed.is_some() {
+                    tracing::warn!(
+                        what,
+                        most_s = CARD_WAIT_FEED_MOST.as_secs(),
+                        "card wait: not ended after 5 s; the title's watchdog is fed while it lasts"
+                    );
+                }
+            }
+            if feed.is_some() && started.elapsed() >= CARD_WAIT_FEED_MOST {
+                feed = None;
+                tracing::warn!(what, "card wait: the title's watchdog is no longer fed for it");
+            }
+            if slice == 9 && !warned {
+                warned = true;
+                tracing::warn!(what, "card wait: not ended after 10 s");
+                #[cfg(feature = "diagnostics")]
+                unfinished_flights();
+            }
         }
-        tracing::warn!(what, "card wait: not ended after 10 s");
+        #[cfg(feature = "diagnostics")]
         unfinished_flights();
-        wait_long(event, what);
-        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "card wait: ended after all");
-    }
-    #[cfg(not(feature = "diagnostics"))]
-    {
-        let _ = what;
-        // SAFETY: an event of ours.
-        unsafe { WaitForSingleObject(event, INFINITE) };
+        tracing::warn!(
+            what,
+            secs = started.elapsed().as_secs(),
+            "card wait: still not ended; the device is still present, waiting on"
+        );
     }
 }
 
