@@ -1,8 +1,8 @@
 diff --git a/src/bodyshape.cpp b/src/bodyshape.cpp
-index 73e38b1..faab017 100644
+index 7d76e95..0d81447 100644
 --- a/src/bodyshape.cpp
 +++ b/src/bodyshape.cpp
-@@ -529,11 +529,11 @@ struct Hook {
+@@ -530,11 +530,11 @@ struct Hook {
      uint8_t stub[0x60];
      uint8_t trampCode[0x40];
  };
@@ -18,7 +18,7 @@ index 73e38b1..faab017 100644
  };
  enum { H_POSE, H_COPY, H_POSEJOB };
 
-@@ -619,17 +619,6 @@ int patchCode(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard) {
+@@ -620,17 +620,6 @@ int patchCode(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard) {
      }
      return result == 1 ? count : result;
  }
@@ -36,7 +36,7 @@ index 73e38b1..faab017 100644
  // Our jump: jmp [rip+0] to the stub, the rest nops.
  void jumpBytes(const Hook* h, uint8_t* out, size_t n) {
      memset(out, 0x90, n);
-@@ -641,7 +630,6 @@ void jumpBytes(const Hook* h, uint8_t* out, size_t n) {
+@@ -642,7 +631,6 @@ void jumpBytes(const Hook* h, uint8_t* out, size_t n) {
  // "" or why not.
  std::string installHook(int which) {
      HookSite& s = g_sites[which];
@@ -44,7 +44,7 @@ index 73e38b1..faab017 100644
      const uintptr_t target = g_base + s.sig->rva;
      if (s.h && s.h->installed) {
          uint8_t want[24], now[24] = {};
-@@ -656,9 +644,6 @@ std::string installHook(int which) {
+@@ -657,9 +645,6 @@ std::string installHook(int which) {
          buildHook(h, target, s.sig->n, s.magic);
          FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
          if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h))) util::log("bodyshape: %s stub: unwind data not registered (continuing)", s.what);
@@ -54,7 +54,7 @@ index 73e38b1..faab017 100644
          s.h = h;
      }
      uint8_t jmp[24];
-@@ -676,7 +661,6 @@ void attach(int which, void (*cb)(uintptr_t)) {
+@@ -677,7 +662,6 @@ void attach(int which, void (*cb)(uintptr_t)) {
  }
  void detachAll(bool wait) {
      for (HookSite& s : g_sites) {
@@ -75,10 +75,10 @@ index 850d55b..79f5ecc 100644
              scriptUnregister(m);
              util::log("instance: %s at %p is another copy of Kerosene (older, or built from it): its scripts are stopped, "
 diff --git a/src/main.cpp b/src/main.cpp
-index 8466b82..f8b2f62 100644
+index 45c7c0a..0cb9d4f 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -165,7 +165,7 @@ void uiMain() {
+@@ -181,7 +181,7 @@ void uiMain() {
          if (perf::g_on) {
              util::log("perf: perf_log=1: Kerosene's per-frame steps are timed and logged every 10 s");
              // ViceHook 0.3.4 times its own share too (the overlay's repaints, keys and pads): one switch for both.
@@ -87,7 +87,7 @@ index 8466b82..f8b2f62 100644
                  if (auto on = reinterpret_cast<void (*)(BOOL)>(reinterpret_cast<void*>(GetProcAddress(vh, "setPerfLog"))))
                      on(TRUE);
          }
-@@ -256,8 +256,6 @@ void uiMain() {
+@@ -274,8 +274,6 @@ void uiMain() {
              PERF("freecam::tick", freecam::tick(now, dt));
              PERF("spooner::tick", spooner::tick(now, dt));  // Spooner (0.12.0, Kyuhl's #106): after the freecam
              PERF("firstperson::tick", firstperson::tick(now));
@@ -97,7 +97,7 @@ index 8466b82..f8b2f62 100644
              PERF("addons::tick", addons::tick(now, dt));
              PERF("npc::drawHud", npc::drawHud());
 diff --git a/src/pads.cpp b/src/pads.cpp
-index cd16cce..818c7ea 100644
+index 264e6f1..ca30c67 100644
 --- a/src/pads.cpp
 +++ b/src/pads.cpp
 @@ -34,7 +34,7 @@
@@ -109,13 +109,15 @@ index cd16cce..818c7ea 100644
  extern "C" {
  #include <hidsdi.h>  // some SDKs' hidsdi.h has no extern "C" of its own; wrapping it is harmless where it does
  }
-@@ -2151,11 +2151,19 @@ void keepFromGame() {}
- int g_simCamKeep = 0;           // frames a camera mode kept the pad from the game (sim.cpp)
+@@ -2207,12 +2207,21 @@ int g_simCamKeep = 0;           // frames a camera mode kept the pad from the ga
  bool g_simCamRight = false;     // ... with the right stick too, last time
  void keepCameraPad(bool rightStick) { ++g_simCamKeep; g_simCamRight = rightStick; }
+ uint32_t g_simGuardHide = 0, g_simGuardPass = 0;  // the combo guard's last call (sim.cpp)
 +#ifdef KEROSENE_LARP
++bool guardPad(uint32_t, uint32_t, uint32_t) { return false; }
 +bool cameraPadKept() { return false; }  // Larp's game pad reads are not filtered here, so camera modes follow the game camera.
 +#else
+ bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) { g_simGuardHide = hide; g_simGuardPass = passMs ? pass : 0; return true; }
  bool cameraPadKept() { return true; }  // the simulated game reads no pad of its own: nothing turns twice
 +#endif
  void tick() {}
@@ -130,10 +132,10 @@ index cd16cce..818c7ea 100644
  }
  bool g_simKeyFilter = false;  // a test turns the keyboard filter on (sim.cpp)
 diff --git a/src/settings.cpp b/src/settings.cpp
-index 0a0ea51..16f4528 100644
+index 6d35080..a949985 100644
 --- a/src/settings.cpp
 +++ b/src/settings.cpp
-@@ -352,7 +352,7 @@ void save() {
+@@ -367,7 +367,7 @@ void save() {
                           "# F4/F3/F2/F11/F12 under Vodka). Not the emulator's own keys: darner F1-F3/F7/F8, larp F2/F5-F10,\n"
                           "# Nerr F1-F4/F6/F7/F9/F10, MiniXS F1/F3/F5-F8/F10/F12, Vodka F5-F10.\n"
                           "# Pad combos (menu_pad, clean_pad, ...: two buttons held together): two of A B X Y LB RB LT RT LS RS\n"
@@ -142,15 +144,15 @@ index 0a0ea51..16f4528 100644
                           "# Reload Plugins: its key is ViceHook's own (ViceHook.ini beside ViceHook.dll: [keys] reload_key=Insert, or\n"
                           "# none); reload_plugins_pad is Kerosene's.\n"
                           "# Key Bindings: keybind.N=<[Ctrl+][Alt+][Shift+]key, or none>|<pad combo, or none>|<when: 0 always, 1 on\n"
-@@ -410,6 +410,7 @@ int buildMenu() {
+@@ -435,6 +435,7 @@ int buildMenu() {
              util::notify("Menu UI reset");
          });
      ui::get(advancedM)
 +#ifndef KEROSENE_LARP
-         .toggle("Check for Updates", &updates::enabled(), "A few seconds after the game starts, Kerosene asks git.kerosene.gg "
-                 "(or GitHub) for the latest release: up to date, the version in the banner turns green; an update is out, it "
-                 "turns red and a notification says which. Only the release's version number is read; nothing is downloaded "
-@@ -426,6 +427,7 @@ int buildMenu() {
+         .toggle("Check for Updates", &updates::enabled(), "Checks for a new Kerosene version when the game starts. "
+                 "Green version in the banner: up to date. Red: an update is out. Nothing is downloaded or sent.", [] {
+             save();
+@@ -449,6 +450,7 @@ int buildMenu() {
          })
          .val([] { return updates::status(); })
          .link("Addon Settings", addons::settingsMenu(), "Switch addons on and off, rescan for new ones, their limits.")
@@ -158,7 +160,7 @@ index 0a0ea51..16f4528 100644
          .link("Diagnostics", diag, "What this game build supports, checked live.")
          .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, bookmarks.txt and locations.txt from the Kerosene folder.", [] {
              models::load();
-@@ -434,7 +436,7 @@ int buildMenu() {
+@@ -457,7 +459,7 @@ int buildMenu() {
              util::notify("Data files reloaded");
              addons::event(KEROSENE_EVENT_DATA_RELOADED);
          })
@@ -167,30 +169,30 @@ index 0a0ea51..16f4528 100644
              freecam::ghost(false);
              freecam::setActive(false);
              noclip::off();
-@@ -529,6 +531,9 @@ int buildMenu() {
-         for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
-             const ui::Hotkey h = ui::Hotkey(i);
+@@ -563,6 +565,9 @@ int buildMenu() {
+         static_assert(std::size(kOrder) == size_t(H::Count), "every hotkey on the page");
+         for (const auto& [h, what] : kOrder) {
              if (h == ui::Hotkey::ReloadPlugins) {  // ViceHook's own key (0.11.0)
 +#ifdef KEROSENE_LARP
 +                continue;
 +#endif
                  m.action(ui::hotkeyLabel(h),
-                          "ViceHook's key that unloads every plugin and loads them again (Insert until you change it; kept "
-                          "in ViceHook.ini beside ViceHook.dll). Press this, then the new key; Esc: no key at all (for "
-@@ -569,7 +574,7 @@ int buildMenu() {
+                          "ViceHook's key that reloads every plugin (Insert by default). Press this, then the new "
+                          "key; Esc: no key (for OptiScaler, which uses Insert). Right: back to Insert.",
+@@ -601,7 +606,7 @@ int buildMenu() {
                  ui::refresh();
              })
-             .info("Pad", "Every hotkey can have a pad combo: on its row, hold one pad button and press another (Xbox, PlayStation "
--                  "and Switch pads, under every emulator). The menu's is RB + d-pad left until you pick another; Reset "
-+                  "and Switch pads, under every emulator). The menu's is RB + D-pad right until you pick another; Reset "
-                   "Hotkeys puts it back.",
+             .info("Pad", "Any hotkey can be a pad combo: on its row, hold one button and press another (Xbox, "
+-                  "PlayStation and Switch pads). The menu's is RB + d-pad left.",
++                  "PlayStation and Switch pads). The menu's is RB + D-pad right.",
                    [] { return ui::padComboName(ui::padCombo(ui::Hotkey::Menu)); })
              .markNew("0.11.0")
+             .info("Emulator", "Sets the automatic keys. Keys an emulator uses itself can't be hotkeys (darner F1-F3, "
 diff --git a/src/ui.cpp b/src/ui.cpp
-index 1496aa8..1842868 100644
+index ce00c7d..b5f382e 100644
 --- a/src/ui.cpp
 +++ b/src/ui.cpp
-@@ -800,7 +800,7 @@ int g_swallowUp = 0;        // the captured key: its release is not a press for
+@@ -877,7 +877,7 @@ int g_swallowUp = 0;        // the captured key: its release is not a press for
  WORD g_padNow = 0, g_padPrev = 0, g_padSwallow = 0;
  WORD g_capFirst = 0;        // capturing: the first pad button held (a combo is it and the next one pressed)
  bool g_capLone = false;     // capturing: a single button was pressed and let go (the row says to hold it)
@@ -199,7 +201,7 @@ index 1496aa8..1842868 100644
  constexpr WORD kPadNav = 0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x1000 | 0x2000;  // what the open menu moves with
  }  // namespace
 
-@@ -1133,8 +1133,8 @@ int padComboFromName(const std::string& s) {
+@@ -1214,8 +1214,8 @@ int padComboFromName(const std::string& s) {
      return validCombo(c) ? c : 0;
  }
  bool reservedPad(int combo, std::string* who) {
@@ -210,7 +212,7 @@ index 1496aa8..1842868 100644
          return true;
      }
      return false;
-@@ -1258,7 +1258,7 @@ static bool padReachesMenu() {
+@@ -1339,7 +1339,7 @@ static bool padReachesMenu() {
      if (gameInFront()) return true;
      using InView = BOOL (*)();
      static const InView inView = [] {
@@ -219,7 +221,7 @@ index 1496aa8..1842868 100644
          return vh ? reinterpret_cast<InView>(reinterpret_cast<void*>(GetProcAddress(vh, "gameInView"))) : nullptr;
      }();
      return inView && inView() != FALSE;
-@@ -1406,7 +1406,7 @@ static void updateInput(double now) {
+@@ -1567,7 +1567,7 @@ static void updateInput(double now) {
          // Back: Backspace, Num 0 or - (0.11.0: builds with MFG Unlocker use Backspace for their own key).
          case B_BACK:   return any({VK_BACK, VK_NUMPAD0, VK_OEM_MINUS}, VK_GAMEPAD_B, 0x2000);
          case B_TOGGLE: {
@@ -228,6 +230,15 @@ index 1496aa8..1842868 100644
              const bool pad = !g_capturing && padComboHeld(menuPad);
              const bool padP = !g_capturing && comboPressed(menuPad);
              const int key = hotkey(Hotkey::Menu);
+@@ -1634,7 +1634,7 @@ bool g_typedLinger = false;
+ using KeyTextFn = int (*)(DWORD, char*, int);
+ KeyTextFn keyTextFn() {  // ViceHook's keyToText (newer than 0.9.1; Kerosene's ViceHook has it), else null
+     static const KeyTextFn fn = [] {
+-        HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
++        HMODULE vh = GetModuleHandleW(L"larp_kerosene_hook.dll");
+         return vh ? reinterpret_cast<KeyTextFn>(reinterpret_cast<void*>(GetProcAddress(vh, "keyToText"))) : nullptr;
+     }();
+     return fn;
 diff --git a/src/updates.cpp b/src/updates.cpp
 index 20ce16b..0acddb4 100644
 --- a/src/updates.cpp
@@ -284,6 +295,19 @@ index 84ca887..38e7dbd 100644
 +            HMODULE m = LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
              if (m) xinput = reinterpret_cast<XInputGetStateFn>(GetProcAddress(m, "XInputGetState"));
          }
+     }
+diff --git a/src/vpreview.cpp b/src/vpreview.cpp
+index 959f4ca..ad9e616 100644
+--- a/src/vpreview.cpp
++++ b/src/vpreview.cpp
+@@ -243,7 +243,7 @@ void ensureThread() {
+ bool start() {
+     if (g_started) return g_create != nullptr;
+     g_started = true;
+-    if (HMODULE vh = GetModuleHandleW(L"ViceHook.dll")) {
++    if (HMODULE vh = GetModuleHandleW(L"larp_kerosene_hook.dll")) {
+         g_create = reinterpret_cast<CreateFn>(reinterpret_cast<void*>(GetProcAddress(vh, "createTextureFromPixels")));
+         g_set = reinterpret_cast<SetFn>(reinterpret_cast<void*>(GetProcAddress(vh, "setTexturePixels")));
      }
 diff --git a/src/wine.cpp b/src/wine.cpp
 index 9456333..0b84675 100644

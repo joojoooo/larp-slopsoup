@@ -15,8 +15,8 @@ The current reviewed source pins are below. Kerosene's commit is also recorded b
 
 | Source | Commit | Tree |
 |---|---|---|
-| [Kerosene v0.12.1-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.12.1-alpha) | `ba9169ab45012678344d6495597385c6962bf197` | `568f7310044263ef3306ea2266ac83b9b2f956d9` |
-| [ViceHook v0.3.5 (larp-support)](https://github.com/ACDevkit/vicehook/tree/v0.3.5) | `cf3a3b08790937e9c1ebb50a180121cbe4e4e945` | `afdcae9285c6a21ca39531f9a027f1c91c77b841` |
+| [Kerosene v0.13.0-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.13.0-alpha) | `51396bcc4bfa0115d5ff64c25d2902f5ded1296e` | `e92dd6e20f61679ef3a9647665e9a67d378fd2df` |
+| [ViceHook v0.10.1 (larp-support)](https://github.com/ACDevkit/vicehook/tree/kerosene-vicehook-0.10.1) | `ca9eadf6b96757f7b48a6723e5c8a5f01758ed16` | `89751fd56bdd44e69483e178d3e348d15bf90637` |
 | [MinHook v1.3.3](https://github.com/TsudaKageyu/minhook/tree/v1.3.3) | `9fbd087432700d73fc571118d6a9697a36443d88` | `d9f995c2ac605378a3a3e379f8cbb6e4ec7c25af` |
 
 - Fetch the candidate and the previous pin into each review clone. Record
@@ -35,9 +35,12 @@ The current reviewed source pins are below. Kerosene's commit is also recorded b
   uses Larp's identified, mapped title and loads one ASI by path. ViceHook
   binds the game's native handlers and runs trainer fibers on the script
   thread. The overlay and input reader use the game window, the system XInput
-  DLL, and SDL3's existing controller reads. Native camera and body-shape hooks
-  are game-build-specific. Kerosene writes settings and logs alongside its
-  shipped data. Generic mod loading defaults to disabled.
+  DLL, and SDL3's existing controller reads. Native camera, body-shape,
+  inventory transaction, and weather-fix hooks are game-build-specific.
+  Kerosene reads vehicle preview textures from the game's `ttdb_ui.ttpf`
+  store, guards text input key messages while a text box is open, and writes
+  settings and logs alongside its shipped data. Generic mod loading defaults to
+  disabled.
 - Keep the standalone XInput proxy, automatic ASI and addon loading, hot
   reload, ViceHook console, WinHTTP update checks, Wine registry helpers, and
   Kerosene diagnostic command files out of the Larp build. The native build uses
@@ -83,10 +86,11 @@ and `SHA256SUMS.txt` under the work directory's `output` folder. This process
 uses the compiler and local source inputs and has no download step.
 
 Inspect the x64 machine headers, imports and exports with `dumpbin`. Confirm
-that the hook exports `vh_start_larp`, that the ASI imports `larp_kerosene_hook.dll`,
-and that both modules have only the expected imports. Verify the SHA-256
-manifest and data files. Update the submodule and the guide to the exact
-reviewed sources and record the change in [CHANGELOG.md](../CHANGELOG.md).
+that the hook exports `vh_start_larp` (plus `keyToText`,
+`createTextureFromPixels`, and `setTexturePixels`), that the ASI imports
+`larp_kerosene_hook.dll`, and that both modules have only the expected imports.
+Verify the SHA-256 manifest and data files. Update the submodule and the guide
+to the exact reviewed sources and record the change in [CHANGELOG.md](../CHANGELOG.md).
 If the Larp integration changed, build Larp via
 `.\build-larp.cmd -SkipRuntime -Destination 'R:\'` and verify its executable and replacement
 shader set. Run relevant tests and record whether a game run was performed.
