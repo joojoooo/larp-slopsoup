@@ -10093,6 +10093,22 @@ impl<'a> Lower<'a> {
         (in_heap, slot, offset)
     }
 
+    /// Where the bytes of a [`super::shader::BYTES_IN_HEAP`] word `entry`
+    /// begin in the heap view, in the current block: its 16-byte units and
+    /// the steps of 4 bytes of [`super::shader::BYTES_PLACE`].
+    fn heap_bytes(&mut self, entry: V) -> V {
+        // The place's steps land on bits 2..3; the units' shift drops the flag and the place.
+        const PLACE_AT: u32 = super::shader::BYTES_PLACE.trailing_zeros() - 2;
+        let c = self.cur;
+        let four = self.s.m.i32(4);
+        let units = self.s.m.bin(c, Bin::Shl, entry, four);
+        let at = self.s.m.i32(PLACE_AT);
+        let high = self.s.m.bin(c, Bin::LShr, entry, at);
+        let mask = self.s.m.i32(super::shader::BYTES_PLACE >> PLACE_AT);
+        let place = self.s.m.bin(c, Bin::And, high, mask);
+        self.s.m.bin(c, Bin::Or, units, place)
+    }
+
     /// Whether a descriptor `src` picks from is loaded through a root
     /// parameter of type `Table` (`all`: every one of them).
     fn through_tables(&self, src: &Source, all: bool) -> bool {
@@ -10455,18 +10471,19 @@ impl<'a> Lower<'a> {
     }
 
     /// [`Self::view_shift`] of `index`, the word of `src`: of a view read
-    /// through a table's list, the offset of its bytes in the heap view
-    /// where the word names them there ([`Self::in_heap`]), as the raw
-    /// handle of [`Self::listed`] is then the heap view's.
+    /// through a table's list, where its bytes begin in the heap view
+    /// ([`Self::heap_bytes`]) where the word names them there ([`Self::in_heap`]),
+    /// as the raw handle of [`Self::listed`] is then the heap view's.
     fn listed_shift(&mut self, src: &Source, index: V) -> V {
         if !self.through_tables(src, false) {
             return self.shift_at(index);
         }
-        let (in_heap, _, offset) = self.in_heap(index);
+        let (in_heap, _, _) = self.in_heap(index);
+        let offset = self.heap_bytes(index);
         let shift = self.shift_at(index);
         let v = self.s.m.select(self.cur, in_heap, offset, shift);
         // (An offset in the heap view lies below `CONSTANTS_REACH`: the host
-        // names only bytes within that view, `HostHeap::heap_view`.)
+        // names only bytes within that view, `HostHeap::heap_bytes`.)
         self.s.shifts.insert(v);
         v
     }
