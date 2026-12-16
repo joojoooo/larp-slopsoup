@@ -603,6 +603,16 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     make::ready(&pipeline(this).host)
 }
 
+/// [`host_pipeline`] for an indirect execution: under the wait budget, one
+/// whose programs may write memory is waited for in full
+/// ([`make::ready_indirect`], `indirect_wait` / `LARP_INDIRECT_WAIT`).
+pub(crate) fn host_pipeline_indirect<'a>(this: This) -> Option<&'a host::HostPipeline> {
+    if this.is_null() {
+        return None;
+    }
+    make::ready_indirect(&pipeline(this).host)
+}
+
 /// The quad mask variant of a title pipeline's host pipeline: its pixel
 /// program's variant in place of the program (`Shader::quad_translated`), or a
 /// pixel stage that kills by the mask where it has none, and the sample mask

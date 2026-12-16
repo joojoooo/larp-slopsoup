@@ -345,6 +345,19 @@ impl Pending {
             || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
     }
 
+    /// Whether none of its programs can write memory: a graphics pipeline
+    /// whose programs' console code has no buffer, address or image store
+    /// (`Translated::stores`, `stores_by_address` and `stores_images`, each
+    /// true where the code is not known), none of them replaced
+    /// (`shader_replace`). A program not translated yet may write.
+    fn writes_nothing(&self) -> bool {
+        !self.computes()
+            && self.shaders.iter().all(|s| {
+                matches!(s.translated.get(), Some(Some(t))
+                    if !t.replaced && !t.stores && !t.stores_by_address && !t.stores_images)
+            })
+    }
+
     /// Its shaders with the title's names for them, from their containers
     /// (diagnostics).
     #[cfg(feature = "diagnostics")]
@@ -576,7 +589,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     if p.made.get().is_none() {
         start(p, REQUESTED);
         match budgeted_wait(
-            p.lasting(),
+            p.lasting() || indirect_writes(p),
             p.base.is_some(),
             p.dropped_once.load(Ordering::Relaxed),
             pipeline_wait_budget(),
@@ -611,6 +624,67 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     }
     p.made.get()?.as_ref()
 }
+
+thread_local! {
+    /// Set while [`ready_indirect`] asks: the ask is an indirect execution's.
+    static INDIRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`ready`] for an indirect execution (`ExecuteIndirect`): under
+/// `pipeline_wait_ms`' budget, one whose programs may write memory is waited
+/// for as a lasting pipeline is ([`indirect_writes`]).
+pub(crate) fn ready_indirect(p: &Arc<Pending>) -> Option<&HostPipeline> {
+    INDIRECT.set(true);
+    let made = ready(p);
+    INDIRECT.set(false);
+    made
+}
+
+/// `indirect_wait` / `LARP_INDIRECT_WAIT` (default on; `0`/`off`: every
+/// indirect execution follows the budget): with `pipeline_wait_ms` set, an
+/// indirect draw whose programs may write memory waits in full (`sousa bb77c43`).
+fn indirect_writes(p: &Pending) -> bool {
+    if !INDIRECT.get() || pipeline_wait_budget().is_none() || p.computes() || !indirect_waits() {
+        return false;
+    }
+    let writes = !p.writes_nothing();
+    let n = INDIRECT_DRAWS[usize::from(writes)].fetch_add(1, Ordering::Relaxed) + 1;
+    if n.is_power_of_two() {
+        tracing::info!(
+            under_budget = INDIRECT_DRAWS[0].load(Ordering::Relaxed),
+            in_full = INDIRECT_DRAWS[1].load(Ordering::Relaxed),
+            "pipelines: indirect draws whose pipeline was being made, since the start: held to the budget \
+             (they write no memory), waited for in full (they may write memory) (indirect_wait)"
+        );
+    }
+    writes
+}
+
+fn parse_indirect_waits(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off" | "false" | "no")
+    )
+}
+
+fn indirect_waits() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let startup = larp_core::startup::read("indirect_wait").ok();
+        let env = std::env::var("LARP_INDIRECT_WAIT").ok();
+        let on = parse_indirect_waits(startup.as_deref().or(env.as_deref()));
+        tracing::info!(
+            on,
+            "pipelines: under the wait budget, indirect draws that may write memory wait for their pipeline \
+             in full; those that write none follow the budget (indirect_wait)"
+        );
+        on
+    })
+}
+
+/// Indirect draws asked for while their pipeline was being made under the
+/// budget, since the start ([`indirect_writes`]): [0] under budget, [1] full wait.
+static INDIRECT_DRAWS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BudgetedWait {
@@ -2373,6 +2447,15 @@ mod tests {
             budgeted_wait(false, false, false, b, false),
             BudgetedWait::Wait(Duration::from_millis(8))
         );
+    }
+
+    #[test]
+    fn indirect_wait_defaults_on_and_honors_off_values() {
+        assert!(parse_indirect_waits(None));
+        assert!(parse_indirect_waits(Some("1")));
+        assert!(!parse_indirect_waits(Some("0")));
+        assert!(!parse_indirect_waits(Some("off")));
+        assert!(!parse_indirect_waits(Some(" false ")));
     }
 
     fn pending(stage: &'static str, data: &[u8]) -> Arc<Pending> {
