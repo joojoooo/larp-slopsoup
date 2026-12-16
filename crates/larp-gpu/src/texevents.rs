@@ -430,9 +430,11 @@ pub(crate) struct Hosted {
     desc: D3D12_RESOURCE_DESC,
     /// The title's description it is made from ([`Shape`]'s).
     title: [u32; 14],
-    /// The texture and its bytes on the card, once made; `None` inside:
-    /// the host had no memory for it.
+    /// The texture and its bytes on the card, once settled; `None` inside:
+    /// the host had no memory after the allocator was ready. Unset retries.
     made: OnceLock<Option<(ID3D12Resource, u64)>>,
+    /// A nonblocking per-object make reservation; never held across host calls.
+    making: Mutex<bool>,
     /// The kind of event that made it (not [`AGAIN`]), or [`MIP_HANDLE`].
     kind: usize,
     /// It has had a drain: it is in the shader-read state.
@@ -668,6 +670,33 @@ pub(crate) enum Maker {
     Slot = 2,
 }
 
+fn allocator_failure_is_permanent(ready_before: bool, ready_after: bool) -> bool {
+    ready_before && ready_after
+}
+
+struct HostedMakingGuard<'a>(&'a Mutex<bool>);
+
+impl Drop for HostedMakingGuard<'_> {
+    fn drop(&mut self) {
+        let mut making = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        *making = false;
+    }
+}
+
+fn reserve_hosted_make(reservation: &Mutex<bool>) -> Option<HostedMakingGuard<'_>> {
+    let mut state = match reservation.try_lock() {
+        Ok(state) => state,
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+    };
+    if *state {
+        return None;
+    }
+    *state = true;
+    drop(state);
+    Some(HostedMakingGuard(reservation))
+}
+
 impl Hosted {
     /// For the levels of `shape`: described, not made yet. `None`: the
     /// description is no texture's.
@@ -678,6 +707,7 @@ impl Hosted {
             desc,
             title: shape.desc,
             made: OnceLock::new(),
+            making: Mutex::new(false),
             kind,
             ready: AtomicBool::new(false),
             sent: AtomicU64::new(0),
@@ -740,20 +770,32 @@ impl Hosted {
     /// that asks while another makes it waits for that one's). `None`:
     /// the host had no memory for it, and has none at any later ask.
     pub(crate) fn texture(&self, by: Maker) -> Option<&ID3D12Resource> {
+        if let Some(made) = self.made.get() {
+            return made.as_ref().map(|(texture, _)| texture);
+        }
+        let _making = reserve_hosted_make(&self.making)?;
+        if let Some(made) = self.made.get() {
+            return made.as_ref().map(|(texture, _)| texture);
+        }
+        // Check on both sides: another worker may publish the allocator while
+        // this make is in flight, and that miss must not be cached as permanent.
+        let allocator_was_ready = crate::texheap::allocator_ready();
+        let made = if let Some(made) = self.early.close() {
+            Some(made)
+        } else {
+            self.make_texture(by)
+        };
+        if made.is_none() {
+            if allocator_failure_is_permanent(allocator_was_ready, crate::texheap::allocator_ready()) {
+                NOT_MADE.fetch_add(1, Relaxed);
+                let _ = self.made.set(None);
+            }
+            return None;
+        }
+        let _ = self.made.set(made);
         self.made
-            .get_or_init(|| {
-                // One made early is taken; one being made early is waited
-                // for. From here on none is made early.
-                if let Some(made) = self.early.close() {
-                    return Some(made);
-                }
-                let made = self.make_texture(by);
-                if made.is_none() {
-                    NOT_MADE.fetch_add(1, Relaxed);
-                }
-                made
-            })
-            .as_ref()
+            .get()
+            .and_then(|made| made.as_ref())
             .map(|(texture, _)| texture)
     }
 
@@ -5352,5 +5394,31 @@ mod slots_showing_tests {
         // 0x1000 named twice, slot 12 shown by two handles, 0x9999 by none.
         assert_eq!(showing_any(&[0x1000, 0x9999, 0x2000, 0x1000], &by_address), vec![11, 12, 13]);
         assert!(showing_any(&[], &by_address).is_empty());
+    }
+
+    #[test]
+    fn allocator_unavailability_does_not_settle_a_hosted_miss() {
+        assert!(!super::allocator_failure_is_permanent(false, false));
+        assert!(!super::allocator_failure_is_permanent(false, true));
+        assert!(super::allocator_failure_is_permanent(true, true));
+    }
+
+    #[test]
+    fn hosted_make_reservation_is_nonblocking_and_reusable() {
+        let making = std::sync::Mutex::new(false);
+        let reservation = super::reserve_hosted_make(&making).expect("first maker reserves");
+        assert!(super::reserve_hosted_make(&making).is_none());
+        drop(reservation);
+        assert!(super::reserve_hosted_make(&making).is_some());
+    }
+
+    #[test]
+    fn hosted_make_reservation_releases_after_unwind() {
+        let making = std::sync::Mutex::new(false);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _reservation = super::reserve_hosted_make(&making).expect("maker reserves");
+            panic!("injected");
+        })).is_err());
+        assert!(super::reserve_hosted_make(&making).is_some());
     }
 }
