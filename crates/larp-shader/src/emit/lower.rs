@@ -2413,6 +2413,41 @@ pub(super) fn host_is_amd() -> bool {
     HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether heap slots mark constant buffer views with
+/// [`super::shader::SLOT_STRIDE_CBV`] in the stride table, and a read by
+/// index of a slot that is neither a buffer nor a constant buffer view gives
+/// zeros instead of reading a texture or null descriptor as a buffer, which
+/// faults on Radeon cards. AMD hosts only; `amd_cbv_sentinel=0` or
+/// `LARP_AMD_CBV_SENTINEL=0` disables it. From VIctory Bogdy (after
+/// `iceboerg00/bogdy-amd#209`, GPL-3.0).
+pub fn cbv_sentinel_on() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        let startup = larp_core::startup::read("amd_cbv_sentinel").ok();
+        let env = std::env::var("LARP_AMD_CBV_SENTINEL").ok();
+        match startup.as_deref().or(env.as_deref()).map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("0" | "off" | "false" | "no") => Some(false),
+            Some("1" | "on" | "true" | "yes") => Some(true),
+            _ => None,
+        }
+    });
+    asked.unwrap_or_else(host_is_amd)
+}
+
+/// For a heap slot's masked stride: whether it is a buffer view to read as
+/// raw bytes, and the stride a constant buffer view has (0 without the
+/// sentinel, where anything not a buffer is read as a constant buffer).
+fn heap_load_kind(s: &mut Shader, c: usize, stride: V, sentinel: bool) -> (V, V) {
+    let zero = s.m.i32(0);
+    let nonzero = s.m.cmp(c, pred::NE, stride, zero);
+    if !sentinel {
+        return (nonzero, zero);
+    }
+    let cbv = s.m.i32(super::shader::SLOT_STRIDE_CBV);
+    let not_cbv = s.m.cmp(c, pred::NE, stride, cbv);
+    (s.m.bin(c, Bin::And, nonzero, not_cbv), cbv)
+}
+
 /// Whether BVH builder (`is_spilled`) atomic instructions emit a UAV device
 /// memory fence (`dx.op.barrier(2)`): on by default on AMD GPUs (port of
 /// VIctory-Belobug-AMD `72e748ea` / Darner `builder_fences`), off by default
@@ -9001,14 +9036,17 @@ impl<'a> Lower<'a> {
         // it passed no meshlet and every indirect mesh draw ran empty.
         // The host's table of strides by heap slot tells a buffer view
         // (not 0) from anything else, which is still read as a constant
-        // buffer; only the load that fits the slot runs.
+        // buffer; only the load that fits the slot runs. With the CBV mark
+        // ([`cbv_sentinel_on`]) only a slot marked a constant buffer view is
+        // read as one: a texture or an empty slot takes zeros through both
+        // joins (read as a buffer it faults on Radeon cards).
         let picked = match kind {
             None => self.slot_stride(src)?,
             Some(_) => None,
         };
         if let Some(stride) = picked {
             let zero = self.s.m.i32(0);
-            let is_buffer = self.s.m.cmp(self.cur, pred::NE, stride, zero);
+            let (is_buffer, cbv) = heap_load_kind(&mut self.s, self.cur, stride, cbv_sentinel_on());
             let at = self.begin_guarded(Some(is_buffer));
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
@@ -9016,7 +9054,7 @@ impl<'a> Lower<'a> {
             let raw: Vec<(V, V)> =
                 self.raw_dwords(h, addr, count, shift).into_iter().map(|x| (x, zero)).collect();
             let raw = self.end_guarded(at, &raw);
-            let other = self.s.m.cmp(self.cur, pred::EQ, stride, zero);
+            let other = self.s.m.cmp(self.cur, pred::EQ, stride, cbv);
             let at = self.begin_guarded(Some(other));
             let h = self.handle(site, src, false, (13, 0x1_0000))?;
             let mut both = Vec::new();
@@ -14980,6 +15018,31 @@ impl<'a> Lower<'a> {
         {
             off = self.shifted(off, shift);
         }
+        // A load through a raw handle of a buffer the program picks from the
+        // heap, with the CBV mark ([`cbv_sentinel_on`]): only where the slot
+        // holds a buffer view, zeros otherwise (a texture or an empty slot
+        // read as a buffer faults on Radeon cards). The guard is around the
+        // descriptor access itself: a select after the load would still
+        // issue the read. Stores, atomics, known resources and typed views
+        // keep their paths.
+        let load_guard = if (!typed || format.is_some())
+            && !store
+            && !uav
+            && !d16
+            && narrow.is_none()
+            && index.is_none()
+            && used.is_none()
+            && cbv_sentinel_on()
+            && let Some(stride) = heap_stride
+        {
+            let (valid, _) = heap_load_kind(&mut self.s, self.cur, stride, true);
+            Some(match guard {
+                Some(active) => self.s.m.bin(self.cur, Bin::And, active, valid),
+                None => valid,
+            })
+        } else {
+            None
+        };
         if let Some((bits, signed)) = narrow {
             // Below a dword: raw buffers are read and written in dwords on
             // 4 bytes, so the dword that holds the value is read and
@@ -15301,11 +15364,48 @@ impl<'a> Lower<'a> {
             if index.is_some() {
                 return Err("a typed-format load by index");
             }
+            let at = self.begin_guarded(load_guard);
             let h = self.handle(site, src, false, (11 | u, 0))?;
             let Some(Operand::Vector { reg, .. }) = *data else {
                 return Err("a buffer result");
             };
-            for (k, x) in self.format_load(h, off, f, count)?.into_iter().enumerate() {
+            let mut values = self.format_load(h, off, f, count)?;
+            if at.is_some() {
+                // Joined after the conversion, so even a short format's
+                // implicit alpha is zero where the slot holds no buffer.
+                let zero = self.s.m.i32(0);
+                let values_zero: Vec<_> = values.into_iter().map(|v| (v, zero)).collect();
+                values = self.end_guarded(at, &values_zero);
+            }
+            for (k, x) in values.into_iter().enumerate() {
+                self.write(inst, Reg::V(reg + k as u8), x, guard);
+            }
+            return Ok(());
+        }
+        if load_guard.is_some() && !typed {
+            let Some(Operand::Vector { reg, .. }) = *data else {
+                return Err("a buffer result");
+            };
+            let at = self.begin_guarded(load_guard);
+            let b = self.cur;
+            let h = self.handle(site, src, false, (11 | u, 0))?;
+            let mask = self.s.m.i8((1u8 << count) - 1);
+            let align = self.s.m.i32(4);
+            let r = self.s.op(
+                b,
+                "rawBufferLoad.f32",
+                Attr::ReadOnly,
+                self.s.t.res_ret,
+                139,
+                &[h, off, iu, mask, align],
+            );
+            let zero = self.s.m.i32(0);
+            let mut loaded = Vec::new();
+            for k in 0..count {
+                let x = self.s.m.extract(b, r, k);
+                loaded.push((self.as_int(x), zero));
+            }
+            for (k, x) in self.end_guarded(at, &loaded).into_iter().enumerate() {
                 self.write(inst, Reg::V(reg + k as u8), x, guard);
             }
             return Ok(());

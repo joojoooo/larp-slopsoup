@@ -37,6 +37,11 @@ pub const SLOT_STRIDES: u8 = 255;
 pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
 /// The bits of a [`SLOT_STRIDES`] dword that hold the stride.
 pub const VIEW_STRIDE_BITS: u32 = (1 << 30) - 1;
+/// The stride a [`SLOT_STRIDES`] dword gives a constant buffer view where
+/// [`super::lower::cbv_sentinel_on`] holds (0 otherwise, as a texture or an
+/// empty slot has): it survives the stride mask, leaves both format bits
+/// clear and lies above D3D12's largest buffer element stride (2048).
+pub const SLOT_STRIDE_CBV: u32 = VIEW_STRIDE_BITS;
 /// In a [`SLOT_STRIDES`] dword: a typed buffer view of an integer format
 /// (`UINT` or `SINT`), whose 16-bit typed accesses (`_d16`) move the
 /// channels' low 16 bits, not halves converted to and from floats (the

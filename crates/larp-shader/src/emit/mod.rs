@@ -126,19 +126,48 @@ use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
 pub use lower::{
-    bvh_fences_enabled, heap_first_lane_enabled, host_native16, host_uses_wave32, set_host_amd,
-    set_host_max_wave, set_host_native16,
+    bvh_fences_enabled, cbv_sentinel_on, heap_first_lane_enabled, host_native16, host_uses_wave32,
+    set_host_amd, set_host_max_wave, set_host_native16,
 };
 pub use rect::rect_list_gs;
 pub use sampler::StaticSampler;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE,
-    SAMPLER_SPACE, SHIFT_STRUCTURE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
-    SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE,
-    USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS,
-    heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+    SAMPLER_SPACE, SHIFT_STRUCTURE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDE_CBV,
+    SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE,
+    USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED,
+    VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit,
+    view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
+
+/// `LARP_CMP_SAMPLER_FIX` (`cmp_sampler_fix`, on by default on AMD; `1` on
+/// any host, `0` off): an immediate sampler a program compares with gets the
+/// comparison reduction in place of its own (`(filter & !0x180) | 0x80`).
+/// Off, the comparison bit is ORed in, which turns a minimum-reduction
+/// (`0x100`) sampler into a maximum one (`0x180`). From VIctory Bogdy (engine
+/// V2.1, GPL-3.0).
+pub fn cmp_sampler_fix() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        let startup = larp_core::startup::read("cmp_sampler_fix").ok();
+        let env = std::env::var("LARP_CMP_SAMPLER_FIX").ok();
+        parse_cmp_sampler_fix(startup.as_deref().or(env.as_deref()))
+    });
+    asked.unwrap_or_else(lower::host_is_amd)
+}
+
+fn parse_cmp_sampler_fix(value: Option<&str>) -> Option<bool> {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => Some(false),
+        Some("1" | "on" | "true" | "yes") => Some(true),
+        _ => None,
+    }
+}
+
+fn comparison_filter(filter: u32, fixed: bool) -> u32 {
+    if fixed { (filter & !0x180) | 0x80 } else { filter | 0x80 }
+}
 
 /// The loop limit without an override: 2^20.
 pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
@@ -1388,7 +1417,9 @@ fn emit_program(
             .map(|(n, &w)| {
                 let mut s = StaticSampler::from_words(w);
                 if l.cmp_samplers >> n & 1 != 0 {
-                    s.filter |= 0x80;
+                    // Comparison replaces the reduction: a minimum (0x100)
+                    // sampler must not become a maximum one (0x180).
+                    s.filter = comparison_filter(s.filter, cmp_sampler_fix());
                 }
                 s
             })

@@ -89,6 +89,8 @@ fn build() -> &'static [u8; 32] {
             u8::from(larp_shader::emit::loop_exit()),
             u8::from(larp_shader::emit::join_edges()),
             u8::from(larp_shader::emit::host_native16()),
+            u8::from(larp_shader::emit::cbv_sentinel_on()),
+            u8::from(larp_shader::emit::cmp_sampler_fix()),
         ]);
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an

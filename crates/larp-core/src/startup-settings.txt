@@ -108,6 +108,9 @@ Shaders|join_edges|switch|Join empty shader edges|Removes eligible empty control
 Shaders|loop_exit|switch|Use shader loop exits|Allows eligible loops to exit on their own edge when they reach the iteration limit.
 Shaders|kills_go_on|text|Keep killed pixel lanes|Runs killed pixels until export on Windows AMD so foliage keeps derivatives (Default, 0 to disable, all, or comma-separated hashes).
 Shaders|bvh_fences|switch|Ray tracing shader fences|Controls translated synchronization instructions used by BVH construction shaders.
+Shaders|amd_cbv_sentinel|switch|Guard indexed heap reads|Marks constant buffer slots and returns zero on texture or empty slots read as buffers on AMD.
+Shaders|cmp_sampler_fix|switch|Fix comparison sampler reduction|Replaces min/max reduction bits with comparison mode on immediate comparison samplers on AMD.
+Shaders|d16_bias|switch,on|Scale 16-bit depth bias|Scales constant depth bias by 256 for 16-bit console depth formats mapped to 24-bit host depth buffers.
 Shaders|mesh_edge_flags|switch|Mesh edge flags|Enables the mesh edge flag experiment during shader translation.
 Shaders|native_f16|switch|Native 16-bit shader ops|Enables native 16-bit operations when the GPU supports them. Off keeps float32 emulation.
 Shaders|amd_glass_prepass|switch|AMD glass prepass|Overrides the breakable glass pass, which defaults to enabled on RDNA 3.
