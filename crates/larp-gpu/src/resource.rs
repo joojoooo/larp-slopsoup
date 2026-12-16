@@ -2667,6 +2667,9 @@ impl Drop for Resource {
         // Retire staged views before taking the host copy: kept views hold a
         // host resource clone that must drop first.
         crate::descriptor::forget(std::ptr::from_ref::<Resource>(self) as usize);
+        // A submission that already took the first copy owns its source.
+        // A later submission must not start another copy as the host retires.
+        crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
         let made = self.host.made.take();
         #[cfg(feature = "diagnostics")]
         if made
@@ -2700,7 +2703,6 @@ impl Drop for Resource {
             crate::poolheap::gone(std::ptr::from_ref::<Resource>(self) as usize, at as usize);
         }
         crate::texture::forget(std::ptr::from_ref::<Resource>(self) as usize);
-        crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
         if self.desc.dimension == BUFFER {
             crate::shadow::unregister(
                 std::ptr::from_ref::<Resource>(self) as usize,

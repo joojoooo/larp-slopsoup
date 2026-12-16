@@ -949,7 +949,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     let Some((buffer, offset, data)) = upload else {
         add(NO_UPLOAD, 1);
         said_once(&SAID_UPLOAD, "pieces: no upload memory; a piece's bytes did not go up (said once; counted)");
-        release_room(len as u64);
+        release_room(state(), len as u64);
         return;
     };
     // SAFETY: the upload memory cut for these `len` bytes.
@@ -961,7 +961,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     let s = g.get_or_insert_with(State::default);
     let Some(to) = s.pieces.get(&address).filter(|p| p.id == id).and_then(|p| Some((s.buffers.get(&p.slot)?.resource.clone(), p.offset)))
     else {
-        s.bytes = s.bytes.saturating_sub(len as u64);
+        release_room(g, len as u64);
         return;
     };
     let (to, offset_in) = to;
@@ -996,9 +996,11 @@ fn wait_for_room(len: u64) {
     g.get_or_insert_with(State::default).bytes += len;
 }
 
-fn release_room(len: u64) {
-    if let Some(s) = state().as_mut() {
+fn release_room(mut g: std::sync::MutexGuard<'_, Option<State>>, len: u64) {
+    if let Some(s) = g.as_mut() {
         s.bytes = s.bytes.saturating_sub(len);
+        drop(g);
+        DRAINED.notify_all();
     }
 }
 
@@ -1015,13 +1017,13 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
     let settled_drop = s.settle();
     let copies = std::mem::take(&mut s.copies);
     HAS_COPIES.store(false, Ordering::Release);
-    let had = s.bytes;
-    s.bytes = 0;
+    let taken: u64 = copies.iter().map(|c| c.len).sum();
+    s.bytes = s.bytes.saturating_sub(taken);
     drop(g);
     if !settled_drop.is_empty() {
         crate::host::reap_now(0, settled_drop);
     }
-    if had != 0 {
+    if !copies.is_empty() {
         DRAINED.notify_all();
     }
     copies
@@ -1887,5 +1889,33 @@ mod release_tests {
         assert_eq!(piece.with_source(from, 49, || Some(())), None);
         released(from, 1);
         assert_eq!(piece.with_source(from, 48, || Some(())), None);
+    }
+
+    #[test]
+    fn take_keeps_pending_reservations_and_cancel_wakes_waiters() {
+        let _range = PieceRange::new();
+        wait_for_room(37);
+        wait_for_room(19);
+        // Settle run with no queued copies: reservations stay intact.
+        state().as_mut().unwrap().resting.push_back((0, Rest::Units(0, 0, 1, None)));
+        NEXT_REST.store(0, Ordering::Release);
+        assert!(std::thread::spawn(|| take().is_empty()).join().unwrap());
+        assert_eq!(state().as_ref().unwrap().bytes, 56);
+        // Cancellation releases room and wakes waiters on DRAINED.
+        wait_for_room(MOST - 56);
+        let mut g = state();
+        let cancel = std::thread::spawn(|| release_room(state(), MOST - 56));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while g.as_ref().unwrap().bytes == MOST {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let (next, result) = DRAINED.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner());
+            g = next;
+            assert!(!result.timed_out(), "cancellation did not signal DRAINED");
+        }
+        assert_eq!(g.as_ref().unwrap().bytes, 56);
+        drop(g);
+        cancel.join().unwrap();
+        release_room(state(), 56);
+        assert_eq!(state().as_ref().unwrap().bytes, 0);
     }
 }
