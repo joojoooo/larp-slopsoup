@@ -29,6 +29,10 @@ Larp\
     ├── SDL3.dll
     ├── D3D12\
     ├── fsr\
+    ├── xess\
+    ├── mods\             (optional trainers)
+    │   ├── kerosene\
+    │   └── worldsmith\
     └── shader-replace\
 ```
 

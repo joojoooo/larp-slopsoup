@@ -24,8 +24,8 @@ repository-relative paths in any files that will be checked into Git.
 | Current reviewed pin | `ef4f3ca9a1dccbc6b03efbc39118f0f6408de1dc` |
 | Original review baseline | GitHub `v2026.12.06` at `994e3f07716ba1d6e956091bc7924fbbd9152bb0` |
 | Integration patch | [tools/worldsmith-larp.patch](../tools/worldsmith-larp.patch) |
-| Installed core and WorldSmith data | `<LARP_RUNTIME>\bin\worldsmith\worldsmith_core.dll` with settings, log, and outfit restoration records beside it |
-| Installed build record | `<LARP_RUNTIME>\bin\worldsmith\build-info.txt` |
+| Installed core and WorldSmith data | `<LARP_RUNTIME>\bin\mods\worldsmith\worldsmith_core.dll` with settings, log, and outfit restoration records beside it |
+| Installed build record | `<LARP_RUNTIME>\bin\mods\worldsmith\build-info.txt` |
 | Larp's on/off setting | `<LARP_RUNTIME>\settings.ini`, key `worldsmith` |
 
 The paths below use the standard launcher's `data` and `cache` directories.
@@ -35,7 +35,7 @@ where the guide refers to those directories.
 Build the Windows x64 `worldsmith-core` package from reviewed source with
 `embed` enabled. All catalogs belong inside the DLL. WorldSmith uses the
 DLL's directory for its writable files. Keep the installation self-contained
-in `<LARP_RUNTIME>\bin\worldsmith\`. The update must avoid writing to
+in `<LARP_RUNTIME>\bin\mods\worldsmith\`. The update must avoid writing to
 `%LOCALAPPDATA%\worldsmith`, adding loose catalogs to the runtime, or restoring
 the old `<LARP_RUNTIME>\data\7952987A\worldsmith\` directory.
 
@@ -251,7 +251,7 @@ rustup run 1.98.1-x86_64-pc-windows-msvc cargo test --release --locked --offline
 
 When installation is requested, check that Larp has exited and back up the
 files being replaced under `<WORK_ROOT>`. Install the verified DLL as
-`<LARP_RUNTIME>\bin\worldsmith\worldsmith_core.dll` and verify the installed hash.
+`<LARP_RUNTIME>\bin\mods\worldsmith\worldsmith_core.dll` and verify the installed hash.
 Keep existing WorldSmith settings, log, and outfit restoration records
 beside the DLL. Keep Larp's own F10 preference and launcher settings. If
 the older per-title WorldSmith directory exists, preserve its user files,

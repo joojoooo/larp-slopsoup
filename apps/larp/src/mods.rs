@@ -1,16 +1,30 @@
-//! Native mod DLL/ASI loader and MFG Unlocker loader for `larp`.
+//! Native mod DLL/ASI loader, trainer loaders, and MFG Unlocker loader for `larp`.
 //!
 //! - `mfg_unlocker=1` or `mfg_unlocker_dll=<path>`: loads MFG Unlocker (`winmm.dll`)
 //!   before the D3D12 device or Streamline initializes, unlocking DLSS Frame Generation / MFG
 //!   on RTX 30-series GPUs.
-//! - Built-in `mods\` loader: loads every `.dll` / `.asi` in `<larp-root>\mods`, `<exe-dir>\mods`,
-//!   and `%LOCALAPPDATA%\larp\mods` (deduplicated by filename). Set `no_mods=1` to disable.
+//! - Built-in `mods\` loader: loads every `.dll` / `.asi` directly inside `<larp-root>\mods`,
+//!   `<exe-dir>\mods`, and `%LOCALAPPDATA%\larp\mods` (deduplicated by filename). Subdirectories
+//!   such as `<exe-dir>\mods\worldsmith` and `<exe-dir>\mods\kerosene` are skipped by the generic
+//!   loader and are started explicitly by their F10 toggles. Set `no_mods=1` to disable.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Starts the optional WorldSmith core from the runtime's bin directory.
+fn mod_dir_from_exe(exe: &Path, name: &str) -> PathBuf {
+    exe.with_file_name("mods").join(name)
+}
+
+#[cfg(windows)]
+fn mod_dir(name: &str) -> anyhow::Result<PathBuf> {
+    use anyhow::Context;
+
+    let exe = std::env::current_exe().context("locating larp.exe")?;
+    Ok(mod_dir_from_exe(&exe, name))
+}
+
+/// Starts the optional WorldSmith core from `bin\mods\worldsmith\` beside `larp.exe`.
 #[cfg(windows)]
 pub fn start_worldsmith() -> anyhow::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -22,8 +36,7 @@ pub fn start_worldsmith() -> anyhow::Result<()> {
         GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
 
-    let exe = std::env::current_exe().context("locating larp.exe")?;
-    let data = exe.with_file_name("worldsmith");
+    let data = mod_dir("worldsmith")?;
     let dll = data.join("worldsmith_core.dll");
     if !dll.is_file() {
         bail!("WorldSmith core missing at {}", dll.display());
@@ -59,7 +72,8 @@ pub fn start_worldsmith() -> anyhow::Result<()> {
     anyhow::bail!("WorldSmith requires Windows x64")
 }
 
-/// Starts the Larp build of ViceHook, which loads the Kerosene trainer beside it.
+/// Starts the Larp build of ViceHook from `bin\mods\kerosene\` beside `larp.exe`,
+/// which loads the Kerosene trainer beside it.
 #[cfg(windows)]
 pub fn start_kerosene(image_base: usize) -> anyhow::Result<()> {
     use std::ffi::c_void;
@@ -72,8 +86,7 @@ pub fn start_kerosene(image_base: usize) -> anyhow::Result<()> {
         GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
 
-    let exe = std::env::current_exe().context("locating larp.exe")?;
-    let dir = exe.with_file_name("kerosene");
+    let dir = mod_dir("kerosene")?;
     let hook = dir.join("larp_kerosene_hook.dll");
     let trainer = dir.join("Kerosene.asi");
     for path in [&hook, &trainer] {
@@ -195,7 +208,7 @@ pub fn load_mfg() {
     }
 }
 
-/// Loads `.dll` and `.asi` mods from `<larp-root>\mods`, `<exe-dir>\mods`, and `%LOCALAPPDATA%\larp\mods`.
+/// Loads top-level `.dll` and `.asi` mods from `<larp-root>\mods`, `<exe-dir>\mods`, and `%LOCALAPPDATA%\larp\mods`.
 pub fn load_mods() {
     if larp_core::startup::value("no_mods") == Some("1") {
         return;

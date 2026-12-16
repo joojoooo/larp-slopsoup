@@ -94,12 +94,12 @@ shader set. Run relevant tests and record whether a game run was performed.
 ## Install
 
 With Larp closed, back up files being replaced under `R:\` and install the
-staged files in `<runtime>\bin\kerosene\`. Keep user-created settings,
+staged files in `<runtime>\bin\mods\kerosene\`. Keep user-created settings,
 presets, and outfits under its `Kerosene\` data directory. Replace the ASI
 and its hook DLL as a pair and verify the installed hashes. When the Larp
 binary changes, install it with the matching `shader-replace\` set. Its
 build information and hashes identify the set. The ViceHook startup log,
-if produced, is `bin\kerosene\ViceHook.log`.
+if produced, is `bin\mods\kerosene\ViceHook.log`.
 
 Keep `data\7952987A\saves` and `data\7952987A\storage` together, along with
 the runtime's `settings.ini`. A Kerosene-only update can reuse all existing Larp caches.

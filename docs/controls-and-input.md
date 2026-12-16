@@ -131,6 +131,11 @@ Generic `.dll` and `.asi` mod loading defaults to disabled. To enable it, set
 2. Drop your trainer `.dll` or `.asi` into `Larp\mods\`.
 3. For Z-ROX controller hold, enable **Trainer controller hold** on the same page.
 
+Built-in optional trainers (Kerosene under `bin/mods/kerosene/` and WorldSmith
+under `bin/mods/worldsmith/`) are started by their **F10 → Gameplay** toggles.
+The generic `mods\` loader only scans top-level `.dll` and `.asi` files, so it
+ignores those subdirectories even when enabled.
+
 ### WorldSmith in Larp settings
 
 The optional WorldSmith integration supports the GTA VI Xbox Series 1.0.2.1
@@ -159,9 +164,9 @@ Use the controller to browse and activate menu items. Search text is entered
 with a keyboard. If you opened WorldSmith with **F8**, use **RB + D-pad left**
 to hand menu navigation to the controller.
 
-Larp loads `bin/worldsmith/worldsmith_core.dll` directly. The DLL contains all
+Larp loads `bin/mods/worldsmith/worldsmith_core.dll` directly. The DLL contains all
 11 catalogs, and WorldSmith stores its settings, logs, and other runtime files
-beside the DLL in `bin/worldsmith/`. Larp stores the on/off preference in its
+beside the DLL in `bin/mods/worldsmith/`. Larp stores the on/off preference in its
 own `settings.ini`. The automatic `mods` loader can stay disabled.
 
 To reproduce the core DLL build, initialize the pinned
@@ -178,7 +183,7 @@ variables at `R:\`, then build with the workspace's pinned Windows toolchain.
 rustup run 1.98.1-x86_64-pc-windows-msvc cargo build --release --locked -p worldsmith-core --features embed --target x86_64-pc-windows-msvc
 ```
 
-Copy the resulting `worldsmith_core.dll` into `bin/worldsmith/` next to the
+Copy the resulting `worldsmith_core.dll` into `bin/mods/worldsmith/` next to the
 upstream `NOTICE.md` and `LICENSE`. Keep your WorldSmith settings and other
 runtime files in that folder when updating the DLL. The public source checkout
 excludes the game-derived catalog inputs.
