@@ -10,13 +10,13 @@ and close the trainer. The controller chord for WorldSmith is RB + D-pad left.
 
 Follow the [workspace guide](../AGENTS.md). Use `R:\` for review clones, build
 output and backups. Check Larp's branch, remotes, and worktree before editing.
-The initial source pins are below. Kerosene's commit is also recorded by the
+The current reviewed source pins are below. Kerosene's commit is also recorded by the
 `third-party/kerosene` submodule.
 
 | Source | Commit | Tree |
 |---|---|---|
-| [Kerosene v0.10.2-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.10.2-alpha) | `e324d6c73536e33467cb4dd295b1f5050f859e2c` | `4482502410472b312ce07d62d556dfc506e240a3` |
-| [ViceHook larp-support](https://github.com/ACDevkit/vicehook/tree/larp-support) | `a204bbbc2bf056a11dd3f5813e0d8736288297d9` | `3024602f81e382e4013adbcfb25ebbca22064639` |
+| [Kerosene v0.12.1-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.12.1-alpha) | `ba9169ab45012678344d6495597385c6962bf197` | `568f7310044263ef3306ea2266ac83b9b2f956d9` |
+| [ViceHook v0.3.5 (larp-support)](https://github.com/ACDevkit/vicehook/tree/v0.3.5) | `cf3a3b08790937e9c1ebb50a180121cbe4e4e945` | `afdcae9285c6a21ca39531f9a027f1c91c77b841` |
 | [MinHook v1.3.3](https://github.com/TsudaKageyu/minhook/tree/v1.3.3) | `9fbd087432700d73fc571118d6a9697a36443d88` | `d9f995c2ac605378a3a3e379f8cbb6e4ec7c25af` |
 
 - Fetch the candidate and the previous pin into each review clone. Record
@@ -39,11 +39,13 @@ The initial source pins are below. Kerosene's commit is also recorded by the
   are game-build-specific. Kerosene writes settings and logs alongside its
   shipped data. Generic mod loading defaults to disabled.
 - Keep the standalone XInput proxy, automatic ASI and addon loading, hot
-  reload, ViceHook console, and Kerosene diagnostic command files out of the
-  Larp build. The native build uses Larp's existing controller path via ViceHook
-  and excludes Kerosene's raw HID reader and GameInput import and vtable hooks.
-  Keep the third-party notices, including the Body Shape credit to KLVS and
-  Z-ROX. Treat any update to the scope of native execution as a fresh review.
+  reload, ViceHook console, WinHTTP update checks, Wine registry helpers, and
+  Kerosene diagnostic command files out of the Larp build. The native build uses
+  Larp's existing controller path via ViceHook, excludes Kerosene's raw HID
+  reader and GameInput import and vtable hooks, and keeps `cameraPadKept()`
+  false so Spooner and Freecam follow the game camera cleanly. Keep the
+  third-party notices, including the Body Shape credit to KLVS and Z-ROX. Treat
+  any update to the scope of native execution as a fresh review.
 
 ## Build and verify
 
