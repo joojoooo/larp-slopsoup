@@ -3,7 +3,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::object::{self, E_NOTIMPL, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
@@ -28,8 +28,49 @@ struct Fence {
     /// address.
     value: AtomicU64,
     flags: u32,
-    /// Events to set once the value reaches theirs (handles as integers).
-    waiters: Mutex<Vec<(u64, usize)>>,
+    /// Events and queue waits waiting on this fence.
+    waiters: Mutex<Vec<(u64, Completion)>>,
+}
+
+enum Completion {
+    Event(usize),
+    // Deferred signal batches can rewind a fence value before a waiter checks it;
+    // keep a sticky completion token so an already-reached threshold is preserved.
+    Threshold(Arc<OnceLock<()>>),
+}
+
+/// One pending queue wait, retaining its fence until consumed.
+pub(crate) struct FenceWait {
+    pub(crate) fence: FenceRef,
+    pub(crate) target: u64,
+    reached: Arc<OnceLock<()>>,
+}
+
+impl FenceWait {
+    pub(crate) fn register(this: This, target: u64, behind_work: bool) -> Option<Self> {
+        let fence = fence(this);
+        let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        if !behind_work && fence.value.load(Ordering::Acquire) >= target {
+            return None;
+        }
+        let reached = Arc::new(OnceLock::new());
+        waiters.push((target, Completion::Threshold(Arc::clone(&reached))));
+        Some(Self { fence: FenceRef::retain(this), target, reached })
+    }
+
+    pub(crate) fn met(&self) -> bool {
+        value(self.fence.as_this()) >= self.target || self.reached.get().is_some()
+    }
+}
+
+impl Drop for FenceWait {
+    fn drop(&mut self) {
+        if self.reached.get().is_none() {
+            let fence = fence(self.fence.as_this());
+            let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
+            waiters.retain(|(_, w)| !matches!(w, Completion::Threshold(r) if Arc::ptr_eq(r, &self.reached)));
+        }
+    }
 }
 
 fn fence<'a>(this: This) -> &'a Fence {
@@ -134,7 +175,7 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
         tracing::warn!(value, "fence: a blocking wait (no event) is not implemented; refused");
         return E_NOTIMPL;
     }
-    waiters.push((value, event as usize));
+    waiters.push((value, Completion::Event(event as usize)));
     #[cfg(feature = "diagnostics")]
     crate::copystat::fence_asked(event as usize);
     S_OK
@@ -145,12 +186,19 @@ pub(crate) fn set(this: This, value: u64) {
     let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
     fence.value.store(value, Ordering::Release);
     crate::framewaits::reached(this as usize, value);
-    waiters.retain(|&(wanted, event)| {
-        let reached = wanted <= value;
+    waiters.retain(|(wanted, waiter)| {
+        let reached = *wanted <= value;
         if reached {
-            set_event(event);
-            #[cfg(feature = "diagnostics")]
-            crate::copystat::fence_set(event);
+            match waiter {
+                Completion::Event(event) => {
+                    set_event(*event);
+                    #[cfg(feature = "diagnostics")]
+                    crate::copystat::fence_set(*event);
+                }
+                Completion::Threshold(done) => {
+                    let _ = done.set(());
+                }
+            }
         }
         !reached
     });
@@ -184,3 +232,26 @@ static FUNCTIONS: Table<24> = {
     f[12] = gpu_address as *const (); // 0x60
     Table(f)
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fence_wait_preserves_satisfied_threshold_across_rewind() {
+        let mut raw: This = std::ptr::null();
+        assert_eq!(create(std::ptr::null(), 0, 0, &FENCE_IIDS[0], &mut raw), S_OK);
+        // Immediate reached threshold without queued work returns None.
+        set(raw, 5);
+        assert!(FenceWait::register(raw, 5, false).is_none());
+        // Behind queued work: Wait registers even if already met, stays met if value rewinds.
+        let wait = FenceWait::register(raw, 10, true).expect("registered behind work");
+        assert!(!wait.met());
+        set(raw, 10);
+        set(raw, 3);
+        assert!(wait.met());
+        drop(wait);
+        assert!(fence(raw).waiters.lock().unwrap().is_empty());
+        assert_eq!(release(raw), 0);
+    }
+}

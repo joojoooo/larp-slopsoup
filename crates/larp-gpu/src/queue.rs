@@ -42,8 +42,8 @@ const _: () = assert!(std::mem::offset_of!(Queue, kind) == 0x10);
 
 /// One thing a waiting queue holds back.
 enum Held {
-    /// The queue waits for the fence to reach the value.
-    Wait(crate::fence::FenceRef, u64),
+    /// The queue waits for the fence to reach `target`, registered at wait time.
+    Wait(crate::fence::FenceWait),
     /// A list of the next submission waits for a memory value.
     Value(crate::list::ValueWait),
     /// A submission: the lists' host sides, taken from the title's lists
@@ -339,9 +339,7 @@ fn drain_held(all: bool) {
             loop {
                 let met = match held.first() {
                     None => break,
-                    Some(Held::Wait(fence, value))
-                        if !all && crate::fence::value(fence.as_this()) < *value =>
-                    {
+                    Some(Held::Wait(wait)) if !all && !wait.met() => {
                         break;
                     }
                     Some(Held::Value(wait)) => match value_met(wait) {
@@ -389,8 +387,8 @@ fn drain_held(all: bool) {
                                 extra_after.fill(0);
                                 for (idx, item) in held.iter().enumerate() {
                                     match item {
-                                        Held::Wait(fence, value) => {
-                                            if !all && crate::fence::value(fence.as_this()) < *value {
+                                        Held::Wait(wait) => {
+                                            if !all && !wait.met() {
                                                 break;
                                             }
                                         }
@@ -587,11 +585,12 @@ pub(crate) fn held_report() -> Vec<String> {
         };
         let stands = match held.first() {
             None => "nothing".to_string(),
-            Some(Held::Wait(fence, value)) => {
+            Some(Held::Wait(wait)) => {
                 format!(
-                    "a wait for the fence {:#x} to reach {value} (now {})",
-                    fence.addr(),
-                    crate::fence::value(fence.as_this())
+                    "a wait for the fence {:#x} to reach {} (now {})",
+                    wait.fence.addr(),
+                    wait.target,
+                    crate::fence::value(wait.fence.as_this())
                 )
             }
             Some(Held::Value(wait)) => format!("{wait:?} (in memory now: {:?})", wait.now()),
@@ -853,7 +852,17 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Wait);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Wait);
     if !this.is_null() {
-        let now = crate::fence::value(fence);
+        let (now, behind) = {
+            let mut held = lock(&queue(this).held);
+            let now = crate::fence::value(fence);
+            let behind = !held.is_empty();
+            if (behind || now < value)
+                && let Some(wait) = crate::fence::FenceWait::register(fence, value, behind)
+            {
+                held.push(Held::Wait(wait));
+            }
+            (now, !held.is_empty())
+        };
         // Whether the title uses this at all (the first calls).
         {
             static CALLS: AtomicU64 = AtomicU64::new(0);
@@ -863,14 +872,6 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
         }
         #[cfg(feature = "diagnostics")]
         crate::capture::op(this as usize, || format!("WAIT queue kind {} for fence {fence:?} value {value} (now {now})", queue(this).kind));
-        let behind = {
-            let mut held = lock(&queue(this).held);
-            let behind = !held.is_empty() || now < value;
-            if behind {
-                held.push(Held::Wait(crate::fence::FenceRef::retain(fence), value));
-            }
-            behind
-        };
         if behind {
             static SEEN: AtomicU64 = AtomicU64::new(0);
             if SEEN.fetch_add(1, Ordering::Relaxed) < 8 {

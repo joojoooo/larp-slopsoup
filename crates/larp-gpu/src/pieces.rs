@@ -1158,6 +1158,7 @@ pub(crate) fn readable(at: u64, len: u64, reader: Reader) -> u64 {
 pub(crate) struct PieceRead {
     base: u64,
     id: u64,
+    reader: Reader,
 }
 
 impl PieceRead {
@@ -1171,6 +1172,10 @@ impl PieceRead {
         if p.id != self.id || from.checked_sub(p.system)?.checked_add(len)? > p.used {
             return None;
         }
+        // A shader write declared since lookup makes the card authoritative.
+        if matches!(self.reader, Reader::Constants) && p.written {
+            return None;
+        }
         let result = copy();
         drop(g);
         result
@@ -1178,6 +1183,7 @@ impl PieceRead {
 }
 
 /// Like [`readable`], also recording the piece identity in the same lookup.
+/// Constant views need an unwritten piece covering the entire system read.
 pub(crate) fn readable_piece(at: u64, len: u64, reader: Reader) -> (u64, Option<PieceRead>) {
     if !holds(at, len) {
         return (at, None);
@@ -1187,30 +1193,22 @@ pub(crate) fn readable_piece(at: u64, len: u64, reader: Reader) -> (u64, Option<
         add(READ_NO_PIECE, 1);
         return (at, None);
     };
+    let offset = at - a;
+    if matches!(reader, Reader::Constants) {
+        if p.written {
+            crate::host::CARD_CONSTANTS[10].fetch_add(1, Relaxed);
+            return (at, None);
+        }
+        if offset.checked_add(len).is_none_or(|end| end > p.used as u64) {
+            return (at, None);
+        }
+    }
+    let Some(from) = (p.system as u64).checked_add(offset) else { return (at, None) };
     add(READS + reader as usize, 1);
     if p.written {
         add(READS_WRITTEN + reader as usize, 1);
     }
-    (p.system as u64 + (at - a), Some(PieceRead { base: *a, id: p.id }))
-}
-
-/// [`readable`] for a piece no program was declared to write: None for
-/// the address of one that was (its bytes on the card are not the system
-/// copy's).
-pub(crate) fn readable_unwritten(at: u64, len: u64, reader: Reader) -> Option<u64> {
-    if !holds(at, len) {
-        return Some(at);
-    }
-    let g = state();
-    let Some((a, p)) = g.as_ref().and_then(|s| s.at(at)) else {
-        add(READ_NO_PIECE, 1);
-        return Some(at);
-    };
-    if p.written {
-        return None;
-    }
-    add(READS + reader as usize, 1);
-    Some(p.system as u64 + (at - a))
+    (from, Some(PieceRead { base: *a, id: p.id, reader }))
 }
 
 /// Shaders were declared to write `[address, address + len)`, piece

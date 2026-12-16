@@ -1439,25 +1439,43 @@ fn entries_in(heap: &crate::descriptor::Heap, table: u64) -> u32 {
 /// the list's scratch memory now, and the view reads them there. A piece's
 /// system copy is final while the piece lives (a placed buffer's from its
 /// place to its release; a vertex copy is not filled again after a bind).
-/// None where a program was declared to write it (the card's bytes are not
-/// the system copy's) or with no scratch memory: the copy on the card is
-/// kept.
+/// Keep the copy on the card unless the same unwritten piece supplies
+/// the whole view and the list has scratch memory for it.
 fn piece_constants(list: &HostList, address: u64, size: u32) -> Option<Constants> {
-    let Some(from) = crate::pieces::readable_unwritten(address, u64::from(size), crate::pieces::Reader::Constants) else {
-        crate::host::CARD_CONSTANTS[10].fetch_add(1, Ordering::Relaxed);
-        return None;
-    };
-    let Some((buffer, offset, _, to)) = list.scratch_view(u64::from(size)) else {
+    let (buffer, offset) = copy_piece_constants(address, size, || {
+        let (buffer, offset, _, to) = list.scratch_view(u64::from(size))?;
+        // SAFETY: the list owns these fresh scratch bytes until reset.
+        let into = unsafe { std::slice::from_raw_parts_mut(to, size as usize) };
+        Some(((buffer, offset), into))
+    })?;
+    Some(Constants::At(buffer.to_owned(), offset))
+}
+
+fn copy_piece_constants<'a, T>(
+    address: u64,
+    size: u32,
+    scratch: impl FnOnce() -> Option<(T, &'a mut [u8])>,
+) -> Option<T> {
+    let (from, piece) = crate::pieces::readable_piece(address, u64::from(size), crate::pieces::Reader::Constants);
+    let piece = piece?;
+    // Scratch allocation can call D3D12. Recheck the owner after it returns.
+    let Some((view, into)) = scratch() else {
         crate::host::CARD_CONSTANTS[11].fetch_add(1, Ordering::Relaxed);
         return None;
     };
-    // SAFETY: `size` bytes of the list's scratch memory, which it holds
-    // until its reset.
-    let into = unsafe { std::slice::from_raw_parts_mut(to, size as usize) };
-    if !crate::host::read_title(from as *const u8, into) {
-        return None;
-    }
-    Some(Constants::At(buffer.to_owned(), offset))
+    let from = usize::try_from(from).ok()?;
+    let len = size as usize;
+    let into = into.get_mut(..len)?;
+    // Hold the mapping before STATE, as for rectangle reads. A remap in
+    // progress or a fault leaves the copy to the card.
+    let mapped = crate::watch::title_memory_reading_now(from, len)?;
+    piece.with_source(from, len, || {
+        crate::safecopy::copy_known(from as *const u8, into.as_mut_ptr(), len).then_some(())
+    })?;
+    drop(mapped);
+    #[cfg(feature = "diagnostics")]
+    crate::regions::read_any(from, len);
+    Some(view)
 }
 
 /// Where a draw reads the constants of a table's constant view
@@ -1576,21 +1594,42 @@ fn table_constants(
     {
         return Some(at);
     }
-    if (crate::regions::owned(address as usize, size as usize) || crate::pieces::holds(address, u64::from(size)))
-        && let Some(shadow) = memo.find(address, u64::from(size), Asker::Constants)
+    let len = u64::from(size);
+    let card = if (crate::regions::owned(address as usize, size as usize) || crate::pieces::holds(address, len))
+        && let Some(shadow) = memo.find(address, len, Asker::Constants)
         && shadow.owned()
-        && let Some(at) = on_card(&shadow, 3)
     {
-        return Some(at);
+        on_card(&shadow, 3)
+    } else {
+        None
+    };
+    constants_or_fill(list, address, len, crate::host::StepFrom::FillTable, card, || {
+        if crate::regions::touches_owned(address as usize, size as usize) {
+            crate::regions::refused(crate::regions::Refused::Constants, address as usize, size as usize);
+        }
+        let (buffer, offset, _, to) = list.scratch_view(len)?;
+        #[cfg(feature = "diagnostics")]
+        drawstat::add(drawstat::CONSTANTS_FILLED, 1);
+        Some((Constants::At(buffer.to_owned(), offset), to))
+    })
+}
+
+/// A deferred fill remembers only the system pointer. Never queue one for
+/// a piece, even if the shadow lookup or the copy on the card failed.
+fn constants_or_fill<T>(
+    list: &HostList,
+    address: u64,
+    len: u64,
+    from: crate::host::StepFrom,
+    card: Option<T>,
+    scratch: impl FnOnce() -> Option<(T, *mut u8)>,
+) -> Option<T> {
+    if card.is_some() || crate::pieces::holds(address, len) {
+        return card;
     }
-    if crate::regions::touches_owned(address as usize, size as usize) {
-        crate::regions::refused(crate::regions::Refused::Constants, address as usize, size as usize);
-    }
-    let (buffer, offset, _, to) = list.scratch_view(u64::from(size))?;
-    list.defer_fill(to, address as *const u8, size as usize, crate::host::StepFrom::FillTable);
-    #[cfg(feature = "diagnostics")]
-    drawstat::add(drawstat::CONSTANTS_FILLED, 1);
-    Some(Constants::At(buffer.to_owned(), offset))
+    let (view, to) = scratch()?;
+    list.defer_fill(to, address as *const u8, len as usize, from);
+    Some(view)
 }
 
 /// Diagnostics: the hash of the program of `pipeline` translated as `t`.
@@ -1975,17 +2014,22 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
     }
     // Memory the GPU owns: from its host copy, on the card where the list
     // stands.
-    if shadow.owned() {
+    let card = if shadow.owned() {
         shadow.refresh(list, address, len, ask);
-        if let Some(gpu) = list.card_constants(&shadow, address, len) {
+        let card = list.card_constants(&shadow, address, len);
+        if card.is_some() {
             crate::host::CARD_CONSTANTS[6].fetch_add(1, Ordering::Relaxed);
-            return Some(gpu);
+        } else {
+            crate::regions::refused(crate::regions::Refused::Constants, address as usize, len as usize);
         }
-        crate::regions::refused(crate::regions::Refused::Constants, address as usize, len as usize);
-    }
-    let (gpu, to) = list.scratch(len)?;
-    list.defer_fill(to, address as *const u8, len as usize, crate::host::StepFrom::FillRoot);
-    Some(gpu)
+        card
+    } else {
+        None
+    };
+    constants_or_fill(list, address, len, crate::host::StepFrom::FillRoot, card, || {
+        let (gpu, to) = list.scratch(len)?;
+        Some((gpu, to))
+    })
 }
 
 /// The user-data dword `USER_VIEW_BIAS` of the root view at `slot` of
