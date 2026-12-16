@@ -265,6 +265,20 @@ pub(crate) struct CopyUp {
     pub(crate) len: u64,
 }
 
+impl CopyUp {
+    /// Borrows this copy without cloning its COM resource handles.
+    fn as_ref(&self) -> CopyRef<'_> {
+        CopyRef {
+            class: self.class,
+            to: &self.to,
+            from: &self.from,
+            offset: self.offset,
+            at: self.at,
+            len: self.len,
+        }
+    }
+}
+
 /// Borrowed equivalent of [`CopyUp`] so callers can submit without cloning
 /// `ID3D12Resource` COM pointers per copy.
 pub(crate) struct CopyRef<'a> {
@@ -840,6 +854,8 @@ fn sweep() {
     let finished = finished();
     crate::shadow::trim_uploads(finished, now);
     crate::heapfeed::trim_uploads(finished, now);
+    crate::pieces::trim_uploads(finished, now);
+    crate::texevents::trim_uploads(finished, now);
     reclaim_over_budget(now, false);
 }
 
@@ -7499,7 +7515,7 @@ impl Host {
     /// `copy_send_refs` submission with zero per-copy COM clones and batched retirement.
     fn small_and_heap_send(&self, number: u64) {
         let _zone = larp_tracy::zone!("small_and_heap_send");
-        let pieces = crate::pieces::take();
+        let pieces = crate::pieces::take(number);
         let owned_all = if crate::shadow::owned_sends_waiting() {
             crate::shadow::owned_sends(number)
         } else {
@@ -7521,14 +7537,7 @@ impl Host {
             }
             let mut copies: Vec<CopyRef<'_>> = Vec::with_capacity(total);
             for c in &pieces {
-                copies.push(CopyRef {
-                    class: c.class,
-                    to: &c.to,
-                    from: &c.from,
-                    offset: c.offset,
-                    at: c.at,
-                    len: c.len,
-                });
+                copies.push(c.copy.as_ref());
             }
             for send in &up {
                 copies.push(CopyRef {
@@ -7557,10 +7566,16 @@ impl Host {
             if !pieces.is_empty() {
                 crate::pieces::sent(&pieces);
             }
-            let mut retired_bytes: usize = pieces
-                .iter()
-                .fold(0usize, |acc, c| acc.saturating_add(c.len as usize));
+            let mut retired_bytes: usize = 0;
+            let mut retired_to: Vec<ID3D12Resource> = Vec::with_capacity(pieces.len());
             let mut retired_up: Vec<ID3D12Resource> = Vec::new();
+            for p in pieces {
+                if p.own_upload {
+                    retired_bytes = retired_bytes.saturating_add(p.copy.len as usize);
+                    retired_up.push(p.copy.from);
+                }
+                retired_to.push(p.copy.to);
+            }
             let mut retired_shadows: Vec<std::sync::Arc<crate::shadow::Shadow>> =
                 Vec::with_capacity(up.len());
             for send in up {
@@ -7578,8 +7593,8 @@ impl Host {
                     }
                 }
             }
-            if !pieces.is_empty() || !retired_up.is_empty() || !retired_shadows.is_empty() {
-                retire_release(retired_bytes, (pieces, retired_up, retired_shadows));
+            if !retired_to.is_empty() || !retired_up.is_empty() || !retired_shadows.is_empty() {
+                retire_release(retired_bytes, (retired_to, retired_up, retired_shadows));
             }
         }
         if owned.is_empty() {
@@ -7952,24 +7967,36 @@ impl Host {
     /// queue goes behind them ([`Host::copies_behind_tiles`]).
     fn pieces_send(&self, number: u64) {
         let _zone = larp_tracy::zone!("pieces_send");
-        let copies = crate::pieces::take();
+        let copies = crate::pieces::take(number);
         if copies.is_empty() {
             return;
         }
         crate::sparse::send(self);
         self.copies_behind_tiles();
-        self.copy_send(number, &copies);
+        let refs: Vec<CopyRef<'_>> = copies.iter().map(|c| c.copy.as_ref()).collect();
+        self.copy_send_refs(number, &refs);
+        drop(refs);
         crate::pieces::sent(&copies);
         // Until this submission has finished (it is counted started), whose
-        // queue runs behind the copies: the upload memory, and the buffer
-        // written (a piece's own buffer is let go when its piece's release
-        // has settled, which can be before the copy has run).
+        // queue runs behind the copies: dedicated upload buffers and the
+        // buffer written (an arena cut is kept by its arena until then, and
+        // a piece's own buffer is let go when its release has settled).
         if crate::perf_flags::opt_copy_batch() {
-            retire(copies);
+            let mut retired_to = Vec::with_capacity(copies.len());
+            let mut retired_up = Vec::new();
+            for c in copies {
+                if c.own_upload {
+                    retired_up.push(c.copy.from);
+                }
+                retired_to.push(c.copy.to);
+            }
+            retire((retired_to, retired_up));
         } else {
             for c in copies {
-                retire(c.from);
-                retire(c.to);
+                if c.own_upload {
+                    retire(c.copy.from);
+                }
+                retire(c.copy.to);
             }
         }
     }
@@ -7990,7 +8017,7 @@ impl Host {
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
         self.mips_send(number);
-        if let Some(drained) = crate::texevents::take() {
+        if let Some(drained) = crate::texevents::take(number) {
             self.texture_drain(number, drained);
         }
         let due = crate::texevents::due();
@@ -8102,9 +8129,8 @@ impl Host {
             keep_small(number, (lease, list), Vec::new());
             self.card_sent(crate::queues::GRAPHICS);
         }
-        // Until this submission has finished (it is counted started). Many
-        // uploads share one arena buffer: each buffer is retired once.
-        retire_uploads(drained.uploads.into_iter().filter_map(|upload| upload.buffer()));
+        // Until this submission has finished (it is counted started).
+        retire_uploads(drained.uploads.into_iter().filter_map(|upload| upload.own_buffer()));
         for handle in drained.mirrors {
             crate::descriptor::mirror_now(handle);
         }
@@ -8171,8 +8197,10 @@ impl Host {
         let mut steps: Vec<(MipsStep, usize)> = Vec::new();
         for (n, op) in ops.iter().enumerate() {
             match op {
-                Op::Upload { into, buffer, .. } => {
-                    buffers.push(buffer.clone());
+                Op::Upload { into, buffer, arena, .. } => {
+                    if arena.is_none() {
+                        buffers.push(buffer.clone());
+                    }
                     let Some(i) = find(&mut seen, &mut at, into) else { continue };
                     steps.push((MipsStep::Upload(i), n));
                 }
@@ -8293,6 +8321,13 @@ impl Host {
         self.card_sent(crate::queues::GRAPHICS);
         // Until this submission has finished (it is counted started).
         retire_uploads(buffers);
+        crate::texevents::mark_uploads_submitted(
+            ops.iter().filter_map(|op| match op {
+                Op::Upload { arena: Some(i), .. } => Some(*i),
+                _ => None,
+            }),
+            number,
+        );
         drop(seen);
         drop(ops);
         // The slots of every handle shown, gathered under one hold of the
@@ -8313,7 +8348,7 @@ impl Host {
     /// copies every upload in event order, and takes it back.
     fn object_send(&self, number: u64) {
         let _zone = larp_tracy::zone!("object_send");
-        let uploads = crate::texevents::take_objects();
+        let uploads = crate::texevents::take_objects(number);
         if uploads.is_empty() {
             return;
         }
@@ -8372,7 +8407,9 @@ impl Host {
         self.card_sent(crate::queues::GRAPHICS);
         // Until this submission has finished (it is counted started).
         for u in uploads {
-            retire(u.buffer);
+            if u.own_buffer {
+                retire(u.buffer);
+            }
             retire(u.host);
         }
     }
@@ -14645,6 +14682,8 @@ impl Meter {
             self.logged = std::time::Instant::now();
             self.intervals_line();
             crate::reflex::line();
+            crate::pieces::line();
+            crate::texevents::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
