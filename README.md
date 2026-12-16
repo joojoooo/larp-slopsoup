@@ -21,10 +21,10 @@ the original change and check whether an equivalent fix is already here.
 
 | Project | What to check |
 |---|---|
-| [CNF / LarpCity](https://github.com/larpcity/larp) | Upstream runtime and AMD release fixes, including GPU synchronization, game progression, and save recovery. |
+| [CNF / LarpCity](https://git.larpcity.xyz/larpcity/larp) | Upstream runtime and AMD release fixes, including GPU synchronization, game progression, and save recovery ([GitHub mirror](https://github.com/larpcity/larp)). |
 | [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | Radeon driver workarounds, FSR pacing, and VRAM allocation. Check `main` and inspect `strides-keep` when it carries additional shared fixes. |
-| [Sousa / larp](https://git.gtahub.st/sousanamain/larp) | AMD releases and the `dev` branch for shader, pipeline, and GPU recording fixes, plus shared frame generation and presentation changes. |
-| [extraSousacy / Sousa Tuned](https://git.gtahub.st/extraSousacy/extraSousacy) | RX 7800 XT-focused Sousa fork. Check shader and streaming fixes, frame pacing, and the original source of each port. |
+| [Sousa / larp](https://git.gtahub.st/sousanamain/larp) | AMD releases (`larp-reborn-v2.0`) and the `dev` branch for shader, pipeline, and GPU recording fixes, plus shared frame generation and presentation changes. |
+| [extraSousacy / Sousa Tuned](https://git.gtahub.st/extraSousacy/larp) | RX 7800 XT-focused Sousa fork ([releases](https://git.gtahub.st/extraSousacy/extraSousacy)). Check shader and streaming fixes, frame pacing, and the original source of each port. |
 | [Darner](https://git.gtahub.st/trustno1/Darner) | Direct mouse aiming and controller support, plus AMD GPU fixes and experiments around ReBAR, memory pressure, and ray-traced shadows. |
 | [Jaxe](https://git.gtahub.st/MrEikka/jaxe) | AMD frame pacing, command recording and submission, and CPU/GPU timing diagnostics. Compare individual source changes across release snapshots. |
 | [Darp](https://git.gtahub.st/Dankster/Darp) | FSR frame-generation pacing on dedicated present and compute queues, starting with [`6bf34ec`](https://git.gtahub.st/Dankster/Darp/commit/6bf34ec075615cad7df108437698376e808aba33) and [`eff9a83`](https://git.gtahub.st/Dankster/Darp/commit/eff9a8322fc17922164848eb58d970620886e968). Darp's pacing measurements use an RX 9070 XT. |
@@ -32,6 +32,7 @@ the original change and check whether an equivalent fix is already here.
 | [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) | VODKA's Radeon fork. Check vehicle glass, ray tracing, texture streaming, and FSR frame pacing fixes. |
 | [CNF-KittyGasm](https://github.com/hawttawtyprincess/CNF-KittyGasm) | Shader worklist bounds, ray-query consolidations, and RDNA stability fixes. |
 | [clancy-larp](https://github.com/ka1qux/clancy-larp) | RX 7800 XT frame-pacing and mapped heap experiments. |
+| [ByBogdy / victory-bogdy](https://git.victorybogdy.com/victory-bogdy/victory-bogdy) | AMD shader, sampler, depth-bias, and CBV sentinel fixes (`cmp_sampler_fix`, `d16_bias`, `amd_cbv_sentinel`). |
 
 See the [changelog](CHANGELOG.md) for change history and update notes. The
 [December 8 review record](https://github.com/joojoooo/larp-slopsoup/blob/acaf15113e1b889132bdb858dec4cd534492fd8c/README.md#source-review-checkpoints)

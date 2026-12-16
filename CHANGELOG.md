@@ -2,6 +2,81 @@
 
 ## [Unreleased]
 
+- **Weapon-draw stutter fix (`heappass`)**: premake descriptor views in parallel
+  across `(cpus / 2).clamp(2, 6)` helper threads (`[startup] heap_pass_helpers` /
+  `LARP_HEAP_PASS_HELPERS`) when drawing 64 or more heap buffer slots, opting
+  helper threads out of Windows EcoQoS throttling (`disable_thread_power_throttling`).
+  (Vodka `c5764df`, commit `79cfd0f5`)
+- **RDNA 3 shader & translator fixes**:
+  - Port `cmp_sampler_fix` (`LARP_CMP_SAMPLER_FIX`, default on AMD), `d16_bias`
+    (`LARP_D16_BIAS`, default on), `amd_cbv_sentinel` (`LARP_AMD_CBV_SENTINEL`,
+    default on AMD), and `LARP_DXIL` fallback in `Validator::default_path()`.
+    (Sousa `d5f45318`, commit `a99d7736`)
+  - Fold repeated `count == 0` skinning checks on AMD for `dd24ff46af3ae6ee`
+    to prevent RDNA 3 wave hangs, and mask wave32 `v_mbcnt` lane indices by 31.
+    (Clancy `f4924037`, Vodka `c5b65d78` / LarpCity `#2257`, commit `8f75012d`)
+  - Decode 4/8/12-byte heap-word placement (`BYTES_PLACE`) in shader lowering and
+    reuse placed heap SRV views via `HostHeap::heap_bytes` and `placed_units`.
+    (CNF `0e1f8649` `#6846`, `06d3fbab` `#6847`, commit `deda6335`)
+  - Batch failing data phis per shader lowering retry.
+    (CNF `61331723` `#3426`, commit `d40cd27d`)
+- **GPU staging, paging, memory, and synchronization performance**:
+  - Enable budget-gated 32 MiB `GPU_UPLOAD` (ReBAR) staging arenas (16 MiB own
+    threshold, look-generation `PlaceReservation`) and unify `RingCore<B>` + RAII
+    `Pin`-tracked `PinnedStaging` upload arena recycling across `pieces`,
+    `texevents`, and `mips`, with padded last-row detile upload sizing.
+    (CNF `940144f3` `#6738`, `a6e488ff` `#6796`, commit `3ff02215`)
+  - Add lock-free `ShownCache` seqlock + coalesced `SectionIndex` lookup in
+    `titleviews` and a bounded O(1) LIFO `WarmPool` committed block cache in
+    `pager` scaled by commit headroom with out-of-lock `VirtualFree` decommits.
+    (CNF `d1393cc2` `#1260`, `a6030fe3` `#6758`, commit `28fc6d61`)
+  - Release empty placed-buffer heaps on a bounded background thread
+    (`heap_release_thread`), rotate re-requested kept mips (`mip_keep_returns`),
+    pool 1 MiB `HostList` card constant buffers (`card_const_pool`), yield past
+    16 consecutive streamer pool refusals (`refusal_yield`), pack alias pool heaps
+    with multi-strategy left-edge sweeps + shaker compaction, and default gameplay
+    process priority to `AboveNormal` (`process_priority`).
+    (Sousa `936a553`, `4e0314a`, `30a52a4`, `bebc1f6`, `ed790db`, `b57d945`, commit `c13fb192`)
+  - Parallelize `larp-textures` detiling across up to 3 `WorkQueue` workers,
+    elide release-build `safecopy::Step` TLS writes, and aggregate per-`HostList`
+    draw, dispatch, and drop counters.
+    (CNF `58f4edc2` `#6797`, `d1393cc2` `#1260`, `0761c8d9` `#6453`, commit `d40cd27d`)
+- **GPU stability, commit-limit resilience, and synchronization fixes**:
+  - Track and recover from Windows commit-limit exhaustion (`os error 1455`)
+    across `larp_core::commit`, `tls::near_block`, `wcdemand`, `pager`
+    (`Refusal::CommitLimit`), `xmem`, and crash reports, and trim kept-mip
+    cache ceilings under `Tight` (<3 GiB) and `Critical` (<1.5 GiB) commit headroom.
+    (CNF `9704be8d` `#6784`, `fe2c716a` `#123`, commit `39b6daac`)
+  - Cap unasked warmup pipeline retention at 60% of card VRAM budget, poll
+    `wait_card` in 1s slices for device removal in release builds, and feed the
+    title watchdog up to 60s during busy GPU waits.
+    (Vodka `f48ed06`, Clancy `a317932` & `52d92aa`, commit `ec8eef93`)
+  - Port enhanced card-copy sync barriers (`card_copy_sync` / `LARP_CARD_COPY_SYNC`),
+    Darp `STAB-005` RT-2/RT-4 barriers, D-8 mesh overflow guard, D-1 65,535
+    dispatch clamp, and H-6 `wait_ran` watchdog handling, plus absent-BVH index guards.
+    (Sousa `70381ad`, Darp `bee45bb`/`03b1f89`/`478a639`/`27fabaa`/`dfc4579`, CNF `2fb9b927` `#6856`, commit `53caaf33`)
+  - Guard store-capable indirect draws under `pipeline_wait_ms` (`indirect_wait` /
+    `LARP_INDIRECT_WAIT`), validate and clip MSAA `ResolveSubresourceRegion` calls,
+    and check D3D12 binding tier and view-heap capacity before probing `UNCAPPED_VIEWS`.
+    (Sousa `bb77c43`, CNF `cbd731a5` `#6862`, `992fdabc` `#133`, commit `bf5bc258`)
+  - Retain copyback sources until submission completion (`82638cdb` `#6889`),
+    preserve piece upload reservations and wake `DRAINED` waiters (`78bfffd1` `#6855`),
+    retry failed D3D12MA allocator creation with backoff and retry unsettled hosted
+    textures (`47207067` `#4950`), tie piece constant reads to owner bounds
+    (`641c812c` `#101`), and preserve sticky `FenceWait` tokens across deferred batches
+    (`8644240d` `#6859`). (Commits `0852ff40`, `cd209259`, `f22a156c`)
+- **Formats, DirectStorage, and HLE fixes**:
+  - Replace the in-tree BCPack decoder with pinned `fast-bcpack` `0.2.0` (`3784`)
+    and reuse bounded 4 MiB thread-local scratch buffers for DirectStorage reads
+    and zlib unpack (`6756`). (CNF `9791c96c`, `b4ad92cc`, commit `d40cd27d`)
+  - Enforce D3D12 1D/2D/array/3D texture dimension and mip-chain bounds (`97935c84`)
+    and fix XMA 5-bit quantisation step boundary, premature-EOF termination, and
+    checked exponent math (`d48a918f` `#6906`). (Commit `df0954ac`)
+  - Retain bounded mono/stereo inactive APU stream buckets, preallocate PCM/result
+    scratch storage, reuse XMA `VoiceBuffers` via `BufferPool` (CNF `0eae07b8` `#1955`),
+    and prime the first frame of skipped Bink movies before marking them done
+    (Vodka `62b88d0`). (Commit `e27dcf59`)
+
 - Add **kills_go_on** (`[startup] kills_go_on`, default on on Windows AMD except
   five known hang-prone pixel shaders) so alpha-tested foliage keeps killed
   quad lanes through export instead of dropping helper derivatives.
