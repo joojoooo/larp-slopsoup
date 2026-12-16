@@ -91,6 +91,7 @@ Performance|root_constants_first|switch|AMD root constants first|Places per-stag
 Performance|root_deny_unused|switch|AMD unused root stages|Denies graphics root signature access to inactive shader stages.
 Performance|alias_share|switch|Share alias pool pages|Controls sharing GPU-backed pages across pools used for aliased title memory.
 Performance|descriptor_stripes|choice,0,1,2|Descriptor locking mode|Chooses 64 low-bit locks, up to 1024 hashed locks, or up to 16384 hashed locks.
+Performance|heap_pass_helpers|int,0,16|Heap pass helper threads|Worker threads that prebuild burst heap buffer views (64+ slots); 0 disables.
 Performance|cores|choice,fast,ccd,title,free|CPU placement|Controls which Windows logical processors the console and worker threads use.
 Performance|record_priority|switch|Recording thread priority|Raises the priority of title GPU-recording threads and layer frame threads.
 Performance|title_memory|choice,process,title|Reported memory usage|Reports total process memory or just tracked title allocations to the game.
