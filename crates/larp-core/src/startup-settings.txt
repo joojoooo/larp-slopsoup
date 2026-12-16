@@ -80,6 +80,7 @@ Performance|async_compute|switch,on|Experimental D3D12 async compute|Uses a dedi
 Performance|opt_copy_batch|switch|Batch GPU uploads|Combines and batches uploads where ordering allows it.
 Performance|copy_enhanced_barrier|switch|Copy queue enhanced barriers|Controls enhanced global barriers on the copy queue. Default disables these barriers on AMD.
 Performance|scoped_copy_barrier|switch|Scoped copy barriers|Narrows buffer-only copy synchronization to the relevant stages.
+Performance|card_copy_sync|switch,on|Enhanced card-copy sync|Uses enhanced barriers around card_constants_at buffer copies so shader writes are visible before copy.
 Performance|opt_release_held|switch|Nonblocking queue release|Releases ready queue work in batches and defers upload and shadow cleanup to a worker.
 Performance|skip_empty_lists|switch|Skip empty command lists|Avoids submitting empty GPU command lists with no barriers or query work.
 Performance|detile_defer|switch|Defer texture detiling|Moves texture detiling to a worker when its snapshot fits the detiling budget.

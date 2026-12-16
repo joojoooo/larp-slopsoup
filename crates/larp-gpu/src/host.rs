@@ -10158,8 +10158,8 @@ impl Host {
         Ok(())
     }
 
-    /// Waits until everything sent to the present queue has run (bounded: a
-    /// removed device never signals).
+    /// Waits until everything sent to the present queue has run
+    /// ([`Host::wait_ran`]: until it has run, or the device is removed).
     fn present_idle(&self) -> bool {
         if !self.present_own {
             return true;
@@ -10170,16 +10170,30 @@ impl Host {
             tracing::warn!(%error, "swap chain: could not signal the present fence");
             return false;
         }
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
         // SAFETY: a plain query.
-        while unsafe { self.present_fence.GetCompletedValue() } < value {
-            if std::time::Instant::now() >= until {
-                tracing::warn!("swap chain: the present queue did not become idle");
-                return false;
-            }
-            std::thread::sleep(std::time::Duration::from_micros(200));
-        }
-        true
+        self.wait_ran("the present queue's work", || unsafe { self.present_fence.GetCompletedValue() } >= value)
+    }
+
+    /// Waits until `ran` (the card has run `what`, read from a fence): true;
+    /// false if the device is removed first. Past [`LONG_WAIT`] the wait is
+    /// said once and goes on with device removal checked each poll (STAB-005 H-6).
+    pub(crate) fn wait_ran(&self, what: &'static str, ran: impl Fn() -> bool) -> bool {
+        poll_until(
+            ran,
+            // SAFETY: a plain query.
+            || unsafe { self.device.GetDeviceRemovedReason() }.is_err(),
+            LONG_WAIT,
+            || {
+                static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !SAID.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(
+                        "host GPU: {what} has not finished after {} s; still waiting, until it has or the device \
+                         is removed (said once)",
+                        LONG_WAIT.as_secs()
+                    );
+                }
+            },
+        )
     }
 
     /// Runs `list`, a closed list of frame generation's
@@ -12093,13 +12107,21 @@ impl HostList {
             if *readable {
                 self.list.ResourceBarrier(&[transition(buffer, constants, D3D12_RESOURCE_STATE_COPY_DEST)]);
             }
-            // What shaders of this list wrote to the copy before, first.
-            self.list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
-                Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-                ..Default::default()
-            }]);
+            // What this list's GPU work wrote to the copy before, first.
+            let sync = crate::barriers::card_copy_sync();
+            if sync {
+                crate::barriers::global(self, crate::barriers::CARD_COPY_SOURCE);
+            } else {
+                self.list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+                    Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                    ..Default::default()
+                }]);
+            }
             self.list.CopyBufferRegion(buffer, at, &shadow.buffer, offset, len);
             self.list.ResourceBarrier(&[transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, constants)]);
+            if sync {
+                crate::barriers::global(self, crate::barriers::CARD_COPY_SOURCE_DONE);
+            }
             *readable = true;
             self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).push((
                 std::ptr::from_ref(shadow) as usize,
@@ -13908,6 +13930,82 @@ impl Host {
                 None
             }
         }
+    }
+}
+
+/// How long [`Host::wait_ran`] waits before it says the card is slow.
+const LONG_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Polls `ran` every 200 us until it holds: true. From `say_after` on,
+/// `long` is called once and `removed` asked at each poll: false if removed.
+fn poll_until(
+    ran: impl Fn() -> bool,
+    removed: impl Fn() -> bool,
+    say_after: std::time::Duration,
+    long: impl FnOnce(),
+) -> bool {
+    let start = std::time::Instant::now();
+    let mut long = Some(long);
+    while !ran() {
+        if start.elapsed() >= say_after {
+            if let Some(say) = long.take() {
+                say();
+            }
+            if removed() {
+                return false;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    true
+}
+
+#[cfg(test)]
+mod poll_until_tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    use super::poll_until;
+
+    #[test]
+    fn returns_once_the_work_has_run_without_saying_so() {
+        let polls = Cell::new(0);
+        let said = Cell::new(false);
+        let ran = poll_until(
+            || {
+                polls.set(polls.get() + 1);
+                polls.get() > 3
+            },
+            || panic!("the device is asked about only after the long wait"),
+            Duration::from_secs(60),
+            || said.set(true),
+        );
+        assert!(ran);
+        assert!(!said.get());
+    }
+
+    #[test]
+    fn a_long_wait_is_said_once_and_goes_on_until_the_work_has_run() {
+        let polls = Cell::new(0);
+        let said = Cell::new(0);
+        let ran = poll_until(
+            || {
+                polls.set(polls.get() + 1);
+                polls.get() > 5
+            },
+            || false,
+            Duration::ZERO,
+            || said.set(said.get() + 1),
+        );
+        assert!(ran, "a slow card is waited for, not given up on");
+        assert_eq!(said.get(), 1);
+        assert_eq!(polls.get(), 6);
+    }
+
+    #[test]
+    fn a_removed_device_ends_the_wait() {
+        let ran = poll_until(|| false, || true, Duration::ZERO, || {});
+        assert!(!ran);
     }
 }
 

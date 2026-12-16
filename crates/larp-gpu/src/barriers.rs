@@ -1246,6 +1246,48 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     record(&list.list7, &[wait.global()], &[]);
 }
 
+/// GPU work that writes a buffer: shaders (unordered access), unordered-access
+/// clears and copies.
+const BUFFER_WRITERS: (u32, u32) = (
+    SYNC_ALL_SHADING | SYNC_CLEAR_UAV | SYNC_COPY,
+    ACCESS_UNORDERED_ACCESS | ACCESS_COPY_DEST,
+);
+
+/// Before a copy on the card reads a buffer the list's GPU work may just have
+/// written ([`HostList::card_constants_at`]): those writes made visible to the
+/// copy. A legacy unordered-access barrier only orders unordered access
+/// against unordered access, so the copy could read values still in the
+/// writers' caches (`VODKA 0.7.4` saw `CS_UpdateDecals` rain counters read as 0).
+pub(crate) const CARD_COPY_SOURCE: Global = Global {
+    sync: [BUFFER_WRITERS.0, SYNC_COPY],
+    access: [BUFFER_WRITERS.1, ACCESS_COPY_SOURCE],
+};
+
+/// After that copy: later writes to the source wait for the copy's reads.
+pub(crate) const CARD_COPY_SOURCE_DONE: Global = Global {
+    sync: [SYNC_COPY, BUFFER_WRITERS.0],
+    access: [ACCESS_COPY_SOURCE, BUFFER_WRITERS.1],
+};
+
+/// `card_copy_sync` / `LARP_CARD_COPY_SYNC` (default on; `0`/`off` = legacy
+/// UAV barrier): [`CARD_COPY_SOURCE`] and [`CARD_COPY_SOURCE_DONE`] around
+/// copies on the card (`sousa 70381ad` / `VODKA 0.7.4`).
+pub(crate) fn card_copy_sync() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let startup = larp_core::startup::read("card_copy_sync").ok();
+        let env = std::env::var("LARP_CARD_COPY_SYNC").ok();
+        let on = parse_scoped_copy_barriers(startup.as_deref().or(env.as_deref()));
+        tracing::info!(on, "card copies: sources synchronized with enhanced barriers (card_copy_sync)");
+        on
+    })
+}
+
+/// Records `global` alone on `list` (made legal for a compute list).
+pub(crate) fn global(list: &HostList, global: Global) {
+    record(&list.list7, &[global], &[]);
+}
+
 /// Sanitizes an enhanced-barrier `D3D12_BARRIER_SYNC` mask for a
 /// `D3D12_COMMAND_LIST_TYPE_COMPUTE` command list (`LARP_ASYNC_COMPUTE`).
 fn compute_sync(sync: u32) -> u32 {
@@ -2088,6 +2130,25 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod scoped_copy_barrier_tests {
     use super::*;
+
+    #[test]
+    fn card_copy_sources_wait_for_buffer_writers_and_never_drain_everything() {
+        for g in [CARD_COPY_SOURCE, CARD_COPY_SOURCE_DONE] {
+            assert_eq!(g.sync[0] & SYNC_ALL, 0);
+            assert_eq!(g.sync[1] & SYNC_ALL, 0);
+            assert!(g.access[0] != ACCESS_COMMON && g.access[1] != ACCESS_COMMON);
+        }
+        assert_eq!(CARD_COPY_SOURCE.sync[1], SYNC_COPY);
+        assert_eq!(CARD_COPY_SOURCE.access[1], ACCESS_COPY_SOURCE);
+        assert_ne!(CARD_COPY_SOURCE.access[0] & ACCESS_UNORDERED_ACCESS, 0);
+        assert_ne!(CARD_COPY_SOURCE.sync[0] & SYNC_CLEAR_UAV, 0);
+        assert_eq!(CARD_COPY_SOURCE_DONE.sync, [CARD_COPY_SOURCE.sync[1], CARD_COPY_SOURCE.sync[0]]);
+        assert_eq!(CARD_COPY_SOURCE_DONE.access, [CARD_COPY_SOURCE.access[1], CARD_COPY_SOURCE.access[0]]);
+        // On a compute list the shading bit becomes compute shading, the rest kept.
+        let c = sanitize_compute_global(&CARD_COPY_SOURCE).expect("compute barrier");
+        assert_ne!(c.sync[0] & SYNC_COMPUTE_SHADING, 0);
+        assert_eq!(c.access, CARD_COPY_SOURCE.access);
+    }
 
     #[test]
     fn scoped_copy_barriers_env_defaults_on_and_honors_disable_values() {

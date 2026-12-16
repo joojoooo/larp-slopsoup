@@ -3515,17 +3515,22 @@ fn ranges_overlap((a0, a1): (u64, u64), (b0, b1): (u64, u64)) -> bool {
 fn batch_needs_barrier(
     active_scratch: &mut Vec<(u64, u64)>,
     active_dest: &mut Vec<(u64, u64)>,
+    levels: &mut [bool; 2],
     scratch: (u64, u64),
     dest: (u64, u64),
+    top: bool,
 ) -> bool {
-    let overlaps = active_scratch.iter().any(|&r| ranges_overlap(scratch, r))
+    let overlaps = levels[usize::from(!top)]
+        || active_scratch.iter().any(|&r| ranges_overlap(scratch, r))
         || active_dest.iter().any(|&r| ranges_overlap(dest, r));
     if overlaps {
         active_scratch.clear();
         active_dest.clear();
+        *levels = [false; 2];
     }
     active_scratch.push(scratch);
     active_dest.push(dest);
+    levels[usize::from(top)] = true;
     overlaps
 }
 
@@ -4114,6 +4119,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         // goes between them so they do not race on that memory. Disjoint builds add none.
         let mut active_scratch: Vec<(u64, u64)> = Vec::new();
         let mut active_dest: Vec<(u64, u64)> = Vec::new();
+        let mut levels = [false; 2];
         for ((desc, _, slot), &(at, need, dest_size)) in descs.iter_mut().zip(&scratch_at) {
             let s_addr = match at {
                 Ok(title) => title,
@@ -4122,7 +4128,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             let d_addr = desc.DestAccelerationStructureData;
             let s_range = (s_addr, s_addr.saturating_add(need));
             let d_range = (d_addr, d_addr.saturating_add(dest_size));
-            if batch_needs_barrier(&mut active_scratch, &mut active_dest, s_range, d_range) {
+            let top = desc.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+            if batch_needs_barrier(&mut active_scratch, &mut active_dest, &mut levels, s_range, d_range, top) {
                 l4.ResourceBarrier(&[uav_barrier()]);
             }
             desc.ScratchAccelerationStructureData = s_addr;
@@ -4383,7 +4390,14 @@ fn write_copies(copies: &Copies, l: &HostList, jobs: &[Job], writes: &[(usize, A
     crate::cardzones::own(l, "layer: position copies for the builds");
     copies.triangles.bind(l);
     let align = |a: u64| (a & !15, (a & 15) as u32);
+    // The ranges written since the last barrier: a structure built twice in the call has the
+    // same range twice, and its second copy waits for the first (the last build's wins).
+    let mut written: Vec<u64> = Vec::new();
     for (k, range) in writes {
+        if written_again(&mut written, range.at) {
+            // SAFETY: an open list; the pool lives as long as the process.
+            unsafe { l.list.ResourceBarrier(&[uav_barrier_for(&copies._pool)]) };
+        }
         let job = &jobs[*k];
         let geometries = job.geometries.len() as u32;
         let mut first = 0u32;
@@ -4437,6 +4451,19 @@ fn write_copies(copies: &Copies, l: &HostList, jobs: &[Job], writes: &[(usize, A
         POS[X_WRITTEN].fetch_add(1, Ordering::Relaxed);
         POS[X_TRIANGLES].fetch_add(u64::from(first), Ordering::Relaxed);
     }
+}
+
+/// Whether the pool range at `at` was written since the last barrier (`written`, the ranges
+/// written since): then the caller puts a barrier on the pool before writing it again, and
+/// `written` starts again from it. The pool's ranges are disjoint, so a range is known by its
+/// offset.
+fn written_again(written: &mut Vec<u64>, at: u64) -> bool {
+    let again = written.contains(&at);
+    if again {
+        written.clear();
+    }
+    written.push(at);
+    again
 }
 
 /// Counts (diagnostics) the instances of a top-level build (`described`, as the call read them)
@@ -6075,25 +6102,53 @@ mod tests {
 
         let mut scratch = Vec::new();
         let mut dest = Vec::new();
+        let mut levels = [false; 2];
 
         // Disjoint scratch and destination ranges emit zero barriers.
-        assert!(!batch_needs_barrier(&mut scratch, &mut dest, (0x1000, 0x2000), (0x10000, 0x11000)));
-        assert!(!batch_needs_barrier(&mut scratch, &mut dest, (0x2000, 0x3000), (0x11000, 0x12000)));
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x1000, 0x2000), (0x10000, 0x11000), false));
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x2000, 0x3000), (0x11000, 0x12000), false));
         assert_eq!(scratch.len(), 2);
         assert_eq!(dest.len(), 2);
 
         // Overlapping title-supplied scratch range triggers a barrier and resets active sets.
-        assert!(batch_needs_barrier(&mut scratch, &mut dest, (0x1800, 0x2800), (0x12000, 0x13000)));
+        assert!(batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x1800, 0x2800), (0x12000, 0x13000), false));
         assert_eq!(scratch, vec![(0x1800, 0x2800)]);
         assert_eq!(dest, vec![(0x12000, 0x13000)]);
 
         // Previous ranges before the barrier no longer collide.
-        assert!(!batch_needs_barrier(&mut scratch, &mut dest, (0x1000, 0x1800), (0x10000, 0x11000)));
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x1000, 0x1800), (0x10000, 0x11000), false));
 
         // Overlapping destination range (e.g. build + update on same AS) triggers a barrier.
-        assert!(batch_needs_barrier(&mut scratch, &mut dest, (0x4000, 0x5000), (0x12800, 0x13800)));
+        assert!(batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x4000, 0x5000), (0x12800, 0x13800), false));
         assert_eq!(scratch, vec![(0x4000, 0x5000)]);
         assert_eq!(dest, vec![(0x12800, 0x13800)]);
+    }
+
+    #[test]
+    fn batch_needs_barrier_between_levels() {
+        use super::batch_needs_barrier;
+
+        let (mut scratch, mut dest, mut levels) = (Vec::new(), Vec::new(), [false; 2]);
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x0, 0x100), (0x10000, 0x11000), false));
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x100, 0x200), (0x11000, 0x12000), false));
+        assert!(batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x200, 0x300), (0x20000, 0x21000), true));
+        assert_eq!(levels, [false, true]);
+        assert_eq!(dest, vec![(0x20000, 0x21000)]);
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x300, 0x400), (0x21000, 0x22000), true));
+        assert!(batch_needs_barrier(&mut scratch, &mut dest, &mut levels, (0x400, 0x500), (0x12000, 0x13000), false));
+        assert_eq!(levels, [true, false]);
+    }
+
+    #[test]
+    fn written_again_only_for_a_range_written_since_the_last_barrier() {
+        use super::written_again;
+
+        let mut written = Vec::new();
+        assert!(!written_again(&mut written, 0x100));
+        assert!(!written_again(&mut written, 0x200));
+        assert!(written_again(&mut written, 0x100));
+        assert_eq!(written, vec![0x100]);
+        assert!(!written_again(&mut written, 0x200));
     }
 
     /// Upstream #6364: kept indices serve an update only with the same decodes.

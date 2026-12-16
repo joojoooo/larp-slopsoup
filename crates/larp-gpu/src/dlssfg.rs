@@ -1236,21 +1236,16 @@ impl Presenting {
         }
     }
 
-    /// Waits until every list of ours has run on both queues (bounded: a
-    /// removed device never signals).
+    /// Waits until every list of ours has run on both queues, or the device
+    /// is removed (`Host::wait_ran`; STAB-005 H-6).
     fn wait(&self) -> bool {
-        let until = Instant::now() + Duration::from_secs(2);
-        loop {
+        let Some(host) = crate::host::host() else {
+            return false;
+        };
+        host.wait_ran("frame generation's presentation work", || {
             let (generated, shown) = self.finished();
-            if generated >= self.sent && shown >= self.show_sent {
-                return true;
-            }
-            if Instant::now() >= until {
-                tracing::warn!("frame generation: the presentation work did not become idle");
-                return false;
-            }
-            std::thread::sleep(Duration::from_micros(200));
-        }
+            generated >= self.sent && shown >= self.show_sent
+        })
     }
 
     /// Our pictures of set `set` for a frame of this size and format, with
