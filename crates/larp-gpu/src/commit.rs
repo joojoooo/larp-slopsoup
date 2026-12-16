@@ -16,10 +16,104 @@
 //! left (`commit_growth=0`: today's limit only). Without it caches were
 //! let go of while there was room, and remade: a stall every few seconds.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 const MIB: u64 = 1 << 20;
+const GIB: u64 = 1 << 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub(crate) enum CommitPressure {
+    Normal = 0,
+    Tight = 1,
+    Critical = 2,
+}
+
+const ENTER_TIGHT: u64 = 3 * GIB;
+const LEAVE_TIGHT: u64 = 5 * GIB;
+const ENTER_CRITICAL: u64 = 3 * GIB / 2;
+const LEAVE_CRITICAL: u64 = 5 * GIB / 2;
+
+static PRESSURE: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn commit_pressure_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !larp_core::startup::read("commit_pressure")
+            .ok()
+            .or_else(|| std::env::var("LARP_COMMIT_PRESSURE").ok())
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+#[inline]
+pub(crate) fn commit_pressure() -> CommitPressure {
+    if !commit_pressure_enabled() {
+        return CommitPressure::Normal;
+    }
+    match PRESSURE.load(Ordering::Relaxed) {
+        1 => CommitPressure::Tight,
+        2 => CommitPressure::Critical,
+        _ => CommitPressure::Normal,
+    }
+}
+
+fn pressure_step(current: CommitPressure, headroom: u64) -> CommitPressure {
+    match current {
+        CommitPressure::Normal => {
+            if headroom < ENTER_CRITICAL {
+                CommitPressure::Critical
+            } else if headroom < ENTER_TIGHT {
+                CommitPressure::Tight
+            } else {
+                CommitPressure::Normal
+            }
+        }
+        CommitPressure::Tight => {
+            if headroom < ENTER_CRITICAL {
+                CommitPressure::Critical
+            } else if headroom >= LEAVE_TIGHT {
+                CommitPressure::Normal
+            } else {
+                CommitPressure::Tight
+            }
+        }
+        CommitPressure::Critical => {
+            if headroom >= LEAVE_TIGHT {
+                CommitPressure::Normal
+            } else if headroom >= LEAVE_CRITICAL {
+                CommitPressure::Tight
+            } else {
+                CommitPressure::Critical
+            }
+        }
+    }
+}
+
+/// Samples commit headroom and returns `Some(new)` when commit pressure rises.
+pub(crate) fn sample_commit_pressure() -> Option<CommitPressure> {
+    if !commit_pressure_enabled() {
+        return None;
+    }
+    let hr = headroom()?;
+    let cur = commit_pressure();
+    let next = pressure_step(cur, hr);
+    if next != cur {
+        PRESSURE.store(next as u8, Ordering::Relaxed);
+        tracing::info!(
+            headroom_mib = hr >> 20,
+            ?cur,
+            ?next,
+            "commit pressure: level changed"
+        );
+        if next > cur {
+            return Some(next);
+        }
+    }
+    None
+}
 
 /// What the caches that go by free memory go by: the lesser of free
 /// physical memory and the commit left. `None` where neither is known.
@@ -240,5 +334,17 @@ mod tests {
         }];
         assert_eq!(growth(&full, 32 * GIB, total, |_| (500 * GIB, 2000 * GIB)), 0);
         assert_eq!(growth(&[], 32 * GIB, total, |_| (500 * GIB, 2000 * GIB)), 0);
+    }
+
+    #[test]
+    fn commit_pressure_transitions_with_hysteresis() {
+        assert_eq!(pressure_step(CommitPressure::Normal, 4 * GIB), CommitPressure::Normal);
+        assert_eq!(pressure_step(CommitPressure::Normal, 3 * GIB - 1), CommitPressure::Tight);
+        assert_eq!(pressure_step(CommitPressure::Tight, 4 * GIB), CommitPressure::Tight);
+        assert_eq!(pressure_step(CommitPressure::Tight, 5 * GIB), CommitPressure::Normal);
+        assert_eq!(pressure_step(CommitPressure::Tight, 3 * GIB / 2 - 1), CommitPressure::Critical);
+        assert_eq!(pressure_step(CommitPressure::Critical, 2 * GIB), CommitPressure::Critical);
+        assert_eq!(pressure_step(CommitPressure::Critical, 5 * GIB / 2), CommitPressure::Tight);
+        assert_eq!(pressure_step(CommitPressure::Critical, 5 * GIB), CommitPressure::Normal);
     }
 }

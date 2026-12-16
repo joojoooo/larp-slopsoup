@@ -474,6 +474,20 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         code as u32,
         locate(at)
     ));
+    if let Some(failure) = larp_core::commit::last_failure()
+        && (code == EXCEPTION_STACK_OVERFLOW || code == EXCEPTION_ACCESS_VIOLATION)
+    {
+        let figures = larp_core::commit::system_commit_mib().map_or_else(String::new, |f| {
+            format!(" (system commit {} / {} MiB)", f.committed_mib, f.limit_mib)
+        });
+        line(format!(
+            "  note: Windows commit limit ({}) failed for {} at {:#x} ({:#x} bytes){figures}",
+            failure.os_error,
+            failure.subsystem.label(),
+            failure.address,
+            failure.len,
+        ));
+    }
     line(format!(
         "  rax {:#x} rbx {:#x} rcx {:#x} rdx {:#x} rsi {:#x} rdi {:#x} rsp {:#x} rbp {:#x}",
         context.Rax,

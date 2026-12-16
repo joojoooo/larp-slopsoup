@@ -1950,7 +1950,7 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(f.target(), kept_cap());
+        self.limit = pressure_kept_limit(kept_limit(f.target(), kept_cap()), crate::commit::commit_pressure());
         self.trim_to_limit(frame);
         if should_drain_kept_on_overbudget(crate::cardmem::overbudget_reclaim_enabled(), f) {
             self.drain_all_kept(frame);
@@ -2018,6 +2018,14 @@ impl Store {
 /// An explicit launch limit takes precedence over the target-based ceiling.
 fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
     cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
+}
+
+fn pressure_kept_limit(limit: u64, pressure: crate::commit::CommitPressure) -> u64 {
+    match pressure {
+        crate::commit::CommitPressure::Normal => limit,
+        crate::commit::CommitPressure::Tight => limit / 2,
+        crate::commit::CommitPressure::Critical => 0,
+    }
 }
 
 #[inline]
@@ -2203,6 +2211,15 @@ mod kept_cap_tests {
         assert_eq!(kept.last_key_value().map(|(&k, &v)| (k, v)), Some((4, "a")));
         assert!(!chances["a"]);
     }
+
+    #[test]
+    fn pressure_kept_limit_scales_by_pressure() {
+        use super::pressure_kept_limit;
+        use crate::commit::CommitPressure;
+        assert_eq!(pressure_kept_limit(512 << 20, CommitPressure::Normal), 512 << 20);
+        assert_eq!(pressure_kept_limit(512 << 20, CommitPressure::Tight), 256 << 20);
+        assert_eq!(pressure_kept_limit(512 << 20, CommitPressure::Critical), 0);
+    }
 }
 /// The bytes of the kept textures (`crate::hostmem`'s line), under the
 /// handles' lock.
@@ -2213,6 +2230,24 @@ pub(crate) fn kept_bytes() -> u64 {
 /// Drops all unused kept mip textures immediately (used under over-budget pressure).
 pub(crate) fn drain_kept_now() -> u64 {
     with_mips(|m| m.store.drain_all_kept(crate::frame::current()))
+}
+
+/// Trims unused kept mip textures to the current Windows commit-pressure ceiling.
+pub(crate) fn trim_kept_to_pressure() {
+    let pressure = crate::commit::commit_pressure();
+    with_mips(|m| {
+        if m.store.kept.is_empty() {
+            return;
+        }
+        let target = crate::cardmem::figures().map_or(0, |f| f.target());
+        let base = if target == 0 && kept_cap().is_none() {
+            0
+        } else {
+            kept_limit(target, kept_cap())
+        };
+        m.store.limit = pressure_kept_limit(base, pressure);
+        m.store.trim_to_limit(crate::frame::current());
+    });
 }
 
 /// The store's look at the card's memory once a submission

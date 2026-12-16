@@ -1603,8 +1603,13 @@ fn progress() {
         let mut hold_progress = HoldProgress::new(batch_from, Instant::now());
         let mut empty_since: Option<Instant> = None;
         let mut shown: Option<(u64, u64)> = None;
+        let mut pressure_tick = 0u32;
         loop {
             std::thread::sleep(Duration::from_millis(250));
+            pressure_tick = pressure_tick.wrapping_add(1);
+            if pressure_tick % 20 == 0 && crate::commit::sample_commit_pressure().is_some() {
+                crate::mips::trim_kept_to_pressure();
+            }
             let waiting = WAITING.load(Ordering::Relaxed);
             let completed = FINISHED.load(Ordering::Relaxed);
             let made = completed.saturating_sub(batch_from);

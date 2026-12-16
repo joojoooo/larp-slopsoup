@@ -13,9 +13,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
-use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_COMMITMENT_LIMIT, HANDLE, INVALID_HANDLE_VALUE,
-};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER,
     MEM_PRESERVE_PLACEHOLDER, MEM_RELEASE, MEM_REPLACE_PLACEHOLDER, MEM_RESERVE,
@@ -23,10 +21,7 @@ use windows_sys::Win32::System::Memory::{
     MemExtendedParameterAddressRequirements, PAGE_NOACCESS, PAGE_READWRITE, SEC_RESERVE,
     UnmapViewOfFile2, VirtualAlloc, VirtualAlloc2, VirtualFree, VirtualQueryEx,
 };
-use windows_sys::Win32::System::ProcessStatus::{
-    K32GetPerformanceInfo, K32GetProcessMemoryInfo, PERFORMANCE_INFORMATION,
-    PROCESS_MEMORY_COUNTERS,
-};
+use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::core::BOOL;
 
@@ -1479,42 +1474,29 @@ fn commit(base: usize, len: usize, slice: &Slice) -> bool {
         return true;
     }
     let error = std::io::Error::last_os_error();
-    if error.raw_os_error() == Some(ERROR_COMMITMENT_LIMIT as i32) {
-        let mut info = PERFORMANCE_INFORMATION {
-            cb: size_of::<PERFORMANCE_INFORMATION>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: the buffer and size describe a writable PERFORMANCE_INFORMATION.
-        let queried = unsafe { K32GetPerformanceInfo(&mut info, info.cb) } != 0;
-        larp_loader::log_crash(&commit_limit_message(len, &error, queried.then_some(&info)));
+    if larp_core::commit::is_commitment_limit(&error) {
+        larp_core::commit::record_failure(
+            larp_core::commit::Subsystem::PhysicalPages,
+            base,
+            len,
+            larp_core::commit::ERROR_COMMITMENT_LIMIT,
+        );
+        static HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let hit = HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if hit == 1 {
+            larp_loader::log_crash(&larp_core::commit::format_limit_message(
+                "physical pages",
+                len,
+                &error,
+                larp_core::commit::system_commit_mib(),
+            ));
+        } else if hit.is_power_of_two() {
+            tracing::warn!(len, hit, %error, "physical pages: commit limit reached repeatedly");
+        }
     } else {
         tracing::warn!(len, %error, "physical pages: committing failed");
     }
     false
-}
-
-fn commit_limit_message(
-    len: usize,
-    error: &std::io::Error,
-    info: Option<&PERFORMANCE_INFORMATION>,
-) -> String {
-    let mut message = format!(
-        "larp: Windows commit limit reached while committing {len} bytes of physical pages: {error}.\n"
-    );
-    if let Some(info) = info {
-        use std::fmt::Write;
-
-        let committed = info.CommitTotal * info.PageSize / MIB;
-        let limit = info.CommitLimit * info.PageSize / MIB;
-        let _ = writeln!(
-            message,
-            "System commit: {committed} MiB of {limit} MiB in use."
-        );
-    }
-    message.push_str(
-        "Close other applications or increase the Windows paging file size, then retry.\n",
-    );
-    message
 }
 
 /// Start and end of the bytes whose mapping `unmap(physical, base, len)`

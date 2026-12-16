@@ -87,6 +87,7 @@ Performance|skip_empty_lists|switch|Skip empty command lists|Avoids submitting e
 Performance|detile_defer|switch|Defer texture detiling|Moves texture detiling to a worker when its snapshot fits the detiling budget.
 Performance|kept_mips_mb|int,0,1048576|Unused mip cache (MiB)|Limits retained unused texture mips. 0 disables this cache.
 Performance|commit_growth|switch|Account for page-file growth|Includes possible Windows page-file growth when deciding when to reclaim idle title memory.
+Performance|commit_pressure|switch,on|Trim mip cache under commit pressure|Shrinks retained unused mip textures when Windows commit headroom drops below 3 GiB (or clears them below 1.5 GiB).
 Performance|overbudget_reclaim|switch|Reclaim over-budget VRAM|Reclaims idle resources when reported GPU memory usage exceeds its budget.
 Performance|residency_priority|switch|GPU residency priorities|Assigns Windows residency priorities to groups of graphics allocations.
 Performance|root_constants_first|switch|AMD root constants first|Places per-stage constants before root views to reduce user-data register pressure.
