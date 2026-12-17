@@ -371,6 +371,11 @@ fn act_on(s: &mut State, act: u32, current: ClosingInput, now: Instant) {
                         pick.value(opt.def) == 1.0
                     });
                     change(s, o, Some(Picked::Choice(usize::from(!on))));
+                } else if opt.def.target == Target::Ps5Preset {
+                    let on = opt.wanted.is_some_and(|pick| pick.value(opt.def) == 1.0);
+                    if !super::toggle_ps5_preset(s, o, !on) {
+                        s.menu.note = Some(larp_core::i18n::text("menu.note.save_failed").to_owned());
+                    }
                 } else if opt.def.key == "frame_rate" || matches!(opt.wanted, Some(Picked::Number(_))) {
                     let value = opt.wanted.map(|value| value.text(opt.def)).unwrap_or_default();
                     s.menu.text = Some(TextEdit::new(TextOption::Menu(o), value));
@@ -558,7 +563,7 @@ fn page_name(page: Page) -> &'static str {
         Page::Graphics => "menu.page.graphics",
         Page::Gameplay => "menu.page.gameplay",
         Page::Controls => "menu.page.controls",
-        Page::Untested => "menu.page.untested",
+        Page::Advanced => "menu.page.advanced",
         Page::Startup => return "Startup",
     })
 }
@@ -603,7 +608,7 @@ pub(super) fn show(s: &State) {
     }
     rows.push(row(Band::Plain, tabs));
     let about_page = match Page::ALL[page] {
-        Page::Untested => larp_core::i18n::text("menu.page_about.untested"),
+        Page::Advanced => larp_core::i18n::text("menu.page_about.advanced"),
         Page::Startup => s.menu.startup_group.map_or("Settings applied when Larp starts", |group| startup::GROUPS[group]),
         _ => "",
     };
@@ -734,7 +739,9 @@ pub(super) fn show(s: &State) {
     }
     let line = s.menu.note.clone().unwrap_or(state_line);
     rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
-    if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
+    if s.manager.is_none()
+        && selected.is_some_and(|o| o.def.target.in_block() || o.def.target == Target::Ps5Preset)
+    {
         let last = rows.len() - 1;
         rows[last] = row(
             Band::Plain,
@@ -923,5 +930,119 @@ mod tests {
         std::fs::remove_file(s.file.path()).unwrap();
         assert_eq!(saved.unwrap(), file::default_text());
         assert!(s.startup.as_ref().unwrap().iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn confirm_toggles_ps5_preset_and_restores_title_values() {
+        use larp_game::settings::{PS5_PRESET_TITLE_KEYS, SETTINGS};
+
+        let path = std::env::temp_dir().join(format!("larp-ps5-preset-{}.ini", std::process::id()));
+        let initial = "[graphics]\nupscaler = fsr\nframe_generation = 2x\nupscaler_sharpening = 0.5\n\n[untested]\ndirectional_shadow_quality = high\n";
+        std::fs::write(&path, initial).unwrap();
+        let file = SettingsFile::read(path).unwrap();
+        let mut opts: Vec<Opt> = SETTINGS
+            .iter()
+            .map(|def| {
+                let mut wanted = None;
+                for entry in file.document().entries() {
+                    if def.key.eq_ignore_ascii_case(entry.key) {
+                        wanted = parse(def, entry.value()).unwrap();
+                    }
+                }
+                let title = def.target.in_block().then_some(0.0);
+                Opt {
+                    def,
+                    wanted,
+                    running: wanted,
+                    queued: None,
+                    title,
+                }
+            })
+            .collect();
+        // Give a few representative preset keys non-zero title defaults to verify restoration.
+        for (key, title_val) in [
+            ("global_illumination_quality", 1.0),
+            ("reflection_quality", 0.0),
+            ("directional_screen_space_shadow_quality", 0.0),
+            ("map_msaa", 0.0),
+        ] {
+            opts.iter_mut().find(|o| o.def.key == key).unwrap().title = Some(title_val);
+        }
+        let page = Page::ALL.iter().position(|&p| p == Page::Advanced).unwrap();
+        let mut s = State {
+            file,
+            startup: None,
+            opts,
+            menu: Menu { page, ..Menu::default() },
+            manager: None,
+            live: true,
+            applied: true,
+        };
+        let preset_pos = on_page(&s, Page::Advanced)
+            .iter()
+            .position(|item| matches!(item, Item::Setting(i) if s.opts[*i].def.target == Target::Ps5Preset))
+            .unwrap();
+        assert_eq!(preset_pos, 0);
+        s.menu.cursor[page] = preset_pos;
+        let current = ClosingInput { buttons: [0; PADS], keys: [0; 4] };
+        let now = Instant::now();
+
+        // Toggle ON.
+        act_on(&mut s, CONFIRM, current, now);
+        let preset_opt = s.opts.iter().find(|o| o.def.target == Target::Ps5Preset).unwrap();
+        assert_eq!(preset_opt.wanted, parse(preset_opt.def, "on").unwrap());
+        assert_eq!(preset_opt.running, parse(preset_opt.def, "on").unwrap());
+
+        for &(key, value) in PS5_PRESET_TITLE_KEYS {
+            let opt = s.opts.iter().find(|o| o.def.key == key).unwrap();
+            let expected = parse(opt.def, value).unwrap();
+            assert_eq!(opt.wanted, expected, "{key} wanted on");
+            assert_eq!(opt.queued, Some(expected), "{key} queued on");
+        }
+        // Lowered key and layer upscaling/FG/sharpening settings must remain untouched.
+        let dir_shadow = s.opts.iter().find(|o| o.def.key == "directional_shadow_quality").unwrap();
+        assert_eq!(dir_shadow.wanted, parse(dir_shadow.def, "high").unwrap());
+        assert_eq!(dir_shadow.queued, None);
+        let upscaler = s.opts.iter().find(|o| o.def.key == "upscaler").unwrap();
+        assert_eq!(upscaler.wanted, parse(upscaler.def, "fsr").unwrap());
+        let fg = s.opts.iter().find(|o| o.def.key == "frame_generation").unwrap();
+        assert_eq!(fg.wanted, parse(fg.def, "2x").unwrap());
+        let sharp = s.opts.iter().find(|o| o.def.key == "upscaler_sharpening").unwrap();
+        assert_eq!(sharp.wanted, parse(sharp.def, "0.5").unwrap());
+
+        // Simulate `asking()` applying queued values.
+        for opt in &mut s.opts {
+            if let Some(pick) = opt.queued.take() {
+                opt.running = pick;
+            }
+        }
+        let gi = s.opts.iter().find(|o| o.def.key == "global_illumination_quality").unwrap();
+        assert_eq!(gi.written().or(gi.title), Some(2.0));
+
+        // Toggle OFF: all 13 keys return to `default` / title's own values.
+        act_on(&mut s, CONFIRM, current, now);
+        let preset_opt = s.opts.iter().find(|o| o.def.target == Target::Ps5Preset).unwrap();
+        assert_eq!(preset_opt.wanted, parse(preset_opt.def, "off").unwrap());
+        for &(key, _) in PS5_PRESET_TITLE_KEYS {
+            let opt = s.opts.iter().find(|o| o.def.key == key).unwrap();
+            assert_eq!(opt.wanted, None, "{key} wanted off");
+            assert_eq!(opt.queued, Some(None), "{key} queued off");
+        }
+        for opt in &mut s.opts {
+            if let Some(pick) = opt.queued.take() {
+                opt.running = pick;
+            }
+        }
+        let gi = s.opts.iter().find(|o| o.def.key == "global_illumination_quality").unwrap();
+        assert_eq!(gi.written().or(gi.title), Some(1.0));
+        let refl = s.opts.iter().find(|o| o.def.key == "reflection_quality").unwrap();
+        assert_eq!(refl.written().or(refl.title), Some(0.0));
+
+        let saved = std::fs::read_to_string(s.file.path()).unwrap();
+        std::fs::remove_file(s.file.path()).unwrap();
+        assert!(saved.contains("ps5_preset = off"));
+        assert!(saved.contains("global_illumination_quality = default"));
+        assert!(saved.contains("directional_shadow_quality = high"));
+        assert!(saved.contains("upscaler = fsr"));
     }
 }

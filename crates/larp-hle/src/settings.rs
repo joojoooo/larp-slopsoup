@@ -28,7 +28,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use larp_core::config::{Ini, LAUNCH_SECTION, SettingsFile, is_menu_section};
 use larp_core::startup;
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
+use larp_game::settings::{
+    BLOCK_SIZE, Kind, PS5_PRESET_TITLE_KEYS, Page, SETTINGS, Setting, Target, When, size, size_of,
+};
 
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, is_open,
@@ -115,7 +117,9 @@ impl Opt {
     /// options does not go through the title's settings manager.
     fn when(&self, live: bool) -> When {
         match self.def.when {
-            When::Now | When::Reset if !live && self.def.target.in_block() => {
+            When::Now | When::Reset
+                if !live && (self.def.target.in_block() || self.def.target == Target::Ps5Preset) =>
+            {
                 When::Start("no hook of the condition of the settings manager's update")
             }
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::FsrVersion) && !larp_gpu::dlss::live() => {
@@ -328,7 +332,13 @@ fn ours(target: Target, value: Option<f64>) {
             };
             larp_core::i18n::set_language(tag);
         }
-        Target::UltimateEdition | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::UltimateEdition
+        | Target::WorldSmith
+        | Target::Kerosene
+        | Target::LegacyMul
+        | Target::Ps5Preset
+        | Target::Field { .. }
+        | Target::OutputSize { .. } => {}
     }
 }
 
@@ -381,7 +391,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::WeatherFix => crate::weather::status(),
-        Target::Language | Target::Borderless | Target::DepthOfField | Target::Vignette | Target::HeatHaze | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::UltimateEdition | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::Borderless | Target::DepthOfField | Target::Vignette | Target::HeatHaze | Target::FirstPerson | Target::FirstPersonFov | Target::FirstPersonVehicleFov | Target::Hdr | Target::UltimateEdition | Target::WorldSmith | Target::Kerosene | Target::LegacyMul | Target::DarnerMouse | Target::RightStickKey(_) | Target::Ps5Preset | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -407,6 +417,83 @@ fn reset_settings(s: &mut State) -> std::io::Result<()> {
         values.fill(None);
     }
     Ok(())
+}
+
+/// Applies the 13 PS5 Pro preset title keys at startup when `ps5_preset = on`
+/// and those keys are left at `default` (`None`).
+fn apply_ps5_preset_at_load(opts: &mut [Opt]) {
+    let enabled = opts
+        .iter()
+        .any(|o| o.def.target == Target::Ps5Preset && o.wanted.is_some_and(|pick| pick.value(o.def) == 1.0));
+    if !enabled {
+        return;
+    }
+    for &(key, value) in PS5_PRESET_TITLE_KEYS {
+        let Some(opt) = opts.iter_mut().find(|o| o.def.key == key) else {
+            continue;
+        };
+        if opt.wanted.is_none() {
+            opt.wanted = parse(opt.def, value).flatten();
+        }
+    }
+}
+
+/// Toggles the PS5 Pro title-key preset (`enable` writes and queues the 13
+/// raised/enabled `Advanced` keys; `!enable` resets them to `default` so the
+/// title's own values are restored).
+fn toggle_ps5_preset(s: &mut State, o: usize, enable: bool) -> bool {
+    let to = Some(Picked::Choice(usize::from(enable)));
+    let was = s.opts[o].text(s.opts[o].wanted);
+    let preset_def = s.opts[o].def;
+    let preset_value = to.expect("choice").text(preset_def);
+    if let Err(e) = s.file.update(|document, _| {
+        document.set_menu(file::section(preset_def.page), preset_def.key, &preset_value);
+        for &(key, value) in PS5_PRESET_TITLE_KEYS {
+            let written = if enable { value } else { "default" };
+            document.set_menu(file::section(Page::Advanced), key, written);
+        }
+    }) {
+        tracing::warn!("settings: {} could not be written ({e})", s.file.path().display());
+        return false;
+    }
+    s.opts[o].wanted = to;
+    if s.live {
+        s.opts[o].running = to;
+    }
+    let mut queued_any = false;
+    for &(key, value) in PS5_PRESET_TITLE_KEYS {
+        let Some(opt) = s.opts.iter_mut().find(|opt| opt.def.key == key) else {
+            continue;
+        };
+        let target_pick = if enable {
+            parse(opt.def, value).flatten()
+        } else {
+            None
+        };
+        if opt.wanted == target_pick {
+            continue;
+        }
+        opt.wanted = target_pick;
+        if matches!(opt.when(s.live), When::Now | When::Reset) {
+            opt.queued = Some(target_pick);
+            queued_any = true;
+        }
+    }
+    if queued_any {
+        QUEUED.store(true, Ordering::Release);
+    }
+    let when = match s.opts[o].when(s.live) {
+        When::Now | When::Reset => "at once, by the title's frame reset".to_owned(),
+        When::Start(why) => format!("at the next start ({why})"),
+    };
+    println!(
+        "settings       menu: {} {} -> {}, {when}; written to {}",
+        preset_def.key,
+        was,
+        s.opts[o].text(to),
+        s.file.path().display(),
+    );
+    true
 }
 
 /// Apply a menu change to the current file so edits to launch options and
@@ -502,6 +589,7 @@ pub fn load() {
             ),
         }
     }
+    apply_ps5_preset_at_load(&mut opts);
     for o in &mut opts {
         o.running = o.wanted;
         if o.def.key == "frame_rate" {
@@ -741,7 +829,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
-            | Target::Language => None,
+            | Target::Language
+            | Target::Ps5Preset => None,
         }
     }
 }
@@ -794,7 +883,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::LegacyMul
             | Target::DarnerMouse
             | Target::RightStickKey(_)
-            | Target::Language => {}
+            | Target::Language
+            | Target::Ps5Preset => {}
         }
     }
 }
@@ -1182,5 +1272,79 @@ mod tests {
         assert_eq!(option.written(), Some(1.0));
         option.running = parse(def, "default").unwrap();
         assert_eq!(option.written(), Some(0.0));
+    }
+
+    #[test]
+    fn ps5_preset_keys_exist_in_advanced_and_parse_to_choices() {
+        use larp_game::settings::{PS5_PRESET_TITLE_KEYS, Page};
+
+        assert_eq!(PS5_PRESET_TITLE_KEYS.len(), 13);
+        for &(key, value) in PS5_PRESET_TITLE_KEYS {
+            let def = SETTINGS
+                .iter()
+                .find(|s| s.key == key)
+                .unwrap_or_else(|| panic!("missing PS5 preset key {key}"));
+            assert_eq!(def.page, Page::Advanced, "{key}");
+            assert!(matches!(def.when, When::Now | When::Reset), "{key}");
+            assert!(
+                matches!(parse(def, value), Some(Some(Picked::Choice(_)))),
+                "{key}={value}"
+            );
+        }
+        for excluded in [
+            "directional_shadow_quality",
+            "local_shadow_quality",
+            "ped_max_texture_quality",
+            "ped_prop_max_texture_quality",
+            "shadow_soft_shadows",
+            "upscaler",
+            "upscaler_mode",
+            "upscaler_sharpening",
+            "frame_generation",
+            "frame_generator",
+        ] {
+            assert!(
+                !PS5_PRESET_TITLE_KEYS.iter().any(|&(k, _)| k == excluded),
+                "{excluded} must not be modified by ps5_preset"
+            );
+        }
+    }
+
+    #[test]
+    fn ps5_preset_at_load_applies_only_when_on_and_preserves_explicit_overrides() {
+        use larp_game::settings::PS5_PRESET_TITLE_KEYS;
+
+        let mut opts: Vec<Opt> = SETTINGS
+            .iter()
+            .map(|def| Opt {
+                def,
+                wanted: None,
+                running: None,
+                queued: None,
+                title: None,
+            })
+            .collect();
+        let preset_opt = opts.iter_mut().find(|o| o.def.target == Target::Ps5Preset).unwrap();
+        preset_opt.wanted = parse(preset_opt.def, "on").unwrap();
+        let msaa_opt = opts.iter_mut().find(|o| o.def.key == "map_msaa").unwrap();
+        msaa_opt.wanted = parse(msaa_opt.def, "off").unwrap();
+
+        super::apply_ps5_preset_at_load(&mut opts);
+
+        for &(key, value) in PS5_PRESET_TITLE_KEYS {
+            let opt = opts.iter().find(|o| o.def.key == key).unwrap();
+            let expected = if key == "map_msaa" { "off" } else { value };
+            assert_eq!(opt.wanted, parse(opt.def, expected).unwrap(), "{key}");
+        }
+        for untouched in [
+            "directional_shadow_quality",
+            "local_shadow_quality",
+            "upscaler",
+            "frame_generation",
+            "upscaler_sharpening",
+        ] {
+            let opt = opts.iter().find(|o| o.def.key == untouched).unwrap();
+            assert_eq!(opt.wanted, None, "{untouched}");
+        }
     }
 }

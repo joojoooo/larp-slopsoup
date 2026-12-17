@@ -8,7 +8,7 @@ pub(super) fn section(page: Page) -> &'static str {
         Page::Graphics => "graphics",
         Page::Gameplay => "gameplay",
         Page::Controls => "controls",
-        Page::Untested => "untested",
+        Page::Advanced => "advanced",
         Page::Startup => STARTUP_SECTION,
     }
 }
@@ -90,9 +90,9 @@ pub(super) fn default_text() -> String {
             continue;
         }
         out.push('\n');
-        if page == Page::Untested {
+        if page == Page::Advanced {
             out.push_str(
-                "; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n\
+                "; Advanced: the title's own rendering, shadow, lighting, and detail settings. Quality levels:\n\
                  ; low, medium, high, ultra.\n",
             );
         }
