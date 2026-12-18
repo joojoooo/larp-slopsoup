@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- **Kerosene `v0.13.5-alpha` & ViceHook `0.15.0`**: update the `third-party/kerosene`
+  submodule from `v0.13.0-alpha` (`51396bc`) to `v0.13.5-alpha` (`82374ac`),
+  paired with ViceHook `0.15.0` (`bed5c23`, `kerosene-vicehook-0.15.0`) and
+  MinHook `v1.3.3` (`9fbd087`). Includes the new theme style engine, Theme
+  Studio, animated GIF/font/sound overlay support, and failsafe/wear-look/weather
+  improvements, while keeping WinHTTP update checks, `kerosene.gg` Workshop
+  network downloads, Wine registry helpers, automatic addon scanning, and
+  ViceHook's raw HID reader, `WH_MOUSE_LL` hook, and `present.cpp` out of the
+  Larp build (`tools/kerosene-larp.patch`, `tools/vicehook-larp.patch`,
+  `tools/build-kerosene.ps1`). [Kerosene update guide](docs/kerosene-update.md)
+
 - **Weapon-draw stutter fix (`heappass`)**: premake descriptor views in parallel
   across `(cpus / 2).clamp(2, 6)` helper threads (`[startup] heap_pass_helpers` /
   `LARP_HEAP_PASS_HELPERS`) when drawing 64 or more heap buffer slots, opting

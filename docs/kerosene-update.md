@@ -15,8 +15,8 @@ The current reviewed source pins are below. Kerosene's commit is also recorded b
 
 | Source | Commit | Tree |
 |---|---|---|
-| [Kerosene v0.13.0-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.13.0-alpha) | `51396bcc4bfa0115d5ff64c25d2902f5ded1296e` | `e92dd6e20f61679ef3a9647665e9a67d378fd2df` |
-| [ViceHook v0.10.1 (larp-support)](https://github.com/ACDevkit/vicehook/tree/kerosene-vicehook-0.10.1) | `ca9eadf6b96757f7b48a6723e5c8a5f01758ed16` | `89751fd56bdd44e69483e178d3e348d15bf90637` |
+| [Kerosene v0.13.5-alpha](https://github.com/ACDevkit/Kerosene/releases/tag/v0.13.5-alpha) | `82374acb6b520dece58300832f698b4c13b481c9` | `8269b60d8072086c8ee44c2ee88819608119ac9f` |
+| [ViceHook v0.15.0 (larp-support)](https://github.com/ACDevkit/vicehook/tree/kerosene-vicehook-0.15.0) | `bed5c23f0f6811815ebeaadcea11ee43540df1da` | `df26adcd2e58416cf3041d84e51a93d923599c94` |
 | [MinHook v1.3.3](https://github.com/TsudaKageyu/minhook/tree/v1.3.3) | `9fbd087432700d73fc571118d6a9697a36443d88` | `d9f995c2ac605378a3a3e379f8cbb6e4ec7c25af` |
 
 - Fetch the candidate and the previous pin into each review clone. Record
@@ -42,13 +42,18 @@ The current reviewed source pins are below. Kerosene's commit is also recorded b
   settings and logs alongside its shipped data. Generic mod loading defaults to
   disabled.
 - Keep the standalone XInput proxy, automatic ASI and addon loading, hot
-  reload, ViceHook console, WinHTTP update checks, Wine registry helpers, and
-  Kerosene diagnostic command files out of the Larp build. The native build uses
-  Larp's existing controller path via ViceHook, excludes Kerosene's raw HID
-  reader and GameInput import and vtable hooks, and keeps `cameraPadKept()`
-  false so Spooner and Freecam follow the game camera cleanly. Keep the
-  third-party notices, including the Body Shape credit to KLVS and Z-ROX. Treat
-  any update to the scope of native execution as a fresh review.
+  reload, ViceHook console, WinHTTP update checks, `kerosene.gg` Workshop
+  downloads, Wine registry helpers, and Kerosene diagnostic command files out of
+  the Larp build. The native build uses Larp's existing controller path via
+  ViceHook, excludes ViceHook's raw HID reader (`hidpad.cpp`), low-level mouse
+  hook (`WH_MOUSE_LL`), DXGI Present hook (`present.cpp`), and Kerosene's raw
+  HID reader and GameInput import and vtable hooks, and keeps `cameraPadKept()`
+  false so Spooner and Freecam follow the game camera cleanly. ViceHook's audio
+  decoder (`audio.cpp` for theme menu sounds) and Kerosene's Theme Studio
+  folder-open helper (`studio.cpp`) resolve system DLLs with
+  `LOAD_LIBRARY_SEARCH_SYSTEM32`. Keep the third-party notices, including the
+  Body Shape credit to KLVS and Z-ROX. Treat any update to the scope of native
+  execution as a fresh review.
 
 ## Build and verify
 
@@ -87,10 +92,12 @@ uses the compiler and local source inputs and has no download step.
 
 Inspect the x64 machine headers, imports and exports with `dumpbin`. Confirm
 that the hook exports `vh_start_larp` (plus `keyToText`,
-`createTextureFromPixels`, and `setTexturePixels`), that the ASI imports
-`larp_kerosene_hook.dll`, and that both modules have only the expected imports.
-Verify the SHA-256 manifest and data files. Update the submodule and the guide
-to the exact reviewed sources and record the change in [CHANGELOG.md](../CHANGELOG.md).
+`createTextureFromPixels`, `setTexturePixels`, and the overlay/audio exports
+Kerosene uses), that the ASI imports `larp_kerosene_hook.dll`, and that both
+modules have only the expected system imports (and no `winhttp.dll` or
+`advapi32.dll`). Verify the SHA-256 manifest and data files. Update the submodule
+and the guide to the exact reviewed sources and record the change in
+[CHANGELOG.md](../CHANGELOG.md).
 If the Larp integration changed, build Larp via
 `.\build-larp.cmd -SkipRuntime -Destination 'R:\'` and verify its executable and replacement
 shader set. Run relevant tests and record whether a game run was performed.

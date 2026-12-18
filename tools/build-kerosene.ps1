@@ -54,7 +54,7 @@ try {
     }
     Invoke-Checked $compiler ($common + @('/c') + $minHookFiles)
 
-    $viceHookFiles = @('core.cpp', 'input.cpp', 'overlay.cpp', 'patterns.cpp', 'spawn.cpp') | ForEach-Object {
+    $viceHookFiles = @('audio.cpp', 'core.cpp', 'input.cpp', 'overlay.cpp', 'patterns.cpp', 'spawn.cpp', 'ttpf.cpp', 'vehparts.cpp') | ForEach-Object {
         Join-Path $ViceHookSource "src/$_"
     }
     Invoke-Checked $compiler ($cxx + @('/EHa', '/LD', '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN', "/I$MinHookSource\include") + $viceHookFiles + @(

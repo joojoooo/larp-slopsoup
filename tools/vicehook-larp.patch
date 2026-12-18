@@ -1,5 +1,22 @@
+diff --git a/src/audio.cpp b/src/audio.cpp
+index 029f83d..42999fd 100644
+--- a/src/audio.cpp
++++ b/src/audio.cpp
+@@ -66,9 +66,10 @@ MFCreateWaveFormatExFn g_waveFormat;
+ bool ready() {
+     if (g_tried) return g_xa != nullptr;
+     g_tried = true;
+-    HMODULE xa = LoadLibraryW(L"xaudio2_9.dll");
++    HMODULE xa = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+     auto create = xa ? reinterpret_cast<HRESULT(WINAPI*)(IXAudio2**, UINT32, XAUDIO2_PROCESSOR)>(GetProcAddress(xa, "XAudio2Create")) : nullptr;
+-    HMODULE plat = LoadLibraryW(L"mfplat.dll"), rw = LoadLibraryW(L"mfreadwrite.dll");
++    HMODULE plat = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32),
++            rw = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+     auto startup = plat ? reinterpret_cast<MFStartupFn>(GetProcAddress(plat, "MFStartup")) : nullptr;
+     g_mediaType = plat ? reinterpret_cast<MFCreateMediaTypeFn>(GetProcAddress(plat, "MFCreateMediaType")) : nullptr;
+     g_waveFormat = plat ? reinterpret_cast<MFCreateWaveFormatExFn>(GetProcAddress(plat, "MFCreateWaveFormatExFromMFMediaType")) : nullptr;
 diff --git a/src/core.cpp b/src/core.cpp
-index 6b318e6..79304eb 100644
+index 5f689be..16e9b57 100644
 --- a/src/core.cpp
 +++ b/src/core.cpp
 @@ -1,11 +1,7 @@
@@ -15,10 +32,32 @@ index 6b318e6..79304eb 100644
 
  #include <algorithm>
  #include <atomic>
-@@ -34,10 +30,11 @@
+@@ -21,32 +17,16 @@
+
+ #include "MinHook.h"
+ #include "core.h"
+-#include "crash.h"
+ #include "../sdk/inc/main.h"
+
+-// The build's identity, from CMakeLists.txt: the commit CMake configured at, and VH_RELEASE when tools/release.ps1
+-// built it. The tests that #include this file get these.
+-#ifndef VH_COMMIT
+-#define VH_COMMIT "unknown"
+-#endif
+-#ifndef VH_RELEASE
+-#define VH_RELEASE 0
+-#endif
+-
+-void keyTime(KeyboardHandler h, double ms);  // below: per-plugin time
+-std::string crashExtra();
+-struct LastNative { uint64_t id; HMODULE module; };
+-LastNative g_lastNatives[16];  // the crash report: the last natives plugins called
+-std::atomic<unsigned> g_lastNativeAt{0};
+-void pluginTimesTick();
+-
  namespace {
 
- constexpr uint32_t kHookVersion = 0x000A01;  // 0.10.1
+ constexpr uint32_t kHookVersion = 0x000F00;  // 0.15.0
 +constexpr uint32_t kKnownBuild = 1794606036;  // Xbox Series 1.0.2.1
  // The game builds ViceHook knows, by PE timestamp. story: the script programs' layout that flow, cash and tasktypes
  // read is known for that build. A new build (an Xbox update or a PC release) gets a row here: docs/NEW-BUILD.md.
@@ -28,7 +67,7 @@ index 6b318e6..79304eb 100644
  };
  // Anti-cheat modules: with one in the process ViceHook stays off (or stands down if one loads later). ViceHook is
  // for offline story mode only and never works around an anti-cheat.
-@@ -45,9 +42,7 @@ const wchar_t* const kAntiCheat[] = {L"BEClient_x64.dll", L"BEClient.dll", L"Eas
+@@ -54,9 +34,7 @@ const wchar_t* const kAntiCheat[] = {L"BEClient_x64.dll", L"BEClient.dll", L"Eas
                                       L"EasyAntiCheat_x64.dll", L"EasyAntiCheat.dll"};
 
  HMODULE g_self;
@@ -39,7 +78,7 @@ index 6b318e6..79304eb 100644
  FILE* g_log;
  std::mutex g_logLock;
 
-@@ -144,73 +139,6 @@ IMAGE_NT_HEADERS64* ntOf(uint8_t* base) {
+@@ -179,73 +157,6 @@ IMAGE_NT_HEADERS64* ntOf(uint8_t* base) {
      return reinterpret_cast<IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
  }
 
@@ -113,7 +152,7 @@ index 6b318e6..79304eb 100644
  IMAGE_SECTION_HEADER* textOf(uint8_t* base) {
      auto nt = ntOf(base);
      auto sec = IMAGE_FIRST_SECTION(nt);
-@@ -230,6 +158,7 @@ size_t scanNatives() {
+@@ -265,6 +176,7 @@ size_t scanNatives() {
      auto funcs = reinterpret_cast<RUNTIME_FUNCTION*>(g_base + pd.VirtualAddress);
      size_t count = pd.Size / sizeof(RUNTIME_FUNCTION);
      auto text = textOf(g_base);
@@ -121,7 +160,16 @@ index 6b318e6..79304eb 100644
      uint32_t t0 = text->VirtualAddress, t1 = t0 + text->Misc.VirtualSize;
      std::unordered_map<uint64_t, int> seen;
      for (size_t i = 0; i < count; i++) {
-@@ -293,93 +222,6 @@ std::mutex g_kbLock;
+@@ -325,7 +237,7 @@ bool runScriptMain(Script* s) {  // no C++ objects here (__try)
+
+ void WINAPI scriptEntry(void* p) {
+     auto s = static_cast<Script*>(p);
+-    if (!runScriptMain(s)) pluginFault(s->module, "its script");
++    runScriptMain(s);
+     s->dead = true;
+     for (;;) SwitchToFiber(g_tickFiber);
+ }
+@@ -334,93 +246,6 @@ std::mutex g_kbLock;
  std::vector<KeyboardHandler> g_keyboard;
  BYTE g_keyWas[256];
 
@@ -150,7 +198,7 @@ index 6b318e6..79304eb 100644
 -    snprintf(b, sizeof(b), "0x%02X", vk);
 -    return b;
 -}
--// "Insert", "F12", "none" (or off, or 0, as in Kerosene's ViceHook build, which reads the same file), "0x2D"; -1 if it
+-// "Insert", "F12", "none" (or off, or 0), "0x2D"; -1 if it
 -// isn't a key. The 0 key is written as 0x30 (keyIniText), which both builds read as that key.
 -int keyFromText(std::string t) {
 -    while (!t.empty() && (t.back() == ' ' || t.back() == '\t' || t.back() == '\r')) t.pop_back();
@@ -215,7 +263,7 @@ index 6b318e6..79304eb 100644
  // Xbox pad buttons reach keyboard handlers as the VK_GAMEPAD_* keys.
  const struct { WORD bit; BYTE vk; } kPadKeys[] = {
      {XINPUT_GAMEPAD_A, VK_GAMEPAD_A},
-@@ -412,7 +254,7 @@ void pollKeyboard() {
+@@ -462,7 +287,7 @@ void pollKeyboard() {
          hs = g_keyboard;
      }
      bool focus = gameHasFocus();
@@ -224,7 +272,7 @@ index 6b318e6..79304eb 100644
      // Pads also while another program is in front but the game is in plain view (Discord on another monitor): a pad
      // isn't typed into that program. Keyboard keys only with the game in front.
      const bool padOk = focus || overlayGameInView();
-@@ -430,14 +272,6 @@ void pollKeyboard() {
+@@ -481,26 +306,11 @@ void pollKeyboard() {
          }
          if (down == (g_keyWas[vk] != 0)) continue;
          g_keyWas[vk] = down;
@@ -237,9 +285,34 @@ index 6b318e6..79304eb 100644
 -            continue;
 -        }
          BYTE scan = static_cast<BYTE>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
-         for (auto h : hs) h(vk, 1, scan, FALSE, alt, down ? FALSE : TRUE, down ? FALSE : TRUE);
+         for (auto h : hs)
+-            if (const double t0 = perfMs(); !callKeyHandler(h, vk, scan, alt, down) || (keyTime(h, perfMs() - t0), false)) {  // dropped, and counted against its plugin
+-                {
+-                    std::lock_guard<std::mutex> lock(g_kbLock);
+-                    g_keyboard.erase(std::remove(g_keyboard.begin(), g_keyboard.end(), h), g_keyboard.end());
+-                }
+-                HMODULE m = nullptr;
+-                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+-                                   reinterpret_cast<LPCWSTR>(h), &m);
+-                vhLog("keyboard handler %p (module %p) faulted: unregistered", reinterpret_cast<void*>(h), m);
+-                pluginFault(m, "its keyboard handler");
++            if (!callKeyHandler(h, vk, scan, alt, down)) {
++                std::lock_guard<std::mutex> lock(g_kbLock);
++                g_keyboard.erase(std::remove(g_keyboard.begin(), g_keyboard.end(), h), g_keyboard.end());
+             }
      }
-@@ -551,9 +385,6 @@ bool elected(int64_t frame, int64_t thread) {
+ }
+@@ -548,9 +358,7 @@ void runScripts() {
+         if (!s->fiber) s->fiber = CreateFiber(1 << 20, scriptEntry, s);
+         if (!s->fiber) { s->dead = true; continue; }
+         g_current = s;
+-        const double t0 = perfMs();
+         SwitchToFiber(s->fiber);
+-        pluginTime(s->module, perfMs() - t0);
+         g_current = nullptr;
+     }
+     purgeDead();
+@@ -629,9 +437,6 @@ bool elected(int64_t frame, int64_t thread) {
      return g_chosen == thread;
  }
 
@@ -249,7 +322,7 @@ index 6b318e6..79304eb 100644
  // The game thread's share, timed with perf_log: keys and pads, the plugins' scripts, and ViceHook's end of the frame
  // (notifications, publishing the draw list). Logged every 10 s.
  struct TickPerf {
-@@ -587,54 +418,11 @@ const wchar_t* antiCheatLoaded() {
+@@ -665,54 +470,11 @@ const wchar_t* antiCheatLoaded() {
  bool g_stoodDown;
  ULONGLONG g_acCheckedAt;
 
@@ -309,16 +382,21 @@ index 6b318e6..79304eb 100644
  }
 
  void onTick() {
-@@ -648,7 +436,6 @@ void onTick() {
+@@ -726,8 +488,6 @@ void onTick() {
              vhLog("anti-cheat %ls loaded: ViceHook stands down (offline story mode only)", ac);
              return;
          }
 -        warnOtherHooks();
+-        if (static bool told; crashReportReclaim() && !std::exchange(told, true)) vhLog("crash report: another exception filter (the game's) took its place; back in front, that one runs after it");
      }
      int64_t frame = callInt(g_frameCount);
      if (frame == g_lastFrame) return;
-@@ -663,10 +450,7 @@ void onTick() {
+@@ -740,20 +500,14 @@ void onTick() {
+     const double t0 = perf ? perfMs() : 0;
+     overlayBeginFrame();
      pollKeyboard();
+-    pluginFaultsDrain();
+-    eventsTick(true);
      const double t1 = perf ? perfMs() : 0;
      runScripts();
 -    if (g_reload.exchange(false)) reloadPlugins();
@@ -326,9 +404,15 @@ index 6b318e6..79304eb 100644
 -    traceTick();
 -    flowTick();
      asScript(mapMarkersTick);
+     asScript(audioTick);
      overlayToasts();
      inputEndFrame();
-@@ -703,436 +487,64 @@ void hkPlayerPedId(NativeContext* ctx) {
+     overlayEndFrame();
+-    pluginTimesTick();
+     if (perf) {
+         tickPerf(t0, t1, t2, perfMs());
+     } else if (g_tickPerf.since != 0) {  // switched off: start afresh next time
+@@ -786,478 +540,64 @@ void hkPlayerPedId(NativeContext* ctx) {
  // ---------------------------------------------------------------------------
  // Start
  // ---------------------------------------------------------------------------
@@ -339,6 +423,12 @@ index 6b318e6..79304eb 100644
 -struct Plugin {
 -    HMODULE module;
 -    uintptr_t lo, hi;
+-    size_t entry = 0;  // its line in g_pluginList
+-    int faults = 0;    // pluginFault: three and it is switched off
+-    bool off = false;
+-    double frameMs = 0, avgMs = 0, maxMs = 0;  // its time this tick; per tick, an average over about a second, the most
+-    ULONGLONG maxAt = 0;
+-    bool slowSaid = false;
 -};
 -std::vector<Plugin> g_plugins;
 -// What getPluginCount / getPluginInfo report, kept apart from g_plugins so a plugin's own thread can read it while
@@ -346,6 +436,7 @@ index 6b318e6..79304eb 100644
 -struct PluginEntry {
 -    std::wstring file;
 -    DWORD error;
+-    float avgMs = -1, maxMs = -1;  // getPluginTime: -1 for one that isn't loaded
 -};
 -std::vector<PluginEntry> g_pluginList;
 -std::mutex g_pluginListLock;
@@ -543,13 +634,17 @@ index 6b318e6..79304eb 100644
 -        MODULEINFO mi{};
 -        GetModuleInformation(GetCurrentProcess(), m, &mi, sizeof(mi));
 -        auto lo = reinterpret_cast<uintptr_t>(mi.lpBaseOfDll);
--        g_plugins.push_back({m, lo, lo + mi.SizeOfImage});
+-        g_plugins.push_back({m, lo, lo + mi.SizeOfImage, list.size()});
 -        list.push_back({fd.cFileName, 0});
--        // Same name and point as Leonida Undead's ViceHook build: a plugin written for that build gets the same call.
 -        FARPROC onLoad = GetProcAddress(m, "ViceHookOnLoad");
 -        vhLog("plugin %s loaded%s", name, onLoad ? ", calling its ViceHookOnLoad" : "");
 -        DWORD fault = onLoad ? callOnLoad(onLoad) : 0;
 -        if (fault) vhLog("plugin %s: its ViceHookOnLoad faulted (0x%08lX)", name, fault);
+-        // One host per plugin: VISE's (vise_plugin_init) first, else ScriptHook VI's (shvi_plugin_load). A plugin that
+-        // exports both (Modmee) would otherwise run twice.
+-        if (!viseLoad(m, name)) shviLoad(m, name);
+-        else if (GetProcAddress(m, "shvi_plugin_load"))
+-            vhLog("plugin %s has ScriptHook VI's entry too: started once, on the VISE host", name);
 -    } while (FindNextFileW(h, &fd));
 -    FindClose(h);
 -    return g_plugins.size();
@@ -582,6 +677,20 @@ index 6b318e6..79304eb 100644
 -    g_current = nullptr;
 -}
 -
+-}  // namespace
+-
+-void asScriptOf(HMODULE module, void (*fn)(void*), void* arg) {
+-    Script standIn{module ? module : g_self, nullptr};
+-    Script* was = g_current;
+-    g_current = &standIn;
+-    const double t0 = perfMs();
+-    fn(arg);
+-    if (module) pluginTime(module, perfMs() - t0);
+-    g_current = was;
+-}
+-
+-namespace {
+-
 -void runUnloadHandlers(HMODULE module) {
 -    auto take = [&] {
 -        std::lock_guard<std::mutex> lock(g_unloadLock);
@@ -604,6 +713,7 @@ index 6b318e6..79304eb 100644
 -void reloadPlugins() {
 -    size_t before = g_plugins.size();
 -    for (auto& p : g_plugins) runUnloadHandlers(p.module);
+-    for (auto& p : g_plugins) viseUnload(p.module), shviUnload(p.module);
 -    for (auto& p : g_plugins) {
 -        {
 -            std::lock_guard<std::mutex> lock(g_scriptsLock);
@@ -620,9 +730,12 @@ index 6b318e6..79304eb 100644
 -            return a >= p.lo && a < p.hi;
 -        }), g_keyboard.end());
 -    }
+-    for (auto& p : g_plugins) eventsDrop(p.module), menuDrop(p.module), hooksDrop(p.module), frameDrop(p.module);
+-    overlayPreloadStop();  // its queue holds the old plugins' textures (one drawn later is decoded then)
 -    watchersDrop();
 -    phoneAppsDrop();
 -    asScript(mapMarkersDrop);
+-    audioDropAll();
 -    purgeDead();
 -    for (auto& p : g_plugins) FreeLibrary(p.module);
 -    g_plugins.clear();
@@ -697,8 +810,14 @@ index 6b318e6..79304eb 100644
 -        tellRunningCopy();
 -        return 0;
 -    }
+-    crashReportStart(g_dir + L"\\ViceHook-crash.txt", crashExtra);
 -    loadHookKeys();
 -    loadDebug();
+-    if (GetPrivateProfileIntW(L"overlay", L"in_frame", 0, hookIniPath().c_str())) {
+-        vhLog("overlay: in_frame=1: drawn in the game's own frame once frames are seen, else in its window");
+-        frameInFrameSetting(true);
+-    }
+-    if (GetPrivateProfileIntW(L"pipe", L"on", 0, hookIniPath().c_str())) pipeStart(L"\\\\.\\pipe\\ViceHook");
 -    size_t natives = 0;
 -    for (int i = 0;; i++) {
 -        if ((g_base = findGameImage())) {
@@ -725,13 +844,20 @@ index 6b318e6..79304eb 100644
      if (const wchar_t* ac = antiCheatLoaded()) {
          vhLog("anti-cheat %ls in the process: ViceHook stays off (offline story mode only)", ac);
 -        return 0;
+-    }
+-    g_build = ntOf(g_base)->FileHeader.TimeDateStamp;
+-    // The unknown-build drill (docs/NEW-BUILD.md): ViceHook.ini [debug] pretend_build=<stamp> takes the game for that
+-    // build, so every feature tied to a build's layout must switch itself off and say why
+-    if (const UINT pretend = GetPrivateProfileIntW(L"debug", L"pretend_build", 0, hookIniPath().c_str())) {
+-        vhLog("debug: the game is taken for build %u, not %u (ViceHook.ini [debug] pretend_build)", pretend, g_build);
+-        g_build = pretend;
 +        return false;
      }
--    g_build = ntOf(g_base)->FileHeader.TimeDateStamp;
 -    const BuildInfo* known = knownBuild();
 -    vhLog("game image at %p (%ls, found by %s), build %u (%s)", g_base, g_imageName, g_imageRule, g_build,
 -          known ? known->name : "UNKNOWN build: natives bind by id, may still work");
 -    vhLog("natives bound: %zu", natives);
+-    if (known && known->remaps) vhLog("natives bound by their 1.0.2.1 id: %zu of %zu", applyNativeRemap(known->remap, known->remaps), known->remaps);
 +    g_base = image;
 +    g_build = kKnownBuild;
 +    vhLog("Larp game image at %p, build %u", g_base, g_build);
@@ -804,7 +930,7 @@ index 6b318e6..79304eb 100644
  }
 
  }  // namespace
-@@ -1142,7 +554,6 @@ bool scriptCanWait() { return GetCurrentThreadId() == g_tickThread && g_current
+@@ -1269,7 +609,6 @@ bool onScriptThread() { return GetCurrentThreadId() == g_tickThread; }
  // ---------------------------------------------------------------------------
  // Exports
  // ---------------------------------------------------------------------------
@@ -812,7 +938,7 @@ index 6b318e6..79304eb 100644
  bool nativeHooked(uint64_t id) { return id == kPlayerPedId; }
 
  VH_API void scriptRegister(HMODULE module, void (*main)()) {
-@@ -1161,12 +572,6 @@ VH_API void scriptUnregister(HMODULE module) {
+@@ -1293,12 +632,6 @@ VH_API void scriptUnregister(HMODULE module) {
      }), g_pending.end());
  }
 
@@ -825,14 +951,25 @@ index 6b318e6..79304eb 100644
  VH_API void scriptWait(DWORD ms) {
      Script* s = g_current;
      if (!s || !s->fiber || GetCurrentFiber() != s->fiber) return;  // not inside a script fiber (an unload handler: no fiber)
-@@ -1267,33 +672,10 @@ VH_API void keyboardHandlerUnregister(KeyboardHandler handler) {
+@@ -1376,10 +709,6 @@ uint64_t* callNative(bool counted) {
+         warnOnce(g_id, "not in this game build");
+         return g_ret;
+     }
+-    if (g_current->module != g_self) {  // for the crash report: the last natives plugins called, and by which
+-        const unsigned at = g_lastNativeAt.fetch_add(1) % 16;
+-        g_lastNatives[at] = {g_id, g_current->module};
+-    }
+     int& run = g_faultRun[g_id];
+     if (counted && run >= kFaultCutoff) return g_ret;
+     NativeContext ctx{g_args, g_ret, g_argc, 4};
+@@ -1426,33 +755,10 @@ VH_API void keyboardHandlerUnregister(KeyboardHandler handler) {
      g_keyboard.erase(std::remove(g_keyboard.begin(), g_keyboard.end(), handler), g_keyboard.end());
  }
 
 -VH_API int getHookKey(int which) { return which >= 0 && which < VH_KEY_COUNT ? g_hookKeys[which].load() : -1; }
 -
 -VH_API BOOL setHookKey(int which, int vk) {
--    if (which < 0 || which >= VH_KEY_COUNT || !hookKeyUsable(vk)) return FALSE;
+-    if (!onScriptThread() || which < 0 || which >= VH_KEY_COUNT || !hookKeyUsable(vk)) return FALSE;
 -    if (vk && g_hookKeys[1 - which] == vk) return FALSE;  // the console and the reload can't share a key
 -    const int was = g_hookKeys[which].exchange(vk);
 -    if (vk) g_keyWas[vk] = 1;  // the press that picked it (if it's still down) isn't one for the new job
@@ -859,7 +996,135 @@ index 6b318e6..79304eb 100644
  VH_API uint32_t getGameVersion() { return g_build; }
 
  const BuildInfo* knownBuild() {
-@@ -1322,43 +704,13 @@ static int copyOutUtf8(const std::wstring& w, char* out, int cap) {
+@@ -1471,125 +777,9 @@ VH_API void setPerfLog(BOOL on) {
+ }
+ VH_API void* getGameBase() { return g_base; }
+
+-// A plugin's code faulted (WHAT: where) and was stopped there. On the third fault since it loaded the plugin is
+-// switched off: its scripts end, and its key handlers, event subscriptions, menu pages and hooks go. The DLL stays
+-// loaded until the next reload. getPluginInfo then reports VH_PLUGIN_SWITCHED_OFF for it.
+-std::mutex g_laterLock;
+-std::vector<HMODULE> g_faultedLater;  // watchers' faults, from the game's worker threads
+-void pluginFaultLater(HMODULE module) {
+-    std::lock_guard<std::mutex> lock(g_laterLock);
+-    if (g_faultedLater.size() < 64) g_faultedLater.push_back(module);
+-}
+-void pluginFaultsDrain() {
+-    std::vector<HMODULE> m;
+-    {
+-        std::lock_guard<std::mutex> lock(g_laterLock);
+-        m.swap(g_faultedLater);
+-    }
+-    for (HMODULE h : m) pluginFault(h, "a native watcher");
+-}
+-
+-void pluginTime(HMODULE module, double ms) {
+-    for (auto& p : g_plugins)
+-        if (p.module == module) return void(p.frameMs += ms);
+-}
+-void keyTime(KeyboardHandler h, double ms) {
+-    auto a = reinterpret_cast<uintptr_t>(h);
+-    for (auto& p : g_plugins)
+-        if (a >= p.lo && a < p.hi) return void(p.frameMs += ms);
+-}
+-
+-// The end of a tick: each plugin's time in it goes into its average; one over 5 ms a tick is named once.
+-void pluginTimesTick() {
+-    const ULONGLONG now = GetTickCount64();
+-    std::lock_guard<std::mutex> lock(g_pluginListLock);
+-    for (auto& p : g_plugins) {
+-        p.avgMs += (p.frameMs - p.avgMs) / 30;
+-        if (p.frameMs >= p.maxMs || now - p.maxAt > 2000) p.maxMs = p.frameMs, p.maxAt = now;
+-        p.frameMs = 0;
+-        if (p.entry >= g_pluginList.size()) continue;
+-        g_pluginList[p.entry].avgMs = static_cast<float>(p.avgMs), g_pluginList[p.entry].maxMs = static_cast<float>(p.maxMs);
+-        if (!p.slowSaid && p.avgMs > 5.0) {
+-            p.slowSaid = true;
+-            vhLog("plugin %ls takes %.1f ms a frame (over 5 ms): the game may stutter (console: perf)",
+-                  g_pluginList[p.entry].file.c_str(), p.avgMs);
+-        }
+-    }
+-}
+-
+-// The crash report's own lines. It runs as the game dies: no waiting on a lock another thread may hold.
+-std::string crashExtra() {
+-    std::string s = "ViceHook: " + std::to_string(kHookVersion >> 16) + "." + std::to_string((kHookVersion >> 8) & 0xFF) +
+-                    "." + std::to_string(kHookVersion & 0xFF) + "; game build " + std::to_string(g_build) + "\nPlugins loaded:";
+-    if (g_pluginListLock.try_lock()) {
+-        for (auto& e : g_pluginList)
+-            if (e.error == 0 || e.error == VH_PLUGIN_SWITCHED_OFF)
+-                s += " " + utf8(e.file) + (e.error ? " (switched off)" : "");
+-        g_pluginListLock.unlock();
+-    } else {
+-        s += " (the list was busy)";
+-    }
+-    s += "\nThe last natives plugins called, newest last:\n";
+-    const unsigned end = g_lastNativeAt.load();
+-    for (unsigned i = end > 16 ? end - 16 : 0; i < end; i++) {
+-        const LastNative& n = g_lastNatives[i % 16];
+-        const NativeInfo* info = nativeInfo(n.id);
+-        wchar_t mod[MAX_PATH] = L"?";
+-        GetModuleFileNameW(n.module, mod, MAX_PATH);
+-        const wchar_t* base = wcsrchr(mod, L'\\') ? wcsrchr(mod, L'\\') + 1 : mod;
+-        char line[256];
+-        snprintf(line, sizeof(line), "  %016llX %s, from %s\n", static_cast<unsigned long long>(n.id),
+-                 info && info->name ? info->name : "", utf8(base).c_str());
+-        s += line;
+-    }
+-    return s;
+-}
+-
+-std::string pluginTimesText() {  // the console's perf
+-    std::lock_guard<std::mutex> lock(g_pluginListLock);
+-    std::string s;
+-    for (auto& e : g_pluginList) {
+-        if (e.avgMs < 0) continue;
+-        char b[160];
+-        snprintf(b, sizeof(b), "%s%s %.2f ms a frame (most %.2f)", s.empty() ? "" : "\n", utf8(e.file).c_str(), e.avgMs, e.maxMs);
+-        s += b;
+-    }
+-    return s.empty() ? "no plugins loaded" : s;
+-}
+-
+-void pluginFault(HMODULE module, const char* what) {
+-    for (auto& p : g_plugins) {
+-        if (p.module != module || p.off) continue;
+-        if (++p.faults < 3) {
+-            vhLog("plugin %p: %s faulted (%d of 3 before it is switched off)", module, what, p.faults);
+-            return;
+-        }
+-        p.off = true;
+-        {
+-            std::lock_guard<std::mutex> lock(g_scriptsLock);
+-            for (auto s : g_scripts) if (s->module == module) s->dead = true;
+-        }
+-        {
+-            std::lock_guard<std::mutex> lock(g_kbLock);
+-            g_keyboard.erase(std::remove_if(g_keyboard.begin(), g_keyboard.end(), [&](KeyboardHandler k) {
+-                auto a = reinterpret_cast<uintptr_t>(k);
+-                return a >= p.lo && a < p.hi;
+-            }), g_keyboard.end());
+-        }
+-        eventsDrop(module), menuDrop(module), hooksDrop(module), frameDrop(module);
+-        std::wstring file;
+-        {
+-            std::lock_guard<std::mutex> lock(g_pluginListLock);
+-            if (p.entry < g_pluginList.size()) g_pluginList[p.entry].error = VH_PLUGIN_SWITCHED_OFF, file = g_pluginList[p.entry].file;
+-        }
+-        vhLog("plugin %ls switched off: it faulted 3 times (the last in %s); reload plugins to try it again", file.c_str(), what);
+-        char msg[160];
+-        snprintf(msg, sizeof(msg), "Plugin %s switched off: it kept crashing (see ViceHook.log)", utf8(file).c_str());
+-        showNotification(msg);
+-        return;
+-    }
+-}
+ bool stoodDown() { return g_stoodDown; }
++bool frameInFrameNow() { return false; }
++void framePicture(const uint32_t*, int, int, RECT, int, int) {}
+
+ VH_API void* getGameImage(size_t* size) {
+     if (size) *size = g_base ? ntOf(g_base)->OptionalHeader.SizeOfImage : 0;
+@@ -1646,50 +836,13 @@ static int copyOutUtf8(const std::wstring& w, char* out, int cap) {
      return static_cast<int>(strlen(b));
  }
 
@@ -901,11 +1166,33 @@ index 6b318e6..79304eb 100644
 -    }
 -    if (error) *error = err;
 -    return copyOutUtf8(file, name, cap);
+-}
+-
+-VH_API float getPluginTime(int index, float* most) {
+-    std::lock_guard<std::mutex> lock(g_pluginListLock);
+-    if (index < 0 || index >= static_cast<int>(g_pluginList.size())) return -1;
+-    if (most) *most = g_pluginList[index].maxMs;
+-    return g_pluginList[index].avgMs;
 +    return copyOutUtf8(std::wstring(L"larp (") + base + L")", out, cap);
  }
 
  VH_API int getLogPath(char* out, int cap) { return copyOutUtf8(g_dir + L"\\ViceHook.log", out, cap); }
-@@ -1374,38 +726,25 @@ VH_API int getHookBuild(char* out, int cap) {
+@@ -1700,7 +853,7 @@ VH_API int getGameBuildName(char* out, int cap) {
+ VH_API bool gameStoryKnown() { return storyLayoutKnown(); }
+ VH_API int getHookFeature(const char* name) {
+     if (!name || !*name || !GetProcAddress(g_self, name)) return -1;
+-    if (g_off || g_stoodDown) return 0;
++    if (!g_log || g_stoodDown) return 0;
+     auto found = [](std::initializer_list<EnginePattern> ps) { return patternNeed(ps).empty(); };
+     // The exports that need more than the export: an engine function found by pattern, or the story programs' layout.
+     static const char* const kSpawn[] = {"spawnObject", "spawnVehicle", "spawnPed", "giveWeapon"};
+@@ -1727,43 +880,29 @@ VH_API int getHookFeature(const char* name) {
+ }
+ VH_API int getHookBuild(char* out, int cap) {
+     char b[128];
+-    snprintf(b, sizeof(b), "%d.%d.%d %s %s", kHookVersion >> 16, (kHookVersion >> 8) & 0xFF, kHookVersion & 0xFF,
+-             VH_RELEASE ? "release" : "dev", VH_COMMIT);
++    snprintf(b, sizeof(b), "%d.%d.%d Larp", kHookVersion >> 16, (kHookVersion >> 8) & 0xFF, kHookVersion & 0xFF);
      return copyOutUtf8(std::wstring(b, b + strlen(b)), out, cap);
  }
 
@@ -964,10 +1251,18 @@ index 6b318e6..79304eb 100644
      return TRUE;
  }
 diff --git a/src/input.cpp b/src/input.cpp
-index 358f96c..21b9a88 100644
+index 328efd2..8cca232 100644
 --- a/src/input.cpp
 +++ b/src/input.cpp
-@@ -49,7 +49,13 @@ bool keyBlocked(int vk) {
+@@ -14,7 +14,6 @@
+ #include <xinput.h>
+
+ #include <algorithm>
+-#include "hidpad.h"
+
+ #include <atomic>
+ #include <cstdlib>
+@@ -56,7 +55,13 @@ bool keyBlocked(int vk) {
             GetTickCount64() - g_blockAt.load() < 500;
  }
 
@@ -980,9 +1275,22 @@ index 358f96c..21b9a88 100644
 +    return blocked(VH_BLOCK_KEYBOARD) || keyBlocked(vk) || (menuKey && blocked(kBlockMenuKeys)) ? 0 : g_key(vk);
 +}
 
- DWORD WINAPI hkPad(DWORD slot, XINPUT_STATE* state) {
-     DWORD r = g_pad(slot, state);
-@@ -285,8 +291,7 @@ void inputStart() {
+ // padPress (the console's and the pipe's "pad"): buttons held down for a moment, as if on a pad in slot 0. For test
+ // scripts that drive the game and ViceMenu by pad where no keys file reaches (larp); never sent by ViceHook itself.
+@@ -333,12 +338,6 @@ void pollPadsNow(ULONGLONG now) {
+         }
+         if (bits || !g_padKind) g_padKind = g_sdlKind[i];
+     }
+-    // PlayStation pads from their HID reports (src/hidpad.cpp): larp builds that read them without SDL
+-    XINPUT_GAMEPAD hid[4];
+-    for (int i = 0, n = hidPadsRead(hid, 4); i < n; i++) {
+-        merge(hid[i]);
+-        if (hid[i].wButtons || !g_padKind) g_padKind = VH_PAD_PLAYSTATION;
+-    }
+ }
+
+
+@@ -448,16 +447,13 @@ void inputStart() {
      if (!hook(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetAsyncKeyState")),
                reinterpret_cast<void*>(&hkKey), &g_key))
          vhLog("input: GetAsyncKeyState not hooked, blockGameInput cannot block the keyboard");
@@ -992,7 +1300,15 @@ index 358f96c..21b9a88 100644
      void* get = x ? reinterpret_cast<void*>(GetProcAddress(x, "XInputGetState")) : nullptr;
      if (!hook(get, reinterpret_cast<void*>(&hkPad), &g_pad)) {
          g_pad = reinterpret_cast<PadFn>(get);
-@@ -338,3 +343,20 @@ VH_API BOOL getPadState(VhPad* out) {
+         vhLog("input: XInputGetState %s", get ? "not hooked, pads cannot be blocked" : "missing, no XInput pads");
+     }
+     sdlFind(GetTickCount64());
+-    hidPadsStart();
+-    if (HANDLE t = CreateThread(nullptr, 0, mouseThread, nullptr, 0, nullptr)) CloseHandle(t);
+ }
+
+ VH_API int getPadKind() {
+@@ -568,3 +564,20 @@ VH_API BOOL getPadState(VhPad* out) {
      memcpy(out, &g_merged, sizeof(*out));
      return g_anyPad ? TRUE : FALSE;
  }
@@ -1014,10 +1330,20 @@ index 358f96c..21b9a88 100644
 +    return m;
 +}
 diff --git a/src/overlay.cpp b/src/overlay.cpp
-index a7c8c6e..b863fc5 100644
+index dd574e5..f78453a 100644
 --- a/src/overlay.cpp
 +++ b/src/overlay.cpp
-@@ -849,26 +849,18 @@ UINT dpiOf(HWND h) {
+@@ -1715,8 +1715,7 @@ void softPaint(Soft& s, IWICImagingFactory* wic, const std::vector<Item>& items)
+ // (ReShade, DXVK, Streamline) early, and one without the export would turn drawing to GDI for nothing.
+ bool dxgiCanMakeD3D10Device() {
+     if (!GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) return true;
+-    HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+-    if (!dxgi) dxgi = LoadLibraryW(L"dxgi.dll");  // kept loaded: the game loads it anyway
++    HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+     return dxgi && GetProcAddress(dxgi, "DXGID3D10CreateDevice");
+ }
+
+@@ -1879,26 +1878,18 @@ UINT dpiOf(HWND h) {
      return fn && h ? fn(h) : 0;
  }
 
